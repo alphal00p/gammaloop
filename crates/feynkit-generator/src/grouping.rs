@@ -19,8 +19,9 @@ use feynkit_graph::expressions;
 use feynkit_graph::expressions::evaluate_overall_factor;
 use feynkit_graph::symbols;
 use feynkit_graph::{
-    DiagramEdge, DiagramEndpoint, DiagramHalfEdge, DiagramSpectatorCut, EdgeEndpoints, EdgeId,
-    ExternalLeg, ExternalState, FeynmanDiagram, VertexId,
+    DiagramEdge, DiagramEndpoint, DiagramError, DiagramFactor, DiagramHalfEdge,
+    DiagramSpectatorCut, EdgeEndpoints, EdgeId, ExternalLeg, ExternalState, FeynmanDiagram,
+    NumeratorInterface, VertexId,
 };
 use feynkit_model::{Model, ModelError, ParameterId, ParameterNature, Particle, ParticleId};
 use idenso::color::{CS, ColorSimplifySettings};
@@ -88,6 +89,10 @@ mod canonical_scalar;
 pub enum GroupingError {
     #[error(transparent)]
     Model(#[from] ModelError),
+    /// A numerator without numerical samples; see [`FeynmanDiagram::refuse_split_indices`] and
+    /// [`FeynmanDiagram::refuse_split_couplings`].
+    #[error(transparent)]
+    Diagram(#[from] Box<DiagramError>),
     #[error("failed to construct a topology grouping key: {0}")]
     TopologyConstruction(String),
     #[error("source diagram index {0} does not fit in a symbolic integer")]
@@ -1151,6 +1156,9 @@ pub(crate) fn group_diagrams(
     )
 }
 
+/// The step that [`FeynmanDiagram::refuse_split_indices`] names for numerical samples.
+const SAMPLE_STEP: &str = "a numerical sample in grouping";
+
 /// The prepared bucket of a comparison diagram: its interference class, canonical topology
 /// and routed propagators. Only diagrams of one bucket are compared.
 type BucketKey = (Option<usize>, TopologyKey, RoutedDenominators);
@@ -1202,6 +1210,8 @@ pub(crate) fn group_diagrams_with_beam_images(
         Grouping::None => None,
     };
     let compares_numerators = grouping_options.is_some();
+    let samples_numerators =
+        grouping_options.is_some_and(|options| options.number_of_numerical_samples > 0);
     let (compares_canonical_numerators, concrete_canonical_color) = match grouping {
         Grouping::Identical(options)
         | Grouping::UpToSign(options)
@@ -1244,6 +1254,12 @@ pub(crate) fn group_diagrams_with_beam_images(
             )));
         }
         let diagram = pair.comparison();
+        if samples_numerators {
+            // Samples have four Lorentz components. The overall factor is a weight here.
+            diagram
+                .refuse_split_indices(SAMPLE_STEP, Some(DiagramFactor::Overall))
+                .map_err(Box::new)?;
+        }
         #[cfg(test)]
         cp_merge_diagnostic::record(|| {
             json!({
@@ -1278,11 +1294,26 @@ pub(crate) fn group_diagrams_with_beam_images(
         let complete = complete
             .with_checked_expression(model.expand_couplings(complete.expression()))
             .map_err(&color_error)?;
+        if samples_numerators {
+            diagram
+                .refuse_split_couplings(&complete, SAMPLE_STEP)
+                .map_err(Box::new)?;
+        }
         let color_reps = [
             ColorAdjoint {}.into(),
             ColorFundamental {}.into(),
             ColorSextet {}.into(),
         ];
+        // Color algebra sums the index of a generator over the whole representation, and the
+        // comparison below writes the full dimension of every color slot.
+        if NumeratorInterface::has_slice(&complete, |rep| color_reps.contains(&rep.base()))
+            .map_err(Box::new)?
+        {
+            return Err(GroupingError::ColorSimplification {
+                diagram: diagram.name().map(str::to_owned),
+                message: "an index in a subspace of a color representation".to_owned(),
+            });
+        }
         let complete = if compares_numerators {
             complete
                 .map_representation_dimensions(|rep, dimension| {
@@ -1380,11 +1411,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                             && matches!(function.get_nargs(), 1 | 2)
                             && function.get_symbol().has_tag(&SPENSO_TAG.representation)
                             && let Some(dim) = function.iter().next()
-                            && (dim.contains_symbol(CS.nc)
-                                || dim
-                                    .get_symbol()
-                                    .and_then(idenso::CookSettings::dimension_payload)
-                                    .is_some_and(|payload| payload.contains_symbol(CS.nc)))
+                            && dim.contains_symbol(CS.nc)
                         {
                             has_nc_dimension = true;
                             return false;
@@ -1422,13 +1449,7 @@ pub(crate) fn group_diagrams_with_beam_images(
             // Factoring can change which tensor sum anchors the dummy frame.
             // Finish scalar normalization before assigning canonical indices.
             let exact_source = exact_source
-                .with_produced_expression(exact_source.expression().replace_map_bottom_up(
-                    |part, _, out| {
-                        if matches!(part, AtomView::Add(_)) {
-                            **out = part.collect_numeric_content();
-                        }
-                    },
-                ))
+                .with_produced_expression(collect_nested_numeric_content(exact_source.expression()))
                 .map_err(&color_error)?;
             let exact_source = if matches!(grouping, Grouping::UpToScalar(_)) {
                 exact_source
@@ -4711,9 +4732,8 @@ impl ExactSample {
 
     /// The ratio of `self`, a candidate's sample, to the master's sample `master` at the same
     /// point, or `None` if the exact samples cannot decide it: their sectors do not have equal
-    /// color structures, which only the tensor comparison of [`compare_samples`] relates; their
-    /// coefficients lie in different fields, or their quotient leaves the exact domain; or the
-    /// ratio retains an encoded representation dimension, which that comparison decodes.
+    /// color structures, which only the tensor comparison of [`compare_samples`] relates; or
+    /// their coefficients lie in different fields, or their quotient leaves the exact domain.
     ///
     /// Each coefficient is the canonical form of its value, so the samples are proportional
     /// exactly when every coefficient of the candidate is one scalar times the master's
@@ -4769,7 +4789,7 @@ impl ExactSample {
             }
             ComparisonMode::UpToScalar => {
                 let ratio = SampleDomain::exact_div(candidate, master)?;
-                if !exact_ratio_is_scalar(&ratio, scalar_names)? {
+                if !exact_ratio_is_scalar(&ratio, scalar_names) {
                     return Some(SampleComparison::Rejected);
                 }
                 Some(SampleComparison::Ratio(ratio))
@@ -4822,35 +4842,11 @@ fn is_pure_tensor_monomial(view: AtomView<'_>) -> bool {
     }
 }
 
-/// Whether `view` contains any encoded representation dimension symbol
-/// ([`CookSettings::dimension_payload`]).
-fn contains_dimension_payload(view: AtomView<'_>) -> bool {
-    let mut found = false;
-    view.visitor(&mut |part| {
-        if let AtomView::Var(variable) = part
-            && CookSettings::dimension_payload(variable.get_symbol()).is_some()
-        {
-            found = true;
-        }
-        !found
-    });
-    found
-}
-
 /// Whether the exact ratio `ratio` depends on model scalars alone, as [`expression_is_scalar`]
-/// decides for each variable on which it depends, or `None` if it depends on an encoded
-/// representation dimension (including inside an opaque function variable), which
-/// [`compare_atoms`] decodes in the written quotient.
-fn exact_ratio_is_scalar(ratio: &ExactScalar, scalar_names: &BTreeSet<String>) -> Option<bool> {
-    let mut scalar = true;
-    for variable in SampleDomain::active_variables(ratio) {
-        let atom = Atom::from(variable.clone());
-        if contains_dimension_payload(atom.as_view()) {
-            return None;
-        }
-        scalar &= expression_is_scalar(&atom, scalar_names);
-    }
-    Some(scalar)
+/// decides for each variable on which it depends.
+fn exact_ratio_is_scalar(ratio: &ExactScalar, scalar_names: &BTreeSet<String>) -> bool {
+    SampleDomain::active_variables(ratio)
+        .all(|variable| expression_is_scalar(&Atom::from(variable.clone()), scalar_names))
 }
 
 /// The values of the color invariants that a sample substitutes.
@@ -5355,10 +5351,10 @@ fn compare(
         {
             return Ok(None);
         }
-        // A contracted representation dimension can survive as a scalar
-        // coefficient. Its decoded Nc becomes visible only at this quotient
-        // boundary, so apply the requested concrete-color choice here too. The concrete
-        // ratio is a ratio only if it does not vanish, as (Nc^2 - 9)/3 does at Nc = 3.
+        // A contracted native representation dimension, such as Nc^2 - 1, can survive
+        // as a scalar coefficient of the quotient, so apply the requested concrete-color
+        // choice here too. The concrete ratio is a ratio only if it does not vanish, as
+        // (Nc^2 - 9)/3 does at Nc = 3.
         return Ok(if options.fully_numerical_substitution {
             written_ratio(ratio.replace(CS.nc).with(3))
         } else {
@@ -5701,28 +5697,6 @@ fn compare_atoms(
     // 2^(-1/2); combine them so an exact rational quotient is stored as a rational.
     let ratio = combine_rational_radicals(&(candidate.expression() / master.expression()))
         .collect_factors();
-    // Closed color contractions can emit an encoded representation dimension
-    // as a scalar weight. Decode only that metadata in the cancelled quotient;
-    // keep both tensor bodies and encoded index identities untouched.
-    let mut decoded_dimension = false;
-    let ratio = ratio
-        .replace_map(|view, _, out| {
-            if let AtomView::Var(variable) = view
-                && let Some(dimension) = CookSettings::dimension_payload(variable.get_symbol())
-            {
-                decoded_dimension = true;
-                **out = dimension;
-            }
-        })
-        .collect_factors();
-    let ratio = if decoded_dimension
-        && !expression_is_scalar(&ratio, scalar_names)
-        && canonical_scalar::within_expansion_budget(ratio.as_view())
-    {
-        ratio.expand().collect_factors()
-    } else {
-        ratio
-    };
     let ratio = if expression_is_scalar(&ratio, scalar_names) {
         ratio
     } else {
@@ -5730,13 +5704,7 @@ fn compare_atoms(
         // in equivalent colour-sector sums. Pull content only from existing sums
         // in the quotient, as canonical preparation already does. This neither
         // distributes a numerator nor changes either admitted operand or its history.
-        ratio
-            .replace_map_bottom_up(|part, _, out| {
-                if matches!(part, AtomView::Add(_)) {
-                    **out = part.collect_numeric_content();
-                }
-            })
-            .collect_factors()
+        collect_nested_numeric_content(&ratio).collect_factors()
     };
     // Polynomial conversion of a graph numerator is deliberately excluded.
     // Dummy indices can be alpha-equivalent across separately prepared graphs;
@@ -5791,6 +5759,70 @@ fn has_finite_nonzero_value(scalar: &Atom) -> bool {
                 .exact_fallback(exact_fallback),
         )
         .is_false()
+}
+
+/// Extracts the numerical content of every sum of `expression`, bottom-up in a single pass
+/// ([`Collectable::collect_numeric_content`]), including the sums in function arguments.
+///
+/// Representation arguments such as `coad(Nc^2 - 1, a)` identify slots. They are never entered,
+/// at any nesting depth, and unchanged subtrees are not rebuilt.
+fn collect_nested_numeric_content(expression: &Atom) -> Atom {
+    /// Returns `None`, without allocating a list, if no child changes.
+    fn collect_children<'a>(
+        children: impl Iterator<Item = AtomView<'a>> + Clone,
+    ) -> Option<Vec<AtomOrView<'a>>> {
+        let mut rest = children.clone();
+        let (unchanged, first) = rest
+            .by_ref()
+            .enumerate()
+            .find_map(|(position, child)| Some((position, collect(child)?)))?;
+        Some(
+            children
+                .take(unchanged)
+                .map(AtomOrView::from)
+                .chain([first.into()])
+                .chain(rest.map(|child| collect(child).map_or(child.into(), AtomOrView::from)))
+                .collect(),
+        )
+    }
+
+    /// Returns `None` if the whole subtree is unchanged.
+    fn collect(view: AtomView<'_>) -> Option<Atom> {
+        let rebuilt = match view {
+            AtomView::Num(_) | AtomView::Var(_) => return None,
+            AtomView::Fun(function) => {
+                let head = function.get_symbol();
+                if head.has_tag(&SPENSO_TAG.representation) {
+                    return None;
+                }
+                collect_children(function.iter())
+                    .map(|arguments| FunctionBuilder::new(head).add_args(arguments).finish())
+            }
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                let new_base = collect(base);
+                let new_exponent = collect(exponent);
+                (new_base.is_some() || new_exponent.is_some()).then(|| {
+                    new_base
+                        .as_ref()
+                        .map_or(base, Atom::as_view)
+                        .pow(new_exponent.as_ref().map_or(exponent, Atom::as_view))
+                })
+            }
+            AtomView::Mul(product) => collect_children(product.iter()).map(Atom::product),
+            AtomView::Add(sum) => collect_children(sum.iter()).map(Atom::sum),
+        };
+        let node = rebuilt.as_ref().map_or(view, Atom::as_view);
+        if matches!(node, AtomView::Add(_)) {
+            let collected = node.collect_numeric_content();
+            if collected.as_view() != node {
+                return Some(collected);
+            }
+        }
+        rebuilt
+    }
+
+    collect(expression.as_view()).unwrap_or_else(|| expression.clone())
 }
 
 /// Writes every power of a positive rational with a fractional exponent as powers of primes
@@ -5952,7 +5984,6 @@ fn is_model_scalar_symbol(symbol: Symbol, scalar_names: &BTreeSet<String>) -> bo
         || symbol.has_tag(&SPENSO_TAG.tensor)
         || symbol.has_tag(&SPENSO_TAG.index)
         || symbol.has_tag(&SPENSO_TAG.representation)
-        || CookSettings::dimension_payload(symbol).is_some()
         || matches!(
             symbol.get_namespace(),
             "gammalooprs" | "spenso" | "feynkit" | "FeynKit"
@@ -6102,8 +6133,7 @@ fn topology_key_variant(
 mod tests {
     use crate::FeynmanDiagramRulesExt;
     use crate::Process;
-    use crate::{GenerationControl, Stage};
-    use feynkit_graph::NumeratorInterface;
+    use crate::{GenerationControl, Loops, NumeratorOptions, Restrict, Stage, TopologyRules};
     use feynkit_model::ParameterCard;
     use idenso::CookSourceFilter;
     use idenso::IndexTooling;
@@ -6115,6 +6145,7 @@ mod tests {
     use spenso::network::{MinResultRank, Sequential};
     use spenso::structure::TensorDataLayout;
     use spenso::structure::TensorStructure;
+    use spenso::structure::dimension::Dimension;
     use spenso_hep_lib as hep_lib;
     use std::env;
     use std::fs;
@@ -6129,8 +6160,8 @@ mod tests {
     use symbolica::parse;
 
     use feynkit_graph::{
-        DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge,
-        DiagramVertex, ExternalState, VertexId, VertexSlot,
+        DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramHalfEdge, DiagramVertex,
+        ExternalState, VertexId, VertexSlot,
     };
     use spenso::structure::representation::{Minkowski, RepName};
     use spenso::tensor_symbol;
@@ -7880,6 +7911,114 @@ mod tests {
         let sampled_zero = super::evaluate_tensor_sample(&zero, &diagram, &options, 0).unwrap();
         assert!(sampled_zero.is_zero());
         assert_eq!(sampled_zero.structure(), color.structure());
+    }
+
+    /// Samples have no value for a hatted index; canonical numerators compare it as written.
+    /// A color index in a subspace has no value in either.
+    #[test]
+    fn split_indices_are_refused_by_samples_only() {
+        let model = Arc::new(model());
+        let hatted = Dimension::from(symbols::dimension())
+            .slice(4, symbol!("split_indices_test::dim_hat"))
+            .unwrap();
+        let slot = Minkowski {}.new_rep(hatted).to_symbolic([Atom::num(1)]);
+        let momentum = |edge: i64| kinematics_symbols::momentum().call((edge, slot.clone()));
+        let split = momentum(0) * momentum(1);
+        let group = |numerators: [&Atom; 2], samples| {
+            let pairs = numerators.map(|numerator| {
+                let diagram =
+                    diagram_with_atoms(&model, "split", numerator.clone(), Atom::one(), 25, 25);
+                DiagramPair::Shared(diagram)
+            });
+            let options = GraphGroupingOptions {
+                check_canonical_numerator: true,
+                number_of_numerical_samples: samples,
+                ..GraphGroupingOptions::default()
+            };
+            group_diagrams(
+                pairs.into(),
+                &model,
+                &Grouping::UpToSign(options),
+                false,
+                &Run::default().threads(1),
+                false,
+                DiagramLabels::default(),
+            )
+        };
+        assert_eq!(group([&split; 2], 0).unwrap().groups.len(), 1);
+        let Err(GenerationError::Grouping(GroupingError::Diagram(error))) = group([&split; 2], 1)
+        else {
+            panic!("a numerator with a hatted index must not be sampled");
+        };
+        assert!(matches!(*error, DiagramError::SplitIndices { .. }));
+        // The dimensions n = 1 and 2 of two subspaces of the adjoint representation: their
+        // color algebra would sum over all of it, so the two must not become one group. Nor must
+        // their Casimir invariants: a subspace has none.
+        for numerator in [
+            "spenso::g(spenso::coad(SPACE,a),spenso::coad(SPACE,b))^2",
+            "spenso::cas(2,spenso::coad(SPACE))",
+        ] {
+            let [one, two] = [1, 2].map(|n| {
+                test_atom(&numerator.replace("SPACE", &format!("spenso::slice(8,0,{n})")))
+            });
+            let groups = group([&one, &two], 0).map(|outcome| outcome.groups.len());
+            let refused = groups.unwrap_err().to_string();
+            assert!(
+                refused.contains("subspace of a color representation"),
+                "{refused}"
+            );
+            // With samples, the search for split indices refuses the subspace first.
+            assert!(matches!(
+                group([&one, &two], 1),
+                Err(GenerationError::Grouping(GroupingError::Diagram(_)))
+            ));
+        }
+    }
+
+    /// The stored numerators name the coupling, whose definition is a hatted scalar product.
+    #[test]
+    fn split_indices_in_couplings_are_refused_by_samples_only() {
+        let momentum = "gammalooprs::Q(0,spenso::mink(spenso::slice(gammalooprs::dim,4,split_indices_test::dim_hat)))";
+        let model = Arc::new(
+            Model::from_json(&GROUPING_MODEL.replace(
+                r#""expression":"1","orders""#,
+                &format!(r#""expression":"spenso::dot({momentum},{momentum})","orders""#),
+            ))
+            .unwrap(),
+        );
+        let group = |samples| {
+            let pairs = [(); 2].map(|()| {
+                let coupling = Atom::var(symbol!("UFO::GC"));
+                let diagram = diagram_with_atoms(&model, "split", coupling, Atom::one(), 25, 25);
+                diagram
+                    .refuse_split_indices("a test", None)
+                    .expect("the coupling is a name");
+                DiagramPair::Shared(diagram)
+            });
+            let options = GraphGroupingOptions {
+                check_canonical_numerator: true,
+                number_of_numerical_samples: samples,
+                ..GraphGroupingOptions::default()
+            };
+            group_diagrams(
+                pairs.into(),
+                &model,
+                &Grouping::UpToSign(options),
+                false,
+                &Run::default().threads(1),
+                false,
+                DiagramLabels::default(),
+            )
+        };
+        assert_eq!(group(0).unwrap().groups.len(), 1);
+        let Err(GenerationError::Grouping(GroupingError::Diagram(error))) = group(1) else {
+            panic!("a coupling with a hatted scalar product must not be sampled");
+        };
+        assert!(matches!(
+            *error,
+            DiagramError::SplitIndices { diagram, place, step: SAMPLE_STEP }
+                if diagram == "split" && place == "the expanded couplings"
+        ));
     }
 
     #[test]
@@ -11988,27 +12127,17 @@ mod tests {
     fn canonical_quotient_rejects_nonfinite_concrete_dimensions() {
         let nc = Atom::var(CS.nc);
         let dimension = &nc - 3;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
-        let representation = cooking
-            .try_cook(ColorAdjoint {}.to_symbolic([dimension.clone()]).as_view())
-            .unwrap();
-        let encoded = representation
-            .as_fun_view()
-            .unwrap()
-            .iter()
-            .next()
-            .unwrap()
-            .to_owned();
-        assert_ne!(encoded, dimension);
+        assert!(matches!(
+            Dimension::try_from(dimension.as_view()),
+            Ok(Dimension::Expr(_))
+        ));
         let prepared = |expression| PreparedNumerator {
             exact: NumeratorInterface::admit(expression, None).unwrap(),
             sample_source: NumeratorInterface::admit(Atom::one(), None).unwrap(),
             samples: Vec::new(),
             evaluator: SharedEvaluator::default(),
         };
-        let candidate = prepared(Atom::one() / encoded);
+        let candidate = prepared(Atom::one() / &dimension);
         let master = prepared(Atom::one());
         let scalars = scalar_names(&model());
         for concrete in [false, true] {
@@ -13463,78 +13592,7 @@ mod tests {
         assert!(expression_is_scalar(&Atom::var(CS.nc), &names));
         let domain = SampleDomain::default();
         let ratio = domain.try_from_atom(&k_comp).unwrap();
-        assert_eq!(exact_ratio_is_scalar(&ratio, &names), Some(false));
-    }
-
-    #[test]
-    fn exact_ratio_is_scalar_defers_dimension_payload_nested_in_function() {
-        let nc = Atom::var(CS.nc);
-        let dimension = nc.clone().pow(2) - Atom::one();
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
-        let representation = cooking
-            .try_cook(ColorAdjoint {}.to_symbolic([dimension.clone()]).as_view())
-            .unwrap();
-        let encoded_dimension = representation
-            .as_fun_view()
-            .unwrap()
-            .iter()
-            .next()
-            .unwrap()
-            .to_owned();
-        let f_sym = symbol!("UFO::F");
-        let wrapped_encoded = function!(f_sym, encoded_dimension.clone());
-        let wrapped_decoded = function!(f_sym, dimension.clone());
-        let names = ["F", "M"].map(str::to_owned).into_iter().collect();
-        let domain = SampleDomain::default();
-        let exact_wrapped = domain.try_from_atom(&wrapped_encoded).unwrap();
-        assert_eq!(exact_ratio_is_scalar(&exact_wrapped, &names), None);
-        // Dimension payload deferral must not depend on variable order: a momentum component
-        // that sorts before the encoded dimension must still defer so decoding can cancel it.
-        let k_comp = FunctionBuilder::new(kinematics_symbols::external_momentum())
-            .add_arg(1_i64)
-            .add_arg(AIND_SYMBOLS.cind.call_args([0_i64]))
-            .finish();
-        let cancelling_dim = Atom::num(2) + &k_comp * &encoded_dimension - &k_comp * &dimension;
-        let exact_cancelling = domain.try_from_atom(&cancelling_dim).unwrap();
-        assert_eq!(exact_ratio_is_scalar(&exact_cancelling, &names), None);
-
-        let one_color = Arc::new(SymbolicTensor::infer(Atom::one()).unwrap());
-        let zero_color = Arc::new(one_color.with_checked_expression(Atom::Zero).unwrap());
-        let make = |atom: Atom| {
-            EvaluatedSample::Exact(ExactSample::new(
-                Arc::clone(&zero_color),
-                vec![ExactSector {
-                    color: Arc::clone(&one_color),
-                    structure: Atom::one(),
-                    coefficient: domain.try_from_atom(&atom).unwrap(),
-                }],
-            ))
-        };
-        let candidate = [
-            make(&wrapped_encoded * test_atom("M")),
-            make(&wrapped_encoded * test_atom("2*M")),
-        ];
-        let master = [make(test_atom("M")), make(test_atom("2*M"))];
-        assert_eq!(
-            compare_samples(&candidate, &master, ComparisonMode::UpToScalar, &names).unwrap(),
-            SampleEvidence::Ratio(wrapped_decoded)
-        );
-        let cancel_candidate = [
-            make(&cancelling_dim * test_atom("M")),
-            make(&cancelling_dim * test_atom("2*M")),
-        ];
-        assert_eq!(
-            compare_samples(
-                &cancel_candidate,
-                &master,
-                ComparisonMode::UpToScalar,
-                &names
-            )
-            .unwrap(),
-            SampleEvidence::Ratio(Atom::num(2))
-        );
+        assert!(!exact_ratio_is_scalar(&ratio, &names));
     }
 
     #[test]
@@ -14073,24 +14131,14 @@ mod tests {
     }
 
     #[test]
-    fn canonical_scalar_ratios_decode_dimensions_without_decoding_indices() {
+    fn canonical_scalar_ratios_keep_native_dimension_weights_without_decoding_indices() {
         let model = Arc::new(model());
         let nc = Atom::var(CS.nc);
         let dimension = nc.clone().pow(2) - Atom::one();
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
-        let representation = cooking
-            .try_cook(ColorAdjoint {}.to_symbolic([dimension.clone()]).as_view())
-            .unwrap();
-        let encoded_dimension = representation
-            .as_fun_view()
-            .unwrap()
-            .iter()
-            .next()
-            .unwrap()
-            .to_owned();
-        assert_ne!(encoded_dimension, dimension);
+        assert!(matches!(
+            Dimension::try_from(dimension.as_view()),
+            Ok(Dimension::Expr(_))
+        ));
 
         for concrete in [false, true] {
             let grouped = group_diagrams(
@@ -14105,7 +14153,7 @@ mod tests {
                     diagram(
                         &model,
                         "member",
-                        &format!("{}*x", encoded_dimension.to_canonical_string()),
+                        &format!("({})*x", dimension.to_canonical_string()),
                         25,
                         25,
                     ),
@@ -14136,14 +14184,14 @@ mod tests {
             );
         }
 
-        let index = cooking
-            .cook_function(
-                function!(symbols::hedge_index(), 17, 2)
-                    .as_fun_view()
-                    .unwrap(),
-            )
-            .unwrap();
-        assert!(index.get_symbol().is_some());
+        // An untagged function label is not a native index, so reversible cooking
+        // encodes it as an index variable that restores the original label.
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let label = function!(symbol!("FeynKit::untagged_dimension_ratio_label"), 17, 2);
+        let index = cooking.cook_function(label.as_fun_view().unwrap()).unwrap();
+        assert!(matches!(index.as_view(), AtomView::Var(_)));
+        assert_ne!(index, label);
+        assert_eq!(cooking.uncook(index.as_view()), label);
         let common = symbol!("FeynKit::dimension_ratio_tensor").call(1);
         assert!(
             compare_atoms(
@@ -14160,28 +14208,18 @@ mod tests {
 
     #[test]
     fn concrete_colour_ratios_that_vanish_keep_the_member_apart() {
-        // A representation dimension decoded only at the
-        // quotient gives the member `Nc^2 - 9` times `x` against the master `Nc * x` the exact
-        // ratio (Nc^2 - 9)/Nc. With concrete colour that ratio becomes 0 at Nc = 3, and the
-        // member is not grouped as zero times its master. Without samples, admission cannot
-        // see that the member vanishes, so only the concrete ratio check keeps it apart.
+        // A native composite dimension weight gives the member `Nc^2 - 9` times `x` against
+        // the master `Nc * x` the exact ratio (Nc^2 - 9)/Nc. With concrete colour that ratio
+        // becomes 0 at Nc = 3, and the member is not grouped as zero times its master. Without
+        // samples, admission cannot see that the member vanishes, so only the concrete ratio
+        // check keeps it apart.
         let model = Arc::new(model());
         let nc = Atom::var(CS.nc);
         let dimension = nc.clone().pow(2) - Atom::num(9);
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
-        let representation = cooking
-            .try_cook(ColorAdjoint {}.to_symbolic([dimension.clone()]).as_view())
-            .unwrap();
-        let encoded_dimension = representation
-            .as_fun_view()
-            .unwrap()
-            .iter()
-            .next()
-            .unwrap()
-            .to_owned();
-        assert_ne!(encoded_dimension, dimension);
+        assert!(matches!(
+            Dimension::try_from(dimension.as_view()),
+            Ok(Dimension::Expr(_))
+        ));
         for concrete in [false, true] {
             let grouped = group_diagrams(
                 vec![
@@ -14195,7 +14233,7 @@ mod tests {
                     diagram(
                         &model,
                         "member",
-                        &format!("{}*x", encoded_dimension.to_canonical_string()),
+                        &format!("({})*x", dimension.to_canonical_string()),
                         25,
                         25,
                     ),
@@ -14221,6 +14259,70 @@ mod tests {
                 if concrete { 2 } else { 1 },
                 "concrete: {concrete}"
             );
+        }
+    }
+
+    #[test]
+    fn numeric_content_is_collected_in_functions_but_not_in_representations() {
+        // The sums in `bracket` and `dot` get one owner per sign, while the dimension
+        // `1 - Nc^2` and the index `-a-b` of a slot stay as written at every depth.
+        let slot = "spenso::coad(1-spenso::Nc^2,-a-b)";
+        let source = test_atom(&format!(
+            "spenso::bracket(-2*x-2*y*spenso::dot(-p-q,k))*f({slot})*spenso::g({slot},{slot})"
+        ));
+        let collected = collect_nested_numeric_content(&source);
+        assert_eq!(
+            collected,
+            test_atom(&format!(
+                "spenso::bracket(-2*(x+y*spenso::dot(-(p+q),k)))*f({slot})*spenso::g({slot},{slot})"
+            ))
+        );
+        assert_ne!(collected, source);
+        assert_eq!(collect_nested_numeric_content(&collected), collected);
+        // Changed arguments keep their places among the unchanged ones.
+        assert_eq!(
+            collect_nested_numeric_content(&test_atom("f(a,-2*x-2*y,b,3*x+3*z,c)")),
+            test_atom("f(a,-2*(x+y),b,3*(x+z),c)")
+        );
+    }
+
+    #[test]
+    fn canonical_grouping_keeps_open_symbolic_adjoint_dimensions_as_slot_identities() {
+        // Scalar normalization may pull numerical content out of sums, but must leave the
+        // native adjoint dimension `Nc^2 - 1` of each open slot unchanged: rewriting it to
+        // `-(1 - Nc^2)` would detach the expression from its tensor interface.
+        let model = Arc::new(
+            Model::from_json(include_str!(
+                "../../feynkit-model/tests/fixtures/scalars_2p_3p.json"
+            ))
+            .unwrap(),
+        );
+        let projector =
+            test_atom("spenso::g(spenso::coad(spenso::Nc^2-1,a),spenso::coad(spenso::Nc^2-1,b))");
+        let run = Run::default().threads(1);
+        let grouped = Process::new(["scalar_0", "scalar_0"], ["scalar_0", "scalar_0"])
+            .amplitude(Loops::total(0..=0))
+            .with_restrict(Restrict::new().only_vertices(["V_3_SCALAR_000"]))
+            .with_topology(TopologyRules::default().with_self_loops(false))
+            .generate(Arc::clone(&model), &run)
+            .unwrap()
+            .build(
+                &NumeratorOptions::default().with_projector(projector.clone()),
+                &run,
+            )
+            .unwrap()
+            .group(
+                &Grouping::UpToScalar(GraphGroupingOptions {
+                    number_of_numerical_samples: 0,
+                    ..exact_options()
+                }),
+                &run,
+            )
+            .unwrap();
+        assert!(grouped.report().completed);
+        assert!(!grouped.diagrams().is_empty());
+        for diagram in grouped.diagrams() {
+            assert_eq!(diagram.projector().expression(), &projector);
         }
     }
 
@@ -15634,13 +15736,7 @@ mod tests {
         });
         assert_eq!(transformed_gammas, 6);
         let normalize = |expression: Atom| {
-            let expression = expression
-                .replace_map_bottom_up(|part, _, out| {
-                    if matches!(part, AtomView::Add(_)) {
-                        **out = part.collect_numeric_content();
-                    }
-                })
-                .collect_factors();
+            let expression = collect_nested_numeric_content(&expression).collect_factors();
             // Pure graph/dummy relabelling: no tensor finisher, contraction,
             // Dirac identities, or algebra prerequisites are enabled here.
             expression

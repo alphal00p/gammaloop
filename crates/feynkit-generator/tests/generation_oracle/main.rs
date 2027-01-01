@@ -676,7 +676,7 @@ fn check_index_registration_order(test: &str, order: &str, count: usize) {
             &sampled_color_subset(count),
         );
         // Generation must have met only pre-registered indices. Cooked index symbols keep their
-        // payload; cooked dimensions encode it in their names.
+        // payload; representation dimensions are native and never cooked.
         let cooked_later = State::symbol_iter()
             .skip(registered)
             .filter(|(_, name)| name.starts_with("idenso::cooked_"))

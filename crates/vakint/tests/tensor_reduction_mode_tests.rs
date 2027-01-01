@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use feynkit_tensor::TensorReductionError;
 use spenso::vector_symbol;
 use symbolica::atom::{Atom, AtomCore, AtomView};
 use test_utils::{TestVakint, get_vakint};
@@ -295,6 +296,70 @@ fn feynkit_mode_retargets_full_spenso_slots_without_nesting() {
             && !canonical.contains("mink(vakint::dim,spenso::"),
         "a full Spenso slot was nested inside another slot: {canonical}"
     );
+}
+
+/// The integration dimension must not replace a slice: `k^mu k_mu` over four of the components
+/// averages to `4/D k^2`, not to `k^2`. The reducer refuses such vectors.
+#[test]
+fn feynkit_mode_refuses_vectors_in_a_slice() {
+    let _q = vector_symbol!("vakint_tensor_bridge_test::Q_slice");
+    let feynkit = feynkit_without_form();
+    let expanded = feynkit_expanded_without_form();
+    for slice in ["spenso::slice(4-2*ε,0,4)", "spenso::slice(dim,4,dim-4)"] {
+        for numerator in [
+            "k(1,mink(S,mu))^2",
+            "k(1,mink(S,1))*k(1,mink(S,2))*g(mink(S,1),mink(S,2))",
+            "k(1,mink(S,mu))*p(7,mink(S,mu))*k(1,nu)*p(7,nu)",
+            "k(1,mink(4,mu))*p(7,mink(S,nu))*k(1,mink(4,nu))*p(7,mink(S,mu))",
+            "k(1,mu)*k(1,nu)*vakint_tensor_bridge_test::Q_slice(7,mink(S,mu))
+                *vakint_tensor_bridge_test::Q_slice(7,mink(S,nu))",
+            "k(1,mink(S,mu))*bridge_test::V(mink(S,mu))*k(1,nu)*p(7,nu)",
+            "dot(k(1,mink(S)),k(1,mink(S)))",
+            "spenso::dot(k(1,mink(S)),k(1,mink(S)))",
+            "spenso::gamma(spenso::bis(4,a),spenso::bis(4,b),k(1,mink(S)))*k(1,mu)",
+        ] {
+            let numerator = numerator
+                .replace("mink(", "spenso::mink(")
+                .replace('S', slice);
+            let input = vakint_parse!(format!("{numerator}*topo(I1L(muvsq,1))")).unwrap();
+            for vakint in [&feynkit, &expanded] {
+                let outcome = vakint.tensor_reduce(input.as_view());
+                assert!(
+                    matches!(
+                        outcome,
+                        Err(VakintError::FeynKitTensorReduction(
+                            TensorReductionError::DimensionMismatch { .. }
+                        ))
+                    ),
+                    "{numerator}: {outcome:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A metric or a gamma matrix in a slice does not take part in the average, even if a slot of
+/// the integration dimension has the same label.
+#[test]
+fn feynkit_mode_keeps_tensors_of_a_slice_fixed() {
+    let feynkit = feynkit_without_form();
+    let slot = |index: &str| format!("spenso::mink(spenso::slice(4-2*ε,0,4),{index})");
+    let metric = format!("g({},{})", slot("1"), slot("2"));
+    let gamma = |slot: &str| format!("spenso::gamma(spenso::bis(4,a),spenso::bis(4,b),{slot})");
+    for spectator in [
+        metric.clone(),
+        gamma(&slot("mu")),
+        format!("{metric}*{}", gamma("spenso::mink(4,1)")),
+    ] {
+        let input = vakint_parse!(format!("{spectator}*k(1,3)*k(1,4)*topo(I1L(muvsq,1))")).unwrap();
+        let expected = vakint_parse!(format!(
+            "{spectator}*g(3,4)*dot(k(1),k(1))/(4-2*ε)*topo(I1L(muvsq,1))"
+        ))
+        .unwrap();
+        let output = feynkit.tensor_reduce(input.as_view()).unwrap();
+        let difference = (&output - expected).together().cancel();
+        assert!(difference.is_zero(), "{spectator}: {output}");
+    }
 }
 
 #[test]
