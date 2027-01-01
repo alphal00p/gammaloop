@@ -59,16 +59,18 @@ fn parse_expression(
     })
 }
 
-/// The symbol that the name of a function, an argument or a form factor has in the expressions of a
-/// model, or `None` if that symbol has not been registered. It is not created, unlike with
-/// `symbol!`.
-fn used_symbol(name: &str) -> Option<Symbol> {
-    let name = match name {
-        _ if name.contains("::") => name.to_owned(),
-        _ if State::is_builtin(name) => format!("symbolica::{name}"),
-        _ => format!("UFO::{name}"),
-    };
-    Symbol::get_symbol(NamespacedSymbol::parse(&name))
+/// The registered symbols that a name of a model has in its expressions, each with whether it is
+/// called. A built-in name has two: `gamma` is the built-in symbol, and `UFO::gamma` is not. Unlike
+/// with `symbol!`, no symbol is created.
+fn used_symbols(name: &str, called: bool) -> BTreeSet<(Symbol, bool)> {
+    let bare = name.strip_prefix("UFO::").unwrap_or(name);
+    let built_in = State::is_builtin(bare).then(|| format!("symbolica::{bare}"));
+    let own = name.contains("::").then(|| name.to_owned());
+    let own = own.unwrap_or_else(|| format!("UFO::{name}"));
+    (built_in.iter().chain([&own]))
+        .filter_map(|it| Symbol::get_symbol(NamespacedSymbol::parse(it)))
+        .map(|symbol| (symbol, called))
+        .collect()
 }
 
 /// Export an expression in the UFO interchange syntax.
@@ -1742,7 +1744,7 @@ impl Model {
     /// the parameter card and takes part in the structural-zero analysis: masses
     /// fold into `ZERO` and drop out of propagators. Stored values of internal
     /// parameters and couplings that depend on a zeroed parameter, also through a
-    /// function or a form factor that they call, are cleared; use
+    /// function or a form factor in their expressions, are cleared; use
     /// [`Self::recompute_with`] to evaluate them again. The original model is
     /// left unchanged.
     pub fn with_zero_parameters(
@@ -1759,18 +1761,13 @@ impl Model {
             return Ok(self.clone());
         }
 
-        // The expressions have a parameter `gamma` as the built-in symbol of this name.
-        let variables = |name: &str| {
-            let symbols = [Some(symbol!(&format!("UFO::{name}"))), used_symbol(name)];
-            (symbols.into_iter().flatten().map(|it| (it, false))).collect::<BTreeSet<_>>()
-        };
         let mut definition = self.definition();
         let mut affected = BTreeSet::new();
         for id in to_zero {
             let parameter = &mut definition.parameters[id.index()];
             parameter.nature = ParameterNature::Internal;
             parameter.expression = Some("0".to_owned());
-            affected.extend(variables(&parameter.name));
+            affected.extend(used_symbols(&parameter.name, false));
         }
 
         // Dependencies may be declared in any order, so close over them first. A call depends on
@@ -1778,12 +1775,10 @@ impl Model {
         // name is kept with whether it is called. In a body, an argument hides the variable of its
         // name.
         let uses = |expression: &Atom| {
-            let variables = expression.get_all_symbols(false).into_iter();
-            let mut uses = variables.map(|it| (it, false)).collect::<BTreeSet<_>>();
+            let mut uses = BTreeSet::new();
             expression.visitor(&mut |atom| {
-                if let AtomView::Fun(function) = atom {
-                    uses.insert((function.get_symbol(), true));
-                }
+                let called = matches!(atom, AtomView::Fun(_));
+                uses.extend(atom.get_symbol().map(|symbol| (symbol, called)));
                 true
             });
             uses
@@ -1798,31 +1793,34 @@ impl Model {
         let couplings = (self.couplings.iter())
             .map(|coupling| uses(&coupling.expression))
             .collect::<Vec<_>>();
-        let scalars = (self.parameters.iter().map(|it| &it.name))
-            .chain(self.couplings.iter().map(|it| &it.name))
-            .zip(parameters.iter().chain(&couplings))
-            .flat_map(|(name, uses)| variables(name).into_iter().map(|it| (it, uses.clone())));
-        let functions = self.functions.iter().filter_map(|function| {
-            let mut uses = uses(function.expression.as_ref()?);
-            for argument in function.arguments.iter().filter_map(|it| used_symbol(it)) {
-                uses.remove(&(argument, false));
+        let define = |name: &str, called, uses: &BTreeSet<_>| {
+            let names = used_symbols(name, called).into_iter();
+            names.map(|it| (it, uses.clone())).collect::<Vec<_>>()
+        };
+        let names = (self.parameters.iter().map(|it| &it.name))
+            .chain(self.couplings.iter().map(|it| &it.name));
+        let mut definitions = (names.zip(parameters.iter().chain(&couplings)))
+            .flat_map(|(name, uses)| define(name, false, uses))
+            .collect::<Vec<_>>();
+        for function in &self.functions {
+            let Some(mut uses) = function.expression.as_ref().map(uses) else {
+                continue;
+            };
+            for argument in &function.arguments {
+                uses = &uses - &used_symbols(argument, false);
             }
-            Some(((used_symbol(&function.name)?, true), uses))
-        });
-        // A form factor can have arguments, which its value does not name.
-        let form_factors = self.form_factors.iter().flat_map(|form_factor| {
-            let value = form_factor.value.as_ref().map(uses);
-            let name = used_symbol(&form_factor.name);
-            (name.zip(value).into_iter())
-                .flat_map(|(name, uses)| [((name, false), uses.clone()), ((name, true), uses)])
-        });
-        let mut definitions = scalars.chain(functions).collect::<Vec<_>>();
+            definitions.extend(define(&function.name, true, &uses));
+        }
         // A parameter or a coupling goes before a form factor of its name that is not called, and a
         // function with a body before one that is called.
-        let form_factors = form_factors
-            .filter(|(name, _)| definitions.iter().all(|(other, _)| other != name))
-            .collect::<Vec<_>>();
-        definitions.extend(form_factors);
+        let defined = (definitions.iter().map(|it| it.0)).collect::<BTreeSet<_>>();
+        for form_factor in &self.form_factors {
+            let uses = form_factor.value.as_ref().map(uses).unwrap_or_default();
+            for called in [false, true] {
+                let names = define(&form_factor.name, called, &uses).into_iter();
+                definitions.extend(names.filter(|it| !defined.contains(&it.0)));
+            }
+        }
         let mut changed = true;
         while changed {
             changed = false;
@@ -3909,6 +3907,35 @@ mod tests {
                 "gamma(double_mass)",
                 [false, true],
             ),
+            (
+                "gamma(z) = mass*z",
+                "1",
+                "3",
+                "UFO::gamma(double_mass)",
+                [false, true],
+            ),
+            (
+                "UFO::gamma(z) = mass*z",
+                "1",
+                "3",
+                "gamma(double_mass)",
+                [false, true],
+            ),
+            ("other::f(z) = mass*z", "1", "3", "f(7)", [false, false]),
+            (
+                "f(gamma) = UFO::gamma^2",
+                "1",
+                "3*mass",
+                "f(7)",
+                [true, false],
+            ),
+            (
+                "f(UFO::gamma) = gamma^2",
+                "1",
+                "3*mass",
+                "f(7)",
+                [true, false],
+            ),
             // `gamma` is a parameter `double_mass`, and a built-in function.
             ("", "1", "3*mass", "7*gamma", [true, true]),
             ("", "1", "3*mass", "7*UFO::gamma", [true, true]),
@@ -3968,12 +3995,16 @@ mod tests {
         assert_eq!(massless.parameter("g").unwrap().value, value);
 
         // The zeroed parameter itself has a built-in name.
-        file["parameters"][3]["name"] = json!("gamma");
-        file["couplings"][0]["expression"] = json!("7*gamma");
-        let model = Model::from_json(&file.to_string()).unwrap();
-        let gamma = model.parameter_id("gamma").unwrap();
-        let zeroed = model.with_zero_parameters([gamma]).unwrap();
-        assert_eq!(zeroed.coupling("GC1").unwrap().value, None);
+        for name in ["gamma", "pi", "euler_gamma"] {
+            file["parameters"][3]["name"] = json!(name);
+            for coupling in [format!("7*{name}"), format!("7*UFO::{name}")] {
+                file["couplings"][0]["expression"] = json!(coupling);
+                let model = Model::from_json(&file.to_string()).unwrap();
+                let parameter = model.parameter_id(name).unwrap();
+                let zeroed = model.with_zero_parameters([parameter]).unwrap();
+                assert_eq!(zeroed.coupling("GC1").unwrap().value, None, "{coupling}");
+            }
+        }
     }
 
     #[test]
@@ -4015,6 +4046,11 @@ mod tests {
             ("GC1", "7", Some(2.0)),
             ("f", "f(7)", Some(2.0)),
             ("f", "7*f", None),
+            ("gamma", "7*UFO::gamma", None),
+            ("gamma", "7*UFO::gamma(2)", None),
+            ("UFO::gamma", "7*gamma", None),
+            ("other::gamma", "7*gamma", Some(2.0)),
+            ("pi", "7*pi", None),
             // The function `g` has no body.
             ("g", "g(7)", None),
         ] {
