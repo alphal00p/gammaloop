@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["OverlapGroup","OverlapInput","OverlapStructure","SingleGraphOverlapData"]};
+window.SIDEBAR_ITEMS = {"struct":["OverlapInput","OverlapStructure","SingleGraphOverlapData"]};

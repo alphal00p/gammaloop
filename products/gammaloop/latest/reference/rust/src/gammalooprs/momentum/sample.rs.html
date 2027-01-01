@@ -1228,305 +1228,320 @@
 <a href=#1227 id=1227 data-nosnippet>1227</a>            sample: <span class="self">self</span>.sample.lmb_transform(from, to),
 <a href=#1228 id=1228 data-nosnippet>1228</a>        }
 <a href=#1229 id=1229 data-nosnippet>1229</a>    }
-<a href=#1230 id=1230 data-nosnippet>1230</a>}
-<a href=#1231 id=1231 data-nosnippet>1231</a>
-<a href=#1232 id=1232 data-nosnippet>1232</a><span class="attr">#[cfg(test)]
-<a href=#1233 id=1233 data-nosnippet>1233</a></span><span class="kw">mod </span>subspace_tests {
-<a href=#1234 id=1234 data-nosnippet>1234</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
-<a href=#1235 id=1235 data-nosnippet>1235</a>    <span class="kw">use </span><span class="kw">crate</span>::dot;
-<a href=#1236 id=1236 data-nosnippet>1236</a>    <span class="kw">use </span><span class="kw">crate</span>::graph::lmb::LMBwithEdges;
-<a href=#1237 id=1237 data-nosnippet>1237</a>    <span class="kw">use </span><span class="kw">crate</span>::initialisation::test_initialise;
-<a href=#1238 id=1238 data-nosnippet>1238</a>    <span class="kw">use </span>typed_index_collections::ti_vec;
-<a href=#1239 id=1239 data-nosnippet>1239</a>
-<a href=#1240 id=1240 data-nosnippet>1240</a>    <span class="attr">#[test]
-<a href=#1241 id=1241 data-nosnippet>1241</a>    </span><span class="kw">fn </span>canonical_momentum_materialization_preserves_source_metadata() {
-<a href=#1242 id=1242 data-nosnippet>1242</a>        <span class="kw">let </span>one = F::&lt;ArbPrec&gt;::default().one();
-<a href=#1243 id=1243 data-nosnippet>1243</a>        <span class="kw">let </span><span class="kw-2">mut </span>source = MomentumSample {
-<a href=#1244 id=1244 data-nosnippet>1244</a>            sample: BareMomentumSample {
-<a href=#1245 id=1245 data-nosnippet>1245</a>                loop_moms: LoopMomenta::from_iter([ThreeMomentum::new(
-<a href=#1246 id=1246 data-nosnippet>1246</a>                    one.clone(),
-<a href=#1247 id=1247 data-nosnippet>1247</a>                    -<span class="kw-2">&amp;</span>one,
-<a href=#1248 id=1248 data-nosnippet>1248</a>                    one.zero(),
-<a href=#1249 id=1249 data-nosnippet>1249</a>                )]),
-<a href=#1250 id=1250 data-nosnippet>1250</a>                dual_loop_moms: <span class="prelude-val">None</span>,
-<a href=#1251 id=1251 data-nosnippet>1251</a>                loop_mom_cache_id: <span class="number">17</span>,
-<a href=#1252 id=1252 data-nosnippet>1252</a>                loop_mom_base_cache_id: <span class="number">11</span>,
-<a href=#1253 id=1253 data-nosnippet>1253</a>                external_moms: <span class="macro">ti_vec!</span>[FourMomentum::from_args(
-<a href=#1254 id=1254 data-nosnippet>1254</a>                    one.from_i64(<span class="number">4</span>),
-<a href=#1255 id=1255 data-nosnippet>1255</a>                    one.zero(),
-<a href=#1256 id=1256 data-nosnippet>1256</a>                    one.clone(),
-<a href=#1257 id=1257 data-nosnippet>1257</a>                    one.zero()
-<a href=#1258 id=1258 data-nosnippet>1258</a>                )],
-<a href=#1259 id=1259 data-nosnippet>1259</a>                external_mom_cache_id: <span class="number">23</span>,
-<a href=#1260 id=1260 data-nosnippet>1260</a>                external_mom_base_cache_id: <span class="number">19</span>,
-<a href=#1261 id=1261 data-nosnippet>1261</a>                external_rotations: <span class="macro">vec!</span>[RotationMethod::Pi2X],
-<a href=#1262 id=1262 data-nosnippet>1262</a>                jacobian: one.from_i64(<span class="number">3</span>),
-<a href=#1263 id=1263 data-nosnippet>1263</a>                orientation: <span class="prelude-val">Some</span>(<span class="number">7</span>),
-<a href=#1264 id=1264 data-nosnippet>1264</a>                parameterization_branch: <span class="prelude-val">Some</span>(<span class="number">2</span>),
-<a href=#1265 id=1265 data-nosnippet>1265</a>            },
-<a href=#1266 id=1266 data-nosnippet>1266</a>        };
-<a href=#1267 id=1267 data-nosnippet>1267</a>        <span class="kw">fn </span>check&lt;T: FloatLike&gt;(source: <span class="kw-2">&amp;</span>MomentumSample&lt;ArbPrec&gt;) {
-<a href=#1268 id=1268 data-nosnippet>1268</a>            <span class="kw">let </span>native = source.materialize::&lt;T&gt;().unwrap();
-<a href=#1269 id=1269 data-nosnippet>1269</a>            <span class="macro">assert_eq!</span>(native.sample.loop_mom_cache_id, <span class="number">17</span>);
-<a href=#1270 id=1270 data-nosnippet>1270</a>            <span class="macro">assert_eq!</span>(native.sample.loop_mom_base_cache_id, <span class="number">11</span>);
-<a href=#1271 id=1271 data-nosnippet>1271</a>            <span class="macro">assert_eq!</span>(native.sample.external_mom_cache_id, <span class="number">23</span>);
-<a href=#1272 id=1272 data-nosnippet>1272</a>            <span class="macro">assert_eq!</span>(native.sample.external_mom_base_cache_id, <span class="number">19</span>);
-<a href=#1273 id=1273 data-nosnippet>1273</a>            <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#1274 id=1274 data-nosnippet>1274</a>                native.sample.external_rotations[..],
-<a href=#1275 id=1275 data-nosnippet>1275</a>                [RotationMethod::Pi2X]
-<a href=#1276 id=1276 data-nosnippet>1276</a>            ));
-<a href=#1277 id=1277 data-nosnippet>1277</a>            <span class="macro">assert_eq!</span>(native.sample.orientation, <span class="prelude-val">Some</span>(<span class="number">7</span>));
-<a href=#1278 id=1278 data-nosnippet>1278</a>            <span class="macro">assert_eq!</span>(native.sample.parameterization_branch, <span class="prelude-val">Some</span>(<span class="number">2</span>));
-<a href=#1279 id=1279 data-nosnippet>1279</a>            <span class="macro">assert_eq!</span>(native.sample.jacobian, native.one().from_i64(<span class="number">3</span>));
-<a href=#1280 id=1280 data-nosnippet>1280</a>            <span class="macro">assert_eq!</span>(native.sample.loop_moms[LoopIndex(<span class="number">0</span>)].py, -native.one());
-<a href=#1281 id=1281 data-nosnippet>1281</a>        }
-<a href=#1282 id=1282 data-nosnippet>1282</a>        check::&lt;f64&gt;(<span class="kw-2">&amp;</span>source);
-<a href=#1283 id=1283 data-nosnippet>1283</a>        check::&lt;<span class="kw">crate</span>::utils::QuadFloat&gt;(<span class="kw-2">&amp;</span>source);
-<a href=#1284 id=1284 data-nosnippet>1284</a>        check::&lt;ArbPrec&gt;(<span class="kw-2">&amp;</span>source);
-<a href=#1285 id=1285 data-nosnippet>1285</a>        source.sample.dual_loop_moms = <span class="prelude-val">Some</span>(LoopMomenta(<span class="macro">vec!</span>[]));
-<a href=#1286 id=1286 data-nosnippet>1286</a>        <span class="macro">assert!</span>(
-<a href=#1287 id=1287 data-nosnippet>1287</a>            source
-<a href=#1288 id=1288 data-nosnippet>1288</a>                .materialize::&lt;f64&gt;()
-<a href=#1289 id=1289 data-nosnippet>1289</a>                .unwrap_err()
-<a href=#1290 id=1290 data-nosnippet>1290</a>                .to_string()
-<a href=#1291 id=1291 data-nosnippet>1291</a>                .contains(<span class="string">"scalar source"</span>)
-<a href=#1292 id=1292 data-nosnippet>1292</a>        );
-<a href=#1293 id=1293 data-nosnippet>1293</a>    }
-<a href=#1294 id=1294 data-nosnippet>1294</a>
-<a href=#1295 id=1295 data-nosnippet>1295</a>    <span class="attr">#[test]
-<a href=#1296 id=1296 data-nosnippet>1296</a>    </span><span class="kw">fn </span>rotated_samples_record_the_rotations_of_their_externals() {
-<a href=#1297 id=1297 data-nosnippet>1297</a>        test_initialise().unwrap();
-<a href=#1298 id=1298 data-nosnippet>1298</a>        <span class="kw">let </span>sample = BareMomentumSample {
-<a href=#1299 id=1299 data-nosnippet>1299</a>            loop_moms: LoopMomenta::from_iter([ThreeMomentum::new(F(<span class="number">1.0</span>), F(<span class="number">2.0</span>), F(<span class="number">3.0</span>))]),
-<a href=#1300 id=1300 data-nosnippet>1300</a>            dual_loop_moms: <span class="prelude-val">None</span>,
-<a href=#1301 id=1301 data-nosnippet>1301</a>            loop_mom_cache_id: <span class="number">0</span>,
-<a href=#1302 id=1302 data-nosnippet>1302</a>            loop_mom_base_cache_id: <span class="number">0</span>,
-<a href=#1303 id=1303 data-nosnippet>1303</a>            external_moms: <span class="macro">ti_vec!</span>[FourMomentum::from_args(F(<span class="number">4.0</span>), F(<span class="number">0.0</span>), F(<span class="number">0.0</span>), F(<span class="number">0.0</span>))],
-<a href=#1304 id=1304 data-nosnippet>1304</a>            external_mom_cache_id: <span class="number">0</span>,
-<a href=#1305 id=1305 data-nosnippet>1305</a>            external_mom_base_cache_id: <span class="number">0</span>,
-<a href=#1306 id=1306 data-nosnippet>1306</a>            external_rotations: Vec::new(),
-<a href=#1307 id=1307 data-nosnippet>1307</a>            jacobian: F(<span class="number">1.0</span>),
-<a href=#1308 id=1308 data-nosnippet>1308</a>            orientation: <span class="prelude-val">None</span>,
-<a href=#1309 id=1309 data-nosnippet>1309</a>            parameterization_branch: <span class="prelude-val">None</span>,
-<a href=#1310 id=1310 data-nosnippet>1310</a>        };
-<a href=#1311 id=1311 data-nosnippet>1311</a>        <span class="kw">let </span>rotated = sample
-<a href=#1312 id=1312 data-nosnippet>1312</a>            .rotate(<span class="kw-2">&amp;</span>Rotation::new(RotationMethod::Pi2Z), <span class="number">1</span>, <span class="number">1</span>)
-<a href=#1313 id=1313 data-nosnippet>1313</a>            .rotate(<span class="kw-2">&amp;</span>Rotation::new(RotationMethod::Identity), <span class="number">2</span>, <span class="number">2</span>)
-<a href=#1314 id=1314 data-nosnippet>1314</a>            .rotate(<span class="kw-2">&amp;</span>Rotation::new(RotationMethod::Pi2X), <span class="number">3</span>, <span class="number">3</span>);
-<a href=#1315 id=1315 data-nosnippet>1315</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#1316 id=1316 data-nosnippet>1316</a>            rotated.external_rotations[..],
-<a href=#1317 id=1317 data-nosnippet>1317</a>            [RotationMethod::Pi2Z, RotationMethod::Pi2X]
-<a href=#1318 id=1318 data-nosnippet>1318</a>        ));
-<a href=#1319 id=1319 data-nosnippet>1319</a>    }
-<a href=#1320 id=1320 data-nosnippet>1320</a>
-<a href=#1321 id=1321 data-nosnippet>1321</a>    <span class="attr">#[test]
-<a href=#1322 id=1322 data-nosnippet>1322</a>    </span><span class="kw">fn </span>selected_cycle_identity_and_radial_projection_survive_parent_changes() {
-<a href=#1323 id=1323 data-nosnippet>1323</a>        test_initialise().unwrap();
-<a href=#1324 id=1324 data-nosnippet>1324</a>        <span class="kw">let </span>graph: Graph = <span class="macro">dot!</span>(digraph selected_cycles {
-<a href=#1325 id=1325 data-nosnippet>1325</a>            graph [projector=<span class="number">1</span>]
-<a href=#1326 id=1326 data-nosnippet>1326</a>            ext [style=invis]
-<a href=#1327 id=1327 data-nosnippet>1327</a>            edge [num=<span class="number">1 </span>mass=<span class="number">0</span>]
-<a href=#1328 id=1328 data-nosnippet>1328</a>            node [num=<span class="number">1</span>]
-<a href=#1329 id=1329 data-nosnippet>1329</a>            ext-&gt;a:<span class="number">0 </span>[particle=H id=<span class="number">0</span>]
-<a href=#1330 id=1330 data-nosnippet>1330</a>            a-&gt;b [particle=H id=<span class="number">1 </span>name=a1 lmb_id=<span class="number">0</span>]
-<a href=#1331 id=1331 data-nosnippet>1331</a>            b-&gt;a [particle=H id=<span class="number">2 </span>name=a2]
-<a href=#1332 id=1332 data-nosnippet>1332</a>            a-&gt;b [particle=H id=<span class="number">3 </span>name=a3 lmb_id=<span class="number">1</span>]
-<a href=#1333 id=1333 data-nosnippet>1333</a>            b-&gt;c [particle=H id=<span class="number">4 </span>name=b1 lmb_id=<span class="number">2</span>]
-<a href=#1334 id=1334 data-nosnippet>1334</a>            c-&gt;b [particle=H id=<span class="number">5 </span>name=b2]
-<a href=#1335 id=1335 data-nosnippet>1335</a>            b-&gt;c [particle=H id=<span class="number">6 </span>name=b3 lmb_id=<span class="number">3</span>]
-<a href=#1336 id=1336 data-nosnippet>1336</a>            ext-&gt;c:<span class="number">1 </span>[particle=H id=<span class="number">7</span>]
-<a href=#1337 id=1337 data-nosnippet>1337</a>        })
-<a href=#1338 id=1338 data-nosnippet>1338</a>        .unwrap();
-<a href=#1339 id=1339 data-nosnippet>1339</a>        <span class="kw">let </span>edges = [<span class="string">"a1"</span>, <span class="string">"a2"</span>, <span class="string">"a3"</span>, <span class="string">"b1"</span>, <span class="string">"b2"</span>, <span class="string">"b3"</span>]
-<a href=#1340 id=1340 data-nosnippet>1340</a>            .map(|name| graph.edge_name_to_index(name).unwrap());
-<a href=#1341 id=1341 data-nosnippet>1341</a>        <span class="kw">let </span>parent = graph
-<a href=#1342 id=1342 data-nosnippet>1342</a>            .lmb_with_loop_edges([edges[<span class="number">0</span>], edges[<span class="number">2</span>], edges[<span class="number">3</span>], edges[<span class="number">5</span>]].as_slice())
-<a href=#1343 id=1343 data-nosnippet>1343</a>            .unwrap();
-<a href=#1344 id=1344 data-nosnippet>1344</a>        <span class="kw">let </span><span class="kw-2">mut </span>alternate = graph
-<a href=#1345 id=1345 data-nosnippet>1345</a>            .lmb_with_loop_edges([edges[<span class="number">0</span>], edges[<span class="number">2</span>], edges[<span class="number">4</span>], edges[<span class="number">5</span>]].as_slice())
-<a href=#1346 id=1346 data-nosnippet>1346</a>            .unwrap();
-<a href=#1347 id=1347 data-nosnippet>1347</a>        <span class="kw">let </span>old_slot = alternate
-<a href=#1348 id=1348 data-nosnippet>1348</a>            .loop_edges
-<a href=#1349 id=1349 data-nosnippet>1349</a>            .iter_enumerated()
-<a href=#1350 id=1350 data-nosnippet>1350</a>            .find_map(|(index, edge)| (<span class="kw-2">*</span>edge == edges[<span class="number">0</span>]).then_some(index))
-<a href=#1351 id=1351 data-nosnippet>1351</a>            .unwrap();
-<a href=#1352 id=1352 data-nosnippet>1352</a>        alternate.swap_loops(
-<a href=#1353 id=1353 data-nosnippet>1353</a>            old_slot,
-<a href=#1354 id=1354 data-nosnippet>1354</a>            LoopIndex((old_slot.<span class="number">0 </span>+ <span class="number">1</span>) % alternate.loop_edges.len()),
-<a href=#1355 id=1355 data-nosnippet>1355</a>        );
-<a href=#1356 id=1356 data-nosnippet>1356</a>        <span class="kw">let </span>different_cycle = graph
-<a href=#1357 id=1357 data-nosnippet>1357</a>            .lmb_with_loop_edges([edges[<span class="number">0</span>], edges[<span class="number">1</span>], edges[<span class="number">3</span>], edges[<span class="number">5</span>]].as_slice())
+<a href=#1230 id=1230 data-nosnippet>1230</a>
+<a href=#1231 id=1231 data-nosnippet>1231</a>    <span class="doccomment">/// The external momentum of every defining edge of `to` in the routing of `from`: the image of
+<a href=#1232 id=1232 data-nosnippet>1232</a>    /// vanishing loop momenta under [`Self::lmb_transform`].
+<a href=#1233 id=1233 data-nosnippet>1233</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>external_shift(
+<a href=#1234 id=1234 data-nosnippet>1234</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#1235 id=1235 data-nosnippet>1235</a>        from: <span class="kw-2">&amp;</span>LoopMomentumBasis,
+<a href=#1236 id=1236 data-nosnippet>1236</a>        to: <span class="kw-2">&amp;</span>LoopMomentumBasis,
+<a href=#1237 id=1237 data-nosnippet>1237</a>    ) -&gt; LoopMomenta&lt;F&lt;T&gt;&gt; {
+<a href=#1238 id=1238 data-nosnippet>1238</a>        <span class="kw">let </span>origin = LoopMomenta::from_iter(
+<a href=#1239 id=1239 data-nosnippet>1239</a>            <span class="self">self</span>.loop_moms()
+<a href=#1240 id=1240 data-nosnippet>1240</a>                .iter()
+<a href=#1241 id=1241 data-nosnippet>1241</a>                .map(|<span class="kw">_</span>| ThreeMomentum::new(<span class="self">self</span>.zero(), <span class="self">self</span>.zero(), <span class="self">self</span>.zero())),
+<a href=#1242 id=1242 data-nosnippet>1242</a>        );
+<a href=#1243 id=1243 data-nosnippet>1243</a>        origin.lmb_transform(from, to, <span class="kw-2">&amp;</span>extract_external_spatial(<span class="self">self</span>.external_moms()))
+<a href=#1244 id=1244 data-nosnippet>1244</a>    }
+<a href=#1245 id=1245 data-nosnippet>1245</a>}
+<a href=#1246 id=1246 data-nosnippet>1246</a>
+<a href=#1247 id=1247 data-nosnippet>1247</a><span class="attr">#[cfg(test)]
+<a href=#1248 id=1248 data-nosnippet>1248</a></span><span class="kw">mod </span>subspace_tests {
+<a href=#1249 id=1249 data-nosnippet>1249</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#1250 id=1250 data-nosnippet>1250</a>    <span class="kw">use </span><span class="kw">crate</span>::dot;
+<a href=#1251 id=1251 data-nosnippet>1251</a>    <span class="kw">use </span><span class="kw">crate</span>::graph::lmb::LMBwithEdges;
+<a href=#1252 id=1252 data-nosnippet>1252</a>    <span class="kw">use </span><span class="kw">crate</span>::initialisation::test_initialise;
+<a href=#1253 id=1253 data-nosnippet>1253</a>    <span class="kw">use </span>typed_index_collections::ti_vec;
+<a href=#1254 id=1254 data-nosnippet>1254</a>
+<a href=#1255 id=1255 data-nosnippet>1255</a>    <span class="attr">#[test]
+<a href=#1256 id=1256 data-nosnippet>1256</a>    </span><span class="kw">fn </span>canonical_momentum_materialization_preserves_source_metadata() {
+<a href=#1257 id=1257 data-nosnippet>1257</a>        <span class="kw">let </span>one = F::&lt;ArbPrec&gt;::default().one();
+<a href=#1258 id=1258 data-nosnippet>1258</a>        <span class="kw">let </span><span class="kw-2">mut </span>source = MomentumSample {
+<a href=#1259 id=1259 data-nosnippet>1259</a>            sample: BareMomentumSample {
+<a href=#1260 id=1260 data-nosnippet>1260</a>                loop_moms: LoopMomenta::from_iter([ThreeMomentum::new(
+<a href=#1261 id=1261 data-nosnippet>1261</a>                    one.clone(),
+<a href=#1262 id=1262 data-nosnippet>1262</a>                    -<span class="kw-2">&amp;</span>one,
+<a href=#1263 id=1263 data-nosnippet>1263</a>                    one.zero(),
+<a href=#1264 id=1264 data-nosnippet>1264</a>                )]),
+<a href=#1265 id=1265 data-nosnippet>1265</a>                dual_loop_moms: <span class="prelude-val">None</span>,
+<a href=#1266 id=1266 data-nosnippet>1266</a>                loop_mom_cache_id: <span class="number">17</span>,
+<a href=#1267 id=1267 data-nosnippet>1267</a>                loop_mom_base_cache_id: <span class="number">11</span>,
+<a href=#1268 id=1268 data-nosnippet>1268</a>                external_moms: <span class="macro">ti_vec!</span>[FourMomentum::from_args(
+<a href=#1269 id=1269 data-nosnippet>1269</a>                    one.from_i64(<span class="number">4</span>),
+<a href=#1270 id=1270 data-nosnippet>1270</a>                    one.zero(),
+<a href=#1271 id=1271 data-nosnippet>1271</a>                    one.clone(),
+<a href=#1272 id=1272 data-nosnippet>1272</a>                    one.zero()
+<a href=#1273 id=1273 data-nosnippet>1273</a>                )],
+<a href=#1274 id=1274 data-nosnippet>1274</a>                external_mom_cache_id: <span class="number">23</span>,
+<a href=#1275 id=1275 data-nosnippet>1275</a>                external_mom_base_cache_id: <span class="number">19</span>,
+<a href=#1276 id=1276 data-nosnippet>1276</a>                external_rotations: <span class="macro">vec!</span>[RotationMethod::Pi2X],
+<a href=#1277 id=1277 data-nosnippet>1277</a>                jacobian: one.from_i64(<span class="number">3</span>),
+<a href=#1278 id=1278 data-nosnippet>1278</a>                orientation: <span class="prelude-val">Some</span>(<span class="number">7</span>),
+<a href=#1279 id=1279 data-nosnippet>1279</a>                parameterization_branch: <span class="prelude-val">Some</span>(<span class="number">2</span>),
+<a href=#1280 id=1280 data-nosnippet>1280</a>            },
+<a href=#1281 id=1281 data-nosnippet>1281</a>        };
+<a href=#1282 id=1282 data-nosnippet>1282</a>        <span class="kw">fn </span>check&lt;T: FloatLike&gt;(source: <span class="kw-2">&amp;</span>MomentumSample&lt;ArbPrec&gt;) {
+<a href=#1283 id=1283 data-nosnippet>1283</a>            <span class="kw">let </span>native = source.materialize::&lt;T&gt;().unwrap();
+<a href=#1284 id=1284 data-nosnippet>1284</a>            <span class="macro">assert_eq!</span>(native.sample.loop_mom_cache_id, <span class="number">17</span>);
+<a href=#1285 id=1285 data-nosnippet>1285</a>            <span class="macro">assert_eq!</span>(native.sample.loop_mom_base_cache_id, <span class="number">11</span>);
+<a href=#1286 id=1286 data-nosnippet>1286</a>            <span class="macro">assert_eq!</span>(native.sample.external_mom_cache_id, <span class="number">23</span>);
+<a href=#1287 id=1287 data-nosnippet>1287</a>            <span class="macro">assert_eq!</span>(native.sample.external_mom_base_cache_id, <span class="number">19</span>);
+<a href=#1288 id=1288 data-nosnippet>1288</a>            <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#1289 id=1289 data-nosnippet>1289</a>                native.sample.external_rotations[..],
+<a href=#1290 id=1290 data-nosnippet>1290</a>                [RotationMethod::Pi2X]
+<a href=#1291 id=1291 data-nosnippet>1291</a>            ));
+<a href=#1292 id=1292 data-nosnippet>1292</a>            <span class="macro">assert_eq!</span>(native.sample.orientation, <span class="prelude-val">Some</span>(<span class="number">7</span>));
+<a href=#1293 id=1293 data-nosnippet>1293</a>            <span class="macro">assert_eq!</span>(native.sample.parameterization_branch, <span class="prelude-val">Some</span>(<span class="number">2</span>));
+<a href=#1294 id=1294 data-nosnippet>1294</a>            <span class="macro">assert_eq!</span>(native.sample.jacobian, native.one().from_i64(<span class="number">3</span>));
+<a href=#1295 id=1295 data-nosnippet>1295</a>            <span class="macro">assert_eq!</span>(native.sample.loop_moms[LoopIndex(<span class="number">0</span>)].py, -native.one());
+<a href=#1296 id=1296 data-nosnippet>1296</a>        }
+<a href=#1297 id=1297 data-nosnippet>1297</a>        check::&lt;f64&gt;(<span class="kw-2">&amp;</span>source);
+<a href=#1298 id=1298 data-nosnippet>1298</a>        check::&lt;<span class="kw">crate</span>::utils::QuadFloat&gt;(<span class="kw-2">&amp;</span>source);
+<a href=#1299 id=1299 data-nosnippet>1299</a>        check::&lt;ArbPrec&gt;(<span class="kw-2">&amp;</span>source);
+<a href=#1300 id=1300 data-nosnippet>1300</a>        source.sample.dual_loop_moms = <span class="prelude-val">Some</span>(LoopMomenta(<span class="macro">vec!</span>[]));
+<a href=#1301 id=1301 data-nosnippet>1301</a>        <span class="macro">assert!</span>(
+<a href=#1302 id=1302 data-nosnippet>1302</a>            source
+<a href=#1303 id=1303 data-nosnippet>1303</a>                .materialize::&lt;f64&gt;()
+<a href=#1304 id=1304 data-nosnippet>1304</a>                .unwrap_err()
+<a href=#1305 id=1305 data-nosnippet>1305</a>                .to_string()
+<a href=#1306 id=1306 data-nosnippet>1306</a>                .contains(<span class="string">"scalar source"</span>)
+<a href=#1307 id=1307 data-nosnippet>1307</a>        );
+<a href=#1308 id=1308 data-nosnippet>1308</a>    }
+<a href=#1309 id=1309 data-nosnippet>1309</a>
+<a href=#1310 id=1310 data-nosnippet>1310</a>    <span class="attr">#[test]
+<a href=#1311 id=1311 data-nosnippet>1311</a>    </span><span class="kw">fn </span>rotated_samples_record_the_rotations_of_their_externals() {
+<a href=#1312 id=1312 data-nosnippet>1312</a>        test_initialise().unwrap();
+<a href=#1313 id=1313 data-nosnippet>1313</a>        <span class="kw">let </span>sample = BareMomentumSample {
+<a href=#1314 id=1314 data-nosnippet>1314</a>            loop_moms: LoopMomenta::from_iter([ThreeMomentum::new(F(<span class="number">1.0</span>), F(<span class="number">2.0</span>), F(<span class="number">3.0</span>))]),
+<a href=#1315 id=1315 data-nosnippet>1315</a>            dual_loop_moms: <span class="prelude-val">None</span>,
+<a href=#1316 id=1316 data-nosnippet>1316</a>            loop_mom_cache_id: <span class="number">0</span>,
+<a href=#1317 id=1317 data-nosnippet>1317</a>            loop_mom_base_cache_id: <span class="number">0</span>,
+<a href=#1318 id=1318 data-nosnippet>1318</a>            external_moms: <span class="macro">ti_vec!</span>[FourMomentum::from_args(F(<span class="number">4.0</span>), F(<span class="number">0.0</span>), F(<span class="number">0.0</span>), F(<span class="number">0.0</span>))],
+<a href=#1319 id=1319 data-nosnippet>1319</a>            external_mom_cache_id: <span class="number">0</span>,
+<a href=#1320 id=1320 data-nosnippet>1320</a>            external_mom_base_cache_id: <span class="number">0</span>,
+<a href=#1321 id=1321 data-nosnippet>1321</a>            external_rotations: Vec::new(),
+<a href=#1322 id=1322 data-nosnippet>1322</a>            jacobian: F(<span class="number">1.0</span>),
+<a href=#1323 id=1323 data-nosnippet>1323</a>            orientation: <span class="prelude-val">None</span>,
+<a href=#1324 id=1324 data-nosnippet>1324</a>            parameterization_branch: <span class="prelude-val">None</span>,
+<a href=#1325 id=1325 data-nosnippet>1325</a>        };
+<a href=#1326 id=1326 data-nosnippet>1326</a>        <span class="kw">let </span>rotated = sample
+<a href=#1327 id=1327 data-nosnippet>1327</a>            .rotate(<span class="kw-2">&amp;</span>Rotation::new(RotationMethod::Pi2Z), <span class="number">1</span>, <span class="number">1</span>)
+<a href=#1328 id=1328 data-nosnippet>1328</a>            .rotate(<span class="kw-2">&amp;</span>Rotation::new(RotationMethod::Identity), <span class="number">2</span>, <span class="number">2</span>)
+<a href=#1329 id=1329 data-nosnippet>1329</a>            .rotate(<span class="kw-2">&amp;</span>Rotation::new(RotationMethod::Pi2X), <span class="number">3</span>, <span class="number">3</span>);
+<a href=#1330 id=1330 data-nosnippet>1330</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#1331 id=1331 data-nosnippet>1331</a>            rotated.external_rotations[..],
+<a href=#1332 id=1332 data-nosnippet>1332</a>            [RotationMethod::Pi2Z, RotationMethod::Pi2X]
+<a href=#1333 id=1333 data-nosnippet>1333</a>        ));
+<a href=#1334 id=1334 data-nosnippet>1334</a>    }
+<a href=#1335 id=1335 data-nosnippet>1335</a>
+<a href=#1336 id=1336 data-nosnippet>1336</a>    <span class="attr">#[test]
+<a href=#1337 id=1337 data-nosnippet>1337</a>    </span><span class="kw">fn </span>selected_cycle_identity_and_radial_projection_survive_parent_changes() {
+<a href=#1338 id=1338 data-nosnippet>1338</a>        test_initialise().unwrap();
+<a href=#1339 id=1339 data-nosnippet>1339</a>        <span class="kw">let </span>graph: Graph = <span class="macro">dot!</span>(digraph selected_cycles {
+<a href=#1340 id=1340 data-nosnippet>1340</a>            graph [projector=<span class="number">1</span>]
+<a href=#1341 id=1341 data-nosnippet>1341</a>            ext [style=invis]
+<a href=#1342 id=1342 data-nosnippet>1342</a>            edge [num=<span class="number">1 </span>mass=<span class="number">0</span>]
+<a href=#1343 id=1343 data-nosnippet>1343</a>            node [num=<span class="number">1</span>]
+<a href=#1344 id=1344 data-nosnippet>1344</a>            ext-&gt;a:<span class="number">0 </span>[particle=H id=<span class="number">0</span>]
+<a href=#1345 id=1345 data-nosnippet>1345</a>            a-&gt;b [particle=H id=<span class="number">1 </span>name=a1 lmb_id=<span class="number">0</span>]
+<a href=#1346 id=1346 data-nosnippet>1346</a>            b-&gt;a [particle=H id=<span class="number">2 </span>name=a2]
+<a href=#1347 id=1347 data-nosnippet>1347</a>            a-&gt;b [particle=H id=<span class="number">3 </span>name=a3 lmb_id=<span class="number">1</span>]
+<a href=#1348 id=1348 data-nosnippet>1348</a>            b-&gt;c [particle=H id=<span class="number">4 </span>name=b1 lmb_id=<span class="number">2</span>]
+<a href=#1349 id=1349 data-nosnippet>1349</a>            c-&gt;b [particle=H id=<span class="number">5 </span>name=b2]
+<a href=#1350 id=1350 data-nosnippet>1350</a>            b-&gt;c [particle=H id=<span class="number">6 </span>name=b3 lmb_id=<span class="number">3</span>]
+<a href=#1351 id=1351 data-nosnippet>1351</a>            ext-&gt;c:<span class="number">1 </span>[particle=H id=<span class="number">7</span>]
+<a href=#1352 id=1352 data-nosnippet>1352</a>        })
+<a href=#1353 id=1353 data-nosnippet>1353</a>        .unwrap();
+<a href=#1354 id=1354 data-nosnippet>1354</a>        <span class="kw">let </span>edges = [<span class="string">"a1"</span>, <span class="string">"a2"</span>, <span class="string">"a3"</span>, <span class="string">"b1"</span>, <span class="string">"b2"</span>, <span class="string">"b3"</span>]
+<a href=#1355 id=1355 data-nosnippet>1355</a>            .map(|name| graph.edge_name_to_index(name).unwrap());
+<a href=#1356 id=1356 data-nosnippet>1356</a>        <span class="kw">let </span>parent = graph
+<a href=#1357 id=1357 data-nosnippet>1357</a>            .lmb_with_loop_edges([edges[<span class="number">0</span>], edges[<span class="number">2</span>], edges[<span class="number">3</span>], edges[<span class="number">5</span>]].as_slice())
 <a href=#1358 id=1358 data-nosnippet>1358</a>            .unwrap();
-<a href=#1359 id=1359 data-nosnippet>1359</a>        <span class="kw">let </span>lmbs = <span class="macro">ti_vec!</span>[parent, alternate, different_cycle];
-<a href=#1360 id=1360 data-nosnippet>1360</a>        <span class="kw">let </span>subspaces = (<span class="number">0</span>..<span class="number">3</span>)
-<a href=#1361 id=1361 data-nosnippet>1361</a>            .map(|index| {
-<a href=#1362 id=1362 data-nosnippet>1362</a>                SubspaceData::new_from_parent_basis_edges(
-<a href=#1363 id=1363 data-nosnippet>1363</a>                    <span class="kw-2">&amp;</span>[edges[<span class="number">0</span>]],
-<a href=#1364 id=1364 data-nosnippet>1364</a>                    <span class="kw-2">&amp;</span>graph.full_filter(),
-<a href=#1365 id=1365 data-nosnippet>1365</a>                    LmbIndex::from(index),
-<a href=#1366 id=1366 data-nosnippet>1366</a>                    <span class="kw-2">&amp;</span>graph,
-<a href=#1367 id=1367 data-nosnippet>1367</a>                    <span class="kw-2">&amp;</span>lmbs,
-<a href=#1368 id=1368 data-nosnippet>1368</a>                )
-<a href=#1369 id=1369 data-nosnippet>1369</a>                .unwrap()
-<a href=#1370 id=1370 data-nosnippet>1370</a>            })
-<a href=#1371 id=1371 data-nosnippet>1371</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#1372 id=1372 data-nosnippet>1372</a>        <span class="macro">assert_ne!</span>(subspaces[<span class="number">0</span>].lmb_indices, subspaces[<span class="number">1</span>].lmb_indices);
-<a href=#1373 id=1373 data-nosnippet>1373</a>        <span class="macro">assert_eq!</span>(
-<a href=#1374 id=1374 data-nosnippet>1374</a>            subspaces[<span class="number">0</span>].solve_signature(<span class="kw-2">&amp;</span>lmbs),
-<a href=#1375 id=1375 data-nosnippet>1375</a>            subspaces[<span class="number">1</span>].solve_signature(<span class="kw-2">&amp;</span>lmbs)
-<a href=#1376 id=1376 data-nosnippet>1376</a>        );
-<a href=#1377 id=1377 data-nosnippet>1377</a>        <span class="macro">assert!</span>(subspaces[<span class="number">0</span>].has_equivalent_embedding(<span class="kw-2">&amp;</span>subspaces[<span class="number">1</span>], <span class="kw-2">&amp;</span>lmbs));
-<a href=#1378 id=1378 data-nosnippet>1378</a>        <span class="macro">assert_ne!</span>(
-<a href=#1379 id=1379 data-nosnippet>1379</a>            subspaces[<span class="number">0</span>].solve_signature(<span class="kw-2">&amp;</span>lmbs),
-<a href=#1380 id=1380 data-nosnippet>1380</a>            subspaces[<span class="number">2</span>].solve_signature(<span class="kw-2">&amp;</span>lmbs)
-<a href=#1381 id=1381 data-nosnippet>1381</a>        );
-<a href=#1382 id=1382 data-nosnippet>1382</a>        <span class="macro">assert!</span>(!subspaces[<span class="number">0</span>].has_equivalent_embedding(<span class="kw-2">&amp;</span>subspaces[<span class="number">2</span>], <span class="kw-2">&amp;</span>lmbs));
-<a href=#1383 id=1383 data-nosnippet>1383</a>        <span class="kw">let </span>independent = SubspaceData::new_from_parent_basis_edges(
-<a href=#1384 id=1384 data-nosnippet>1384</a>            <span class="kw-2">&amp;</span>[edges[<span class="number">5</span>]],
-<a href=#1385 id=1385 data-nosnippet>1385</a>            <span class="kw-2">&amp;</span>graph.full_filter(),
-<a href=#1386 id=1386 data-nosnippet>1386</a>            LmbIndex::from(<span class="number">1</span>),
-<a href=#1387 id=1387 data-nosnippet>1387</a>            <span class="kw-2">&amp;</span>graph,
-<a href=#1388 id=1388 data-nosnippet>1388</a>            <span class="kw-2">&amp;</span>lmbs,
-<a href=#1389 id=1389 data-nosnippet>1389</a>        )
-<a href=#1390 id=1390 data-nosnippet>1390</a>        .unwrap();
-<a href=#1391 id=1391 data-nosnippet>1391</a>        <span class="macro">assert!</span>(subspaces[<span class="number">0</span>].is_mergable_with(<span class="kw-2">&amp;</span>independent, <span class="kw-2">&amp;</span>lmbs));
-<a href=#1392 id=1392 data-nosnippet>1392</a>        <span class="macro">assert!</span>(!subspaces[<span class="number">0</span>].is_mergable_with(<span class="kw-2">&amp;</span>subspaces[<span class="number">2</span>], <span class="kw-2">&amp;</span>lmbs));
-<a href=#1393 id=1393 data-nosnippet>1393</a>
-<a href=#1394 id=1394 data-nosnippet>1394</a>        <span class="kw">let </span>momenta = LoopMomenta::from_iter(
-<a href=#1395 id=1395 data-nosnippet>1395</a>            (<span class="number">0</span>..<span class="number">4</span>).map(|i| ThreeMomentum::new(F(i <span class="kw">as </span>f64 + <span class="number">1.0</span>), F(<span class="number">2.0</span>), F(-<span class="number">3.0</span>))),
+<a href=#1359 id=1359 data-nosnippet>1359</a>        <span class="kw">let </span><span class="kw-2">mut </span>alternate = graph
+<a href=#1360 id=1360 data-nosnippet>1360</a>            .lmb_with_loop_edges([edges[<span class="number">0</span>], edges[<span class="number">2</span>], edges[<span class="number">4</span>], edges[<span class="number">5</span>]].as_slice())
+<a href=#1361 id=1361 data-nosnippet>1361</a>            .unwrap();
+<a href=#1362 id=1362 data-nosnippet>1362</a>        <span class="kw">let </span>old_slot = alternate
+<a href=#1363 id=1363 data-nosnippet>1363</a>            .loop_edges
+<a href=#1364 id=1364 data-nosnippet>1364</a>            .iter_enumerated()
+<a href=#1365 id=1365 data-nosnippet>1365</a>            .find_map(|(index, edge)| (<span class="kw-2">*</span>edge == edges[<span class="number">0</span>]).then_some(index))
+<a href=#1366 id=1366 data-nosnippet>1366</a>            .unwrap();
+<a href=#1367 id=1367 data-nosnippet>1367</a>        alternate.swap_loops(
+<a href=#1368 id=1368 data-nosnippet>1368</a>            old_slot,
+<a href=#1369 id=1369 data-nosnippet>1369</a>            LoopIndex((old_slot.<span class="number">0 </span>+ <span class="number">1</span>) % alternate.loop_edges.len()),
+<a href=#1370 id=1370 data-nosnippet>1370</a>        );
+<a href=#1371 id=1371 data-nosnippet>1371</a>        <span class="kw">let </span>different_cycle = graph
+<a href=#1372 id=1372 data-nosnippet>1372</a>            .lmb_with_loop_edges([edges[<span class="number">0</span>], edges[<span class="number">1</span>], edges[<span class="number">3</span>], edges[<span class="number">5</span>]].as_slice())
+<a href=#1373 id=1373 data-nosnippet>1373</a>            .unwrap();
+<a href=#1374 id=1374 data-nosnippet>1374</a>        <span class="kw">let </span>lmbs = <span class="macro">ti_vec!</span>[parent, alternate, different_cycle];
+<a href=#1375 id=1375 data-nosnippet>1375</a>        <span class="kw">let </span>subspaces = (<span class="number">0</span>..<span class="number">3</span>)
+<a href=#1376 id=1376 data-nosnippet>1376</a>            .map(|index| {
+<a href=#1377 id=1377 data-nosnippet>1377</a>                SubspaceData::new_from_parent_basis_edges(
+<a href=#1378 id=1378 data-nosnippet>1378</a>                    <span class="kw-2">&amp;</span>[edges[<span class="number">0</span>]],
+<a href=#1379 id=1379 data-nosnippet>1379</a>                    <span class="kw-2">&amp;</span>graph.full_filter(),
+<a href=#1380 id=1380 data-nosnippet>1380</a>                    LmbIndex::from(index),
+<a href=#1381 id=1381 data-nosnippet>1381</a>                    <span class="kw-2">&amp;</span>graph,
+<a href=#1382 id=1382 data-nosnippet>1382</a>                    <span class="kw-2">&amp;</span>lmbs,
+<a href=#1383 id=1383 data-nosnippet>1383</a>                )
+<a href=#1384 id=1384 data-nosnippet>1384</a>                .unwrap()
+<a href=#1385 id=1385 data-nosnippet>1385</a>            })
+<a href=#1386 id=1386 data-nosnippet>1386</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#1387 id=1387 data-nosnippet>1387</a>        <span class="macro">assert_ne!</span>(subspaces[<span class="number">0</span>].lmb_indices, subspaces[<span class="number">1</span>].lmb_indices);
+<a href=#1388 id=1388 data-nosnippet>1388</a>        <span class="macro">assert_eq!</span>(
+<a href=#1389 id=1389 data-nosnippet>1389</a>            subspaces[<span class="number">0</span>].solve_signature(<span class="kw-2">&amp;</span>lmbs),
+<a href=#1390 id=1390 data-nosnippet>1390</a>            subspaces[<span class="number">1</span>].solve_signature(<span class="kw-2">&amp;</span>lmbs)
+<a href=#1391 id=1391 data-nosnippet>1391</a>        );
+<a href=#1392 id=1392 data-nosnippet>1392</a>        <span class="macro">assert!</span>(subspaces[<span class="number">0</span>].has_equivalent_embedding(<span class="kw-2">&amp;</span>subspaces[<span class="number">1</span>], <span class="kw-2">&amp;</span>lmbs));
+<a href=#1393 id=1393 data-nosnippet>1393</a>        <span class="macro">assert_ne!</span>(
+<a href=#1394 id=1394 data-nosnippet>1394</a>            subspaces[<span class="number">0</span>].solve_signature(<span class="kw-2">&amp;</span>lmbs),
+<a href=#1395 id=1395 data-nosnippet>1395</a>            subspaces[<span class="number">2</span>].solve_signature(<span class="kw-2">&amp;</span>lmbs)
 <a href=#1396 id=1396 data-nosnippet>1396</a>        );
-<a href=#1397 id=1397 data-nosnippet>1397</a>        <span class="kw">let </span>externals = [
-<a href=#1398 id=1398 data-nosnippet>1398</a>            ThreeMomentum::new(F(<span class="number">3.0</span>), F(<span class="number">2.0</span>), F(<span class="number">1.0</span>)),
-<a href=#1399 id=1399 data-nosnippet>1399</a>            ThreeMomentum::new(F(-<span class="number">3.0</span>), F(-<span class="number">2.0</span>), F(-<span class="number">1.0</span>)),
-<a href=#1400 id=1400 data-nosnippet>1400</a>        ]
-<a href=#1401 id=1401 data-nosnippet>1401</a>        .into_iter()
-<a href=#1402 id=1402 data-nosnippet>1402</a>        .collect();
-<a href=#1403 id=1403 data-nosnippet>1403</a>        <span class="kw">let </span>transformed = momenta.lmb_transform(
-<a href=#1404 id=1404 data-nosnippet>1404</a>            <span class="kw-2">&amp;</span>lmbs[LmbIndex::from(<span class="number">0</span>)],
-<a href=#1405 id=1405 data-nosnippet>1405</a>            <span class="kw-2">&amp;</span>lmbs[LmbIndex::from(<span class="number">1</span>)],
-<a href=#1406 id=1406 data-nosnippet>1406</a>            <span class="kw-2">&amp;</span>externals,
-<a href=#1407 id=1407 data-nosnippet>1407</a>        );
-<a href=#1408 id=1408 data-nosnippet>1408</a>        <span class="kw">let </span><span class="kw-2">mut </span>centers = [momenta.clone(), momenta.clone()];
-<a href=#1409 id=1409 data-nosnippet>1409</a>        <span class="kw">for </span>(center, subspace) <span class="kw">in </span>centers.iter_mut().zip(<span class="kw-2">&amp;</span>subspaces) {
-<a href=#1410 id=1410 data-nosnippet>1410</a>            <span class="kw">for </span>momentum <span class="kw">in </span><span class="kw-2">&amp;mut </span>center.<span class="number">0 </span>{
-<a href=#1411 id=1411 data-nosnippet>1411</a>                <span class="kw-2">*</span>momentum = ThreeMomentum::new(F(<span class="number">0.0</span>), F(<span class="number">0.0</span>), F(<span class="number">0.0</span>));
-<a href=#1412 id=1412 data-nosnippet>1412</a>            }
-<a href=#1413 id=1413 data-nosnippet>1413</a>            center[subspace.lmb_indices[<span class="number">0</span>]] = ThreeMomentum::new(F(<span class="number">4.0</span>), F(-<span class="number">5.0</span>), F(<span class="number">6.0</span>));
-<a href=#1414 id=1414 data-nosnippet>1414</a>        }
-<a href=#1415 id=1415 data-nosnippet>1415</a>        <span class="kw">let </span>shifted = <span class="kw-2">&amp;</span>momenta - <span class="kw-2">&amp;</span>centers[<span class="number">0</span>];
-<a href=#1416 id=1416 data-nosnippet>1416</a>        <span class="kw">let </span>alternate_shifted = <span class="kw-2">&amp;</span>transformed - <span class="kw-2">&amp;</span>centers[<span class="number">1</span>];
-<a href=#1417 id=1417 data-nosnippet>1417</a>        <span class="macro">assert_eq!</span>(
-<a href=#1418 id=1418 data-nosnippet>1418</a>            shifted.hyper_radius_squared(subspaces[<span class="number">0</span>].as_subspace_simple()),
-<a href=#1419 id=1419 data-nosnippet>1419</a>            alternate_shifted.hyper_radius_squared(subspaces[<span class="number">1</span>].as_subspace_simple()),
-<a href=#1420 id=1420 data-nosnippet>1420</a>        );
-<a href=#1421 id=1421 data-nosnippet>1421</a>        <span class="kw">let </span>projected = <span class="kw-2">&amp;</span>shifted.rescale(<span class="kw-2">&amp;</span>F(<span class="number">0.37</span>), subspaces[<span class="number">0</span>].as_subspace_simple()) + <span class="kw-2">&amp;</span>centers[<span class="number">0</span>];
-<a href=#1422 id=1422 data-nosnippet>1422</a>        <span class="kw">let </span>alternate_projected =
-<a href=#1423 id=1423 data-nosnippet>1423</a>            <span class="kw-2">&amp;</span>alternate_shifted.rescale(<span class="kw-2">&amp;</span>F(<span class="number">0.37</span>), subspaces[<span class="number">1</span>].as_subspace_simple()) + <span class="kw-2">&amp;</span>centers[<span class="number">1</span>];
-<a href=#1424 id=1424 data-nosnippet>1424</a>        <span class="kw">let </span>expected = projected.lmb_transform(
-<a href=#1425 id=1425 data-nosnippet>1425</a>            <span class="kw-2">&amp;</span>lmbs[LmbIndex::from(<span class="number">0</span>)],
-<a href=#1426 id=1426 data-nosnippet>1426</a>            <span class="kw-2">&amp;</span>lmbs[LmbIndex::from(<span class="number">1</span>)],
-<a href=#1427 id=1427 data-nosnippet>1427</a>            <span class="kw-2">&amp;</span>externals,
-<a href=#1428 id=1428 data-nosnippet>1428</a>        );
-<a href=#1429 id=1429 data-nosnippet>1429</a>        <span class="kw">for </span>(actual, expected) <span class="kw">in </span>alternate_projected.iter().zip(expected.iter()) {
-<a href=#1430 id=1430 data-nosnippet>1430</a>            <span class="macro">assert!</span>((actual - expected).norm_squared() &lt; F(<span class="number">1e-24</span>));
-<a href=#1431 id=1431 data-nosnippet>1431</a>        }
-<a href=#1432 id=1432 data-nosnippet>1432</a>    }
-<a href=#1433 id=1433 data-nosnippet>1433</a>
-<a href=#1434 id=1434 data-nosnippet>1434</a>    <span class="attr">#[test]
-<a href=#1435 id=1435 data-nosnippet>1435</a>    </span><span class="kw">fn </span>explicit_parent_basis_edges_recover_their_fundamental_cycle_subspace() {
-<a href=#1436 id=1436 data-nosnippet>1436</a>        test_initialise().unwrap();
-<a href=#1437 id=1437 data-nosnippet>1437</a>        <span class="kw">let </span>graph: Graph = <span class="macro">dot!</span>(digraph explicit_basis_subspace {
-<a href=#1438 id=1438 data-nosnippet>1438</a>            graph [projector=<span class="number">1</span>]
-<a href=#1439 id=1439 data-nosnippet>1439</a>            ext [style=invis]
-<a href=#1440 id=1440 data-nosnippet>1440</a>            edge [num=<span class="number">1 </span>mass=<span class="number">0</span>]
-<a href=#1441 id=1441 data-nosnippet>1441</a>            node [num=<span class="number">1</span>]
-<a href=#1442 id=1442 data-nosnippet>1442</a>            ext-&gt;v1:<span class="number">0 </span>[particle=H id=<span class="number">0</span>]
-<a href=#1443 id=1443 data-nosnippet>1443</a>            v1-&gt;v2 [particle=H id=<span class="number">1 </span>lmb_id=<span class="number">0</span>]
-<a href=#1444 id=1444 data-nosnippet>1444</a>            v2-&gt;v1 [particle=H id=<span class="number">2 </span>lmb_id=<span class="number">2</span>]
-<a href=#1445 id=1445 data-nosnippet>1445</a>            v1-&gt;v2 [particle=H id=<span class="number">3 </span>lmb_id=<span class="number">1</span>]
-<a href=#1446 id=1446 data-nosnippet>1446</a>            v2-&gt;v1 [particle=H id=<span class="number">4</span>]
-<a href=#1447 id=1447 data-nosnippet>1447</a>            ext-&gt;v2:<span class="number">1 </span>[particle=H id=<span class="number">5</span>]
-<a href=#1448 id=1448 data-nosnippet>1448</a>        })
-<a href=#1449 id=1449 data-nosnippet>1449</a>        .unwrap();
-<a href=#1450 id=1450 data-nosnippet>1450</a>        <span class="kw">let </span>all_lmbs = <span class="macro">ti_vec!</span>[graph.loop_momentum_basis.clone()];
-<a href=#1451 id=1451 data-nosnippet>1451</a>        <span class="kw">let </span>requested = [
-<a href=#1452 id=1452 data-nosnippet>1452</a>            graph.loop_momentum_basis.loop_edges[LoopIndex(<span class="number">0</span>)],
-<a href=#1453 id=1453 data-nosnippet>1453</a>            graph.loop_momentum_basis.loop_edges[LoopIndex(<span class="number">2</span>)],
-<a href=#1454 id=1454 data-nosnippet>1454</a>        ];
-<a href=#1455 id=1455 data-nosnippet>1455</a>        <span class="kw">let </span>containing_subgraph: SuBitGraph = graph.full_filter();
-<a href=#1456 id=1456 data-nosnippet>1456</a>
-<a href=#1457 id=1457 data-nosnippet>1457</a>        <span class="kw">let </span>subspace = SubspaceData::new_from_parent_basis_edges(
-<a href=#1458 id=1458 data-nosnippet>1458</a>            <span class="kw-2">&amp;</span>requested,
-<a href=#1459 id=1459 data-nosnippet>1459</a>            <span class="kw-2">&amp;</span>containing_subgraph,
-<a href=#1460 id=1460 data-nosnippet>1460</a>            LmbIndex::from(<span class="number">0</span>),
-<a href=#1461 id=1461 data-nosnippet>1461</a>            <span class="kw-2">&amp;</span>graph,
-<a href=#1462 id=1462 data-nosnippet>1462</a>            <span class="kw-2">&amp;</span>all_lmbs,
-<a href=#1463 id=1463 data-nosnippet>1463</a>        )
+<a href=#1397 id=1397 data-nosnippet>1397</a>        <span class="macro">assert!</span>(!subspaces[<span class="number">0</span>].has_equivalent_embedding(<span class="kw-2">&amp;</span>subspaces[<span class="number">2</span>], <span class="kw-2">&amp;</span>lmbs));
+<a href=#1398 id=1398 data-nosnippet>1398</a>        <span class="kw">let </span>independent = SubspaceData::new_from_parent_basis_edges(
+<a href=#1399 id=1399 data-nosnippet>1399</a>            <span class="kw-2">&amp;</span>[edges[<span class="number">5</span>]],
+<a href=#1400 id=1400 data-nosnippet>1400</a>            <span class="kw-2">&amp;</span>graph.full_filter(),
+<a href=#1401 id=1401 data-nosnippet>1401</a>            LmbIndex::from(<span class="number">1</span>),
+<a href=#1402 id=1402 data-nosnippet>1402</a>            <span class="kw-2">&amp;</span>graph,
+<a href=#1403 id=1403 data-nosnippet>1403</a>            <span class="kw-2">&amp;</span>lmbs,
+<a href=#1404 id=1404 data-nosnippet>1404</a>        )
+<a href=#1405 id=1405 data-nosnippet>1405</a>        .unwrap();
+<a href=#1406 id=1406 data-nosnippet>1406</a>        <span class="macro">assert!</span>(subspaces[<span class="number">0</span>].is_mergable_with(<span class="kw-2">&amp;</span>independent, <span class="kw-2">&amp;</span>lmbs));
+<a href=#1407 id=1407 data-nosnippet>1407</a>        <span class="macro">assert!</span>(!subspaces[<span class="number">0</span>].is_mergable_with(<span class="kw-2">&amp;</span>subspaces[<span class="number">2</span>], <span class="kw-2">&amp;</span>lmbs));
+<a href=#1408 id=1408 data-nosnippet>1408</a>
+<a href=#1409 id=1409 data-nosnippet>1409</a>        <span class="kw">let </span>momenta = LoopMomenta::from_iter(
+<a href=#1410 id=1410 data-nosnippet>1410</a>            (<span class="number">0</span>..<span class="number">4</span>).map(|i| ThreeMomentum::new(F(i <span class="kw">as </span>f64 + <span class="number">1.0</span>), F(<span class="number">2.0</span>), F(-<span class="number">3.0</span>))),
+<a href=#1411 id=1411 data-nosnippet>1411</a>        );
+<a href=#1412 id=1412 data-nosnippet>1412</a>        <span class="kw">let </span>externals = [
+<a href=#1413 id=1413 data-nosnippet>1413</a>            ThreeMomentum::new(F(<span class="number">3.0</span>), F(<span class="number">2.0</span>), F(<span class="number">1.0</span>)),
+<a href=#1414 id=1414 data-nosnippet>1414</a>            ThreeMomentum::new(F(-<span class="number">3.0</span>), F(-<span class="number">2.0</span>), F(-<span class="number">1.0</span>)),
+<a href=#1415 id=1415 data-nosnippet>1415</a>        ]
+<a href=#1416 id=1416 data-nosnippet>1416</a>        .into_iter()
+<a href=#1417 id=1417 data-nosnippet>1417</a>        .collect();
+<a href=#1418 id=1418 data-nosnippet>1418</a>        <span class="kw">let </span>transformed = momenta.lmb_transform(
+<a href=#1419 id=1419 data-nosnippet>1419</a>            <span class="kw-2">&amp;</span>lmbs[LmbIndex::from(<span class="number">0</span>)],
+<a href=#1420 id=1420 data-nosnippet>1420</a>            <span class="kw-2">&amp;</span>lmbs[LmbIndex::from(<span class="number">1</span>)],
+<a href=#1421 id=1421 data-nosnippet>1421</a>            <span class="kw-2">&amp;</span>externals,
+<a href=#1422 id=1422 data-nosnippet>1422</a>        );
+<a href=#1423 id=1423 data-nosnippet>1423</a>        <span class="kw">let </span><span class="kw-2">mut </span>centers = [momenta.clone(), momenta.clone()];
+<a href=#1424 id=1424 data-nosnippet>1424</a>        <span class="kw">for </span>(center, subspace) <span class="kw">in </span>centers.iter_mut().zip(<span class="kw-2">&amp;</span>subspaces) {
+<a href=#1425 id=1425 data-nosnippet>1425</a>            <span class="kw">for </span>momentum <span class="kw">in </span><span class="kw-2">&amp;mut </span>center.<span class="number">0 </span>{
+<a href=#1426 id=1426 data-nosnippet>1426</a>                <span class="kw-2">*</span>momentum = ThreeMomentum::new(F(<span class="number">0.0</span>), F(<span class="number">0.0</span>), F(<span class="number">0.0</span>));
+<a href=#1427 id=1427 data-nosnippet>1427</a>            }
+<a href=#1428 id=1428 data-nosnippet>1428</a>            center[subspace.lmb_indices[<span class="number">0</span>]] = ThreeMomentum::new(F(<span class="number">4.0</span>), F(-<span class="number">5.0</span>), F(<span class="number">6.0</span>));
+<a href=#1429 id=1429 data-nosnippet>1429</a>        }
+<a href=#1430 id=1430 data-nosnippet>1430</a>        <span class="kw">let </span>shifted = <span class="kw-2">&amp;</span>momenta - <span class="kw-2">&amp;</span>centers[<span class="number">0</span>];
+<a href=#1431 id=1431 data-nosnippet>1431</a>        <span class="kw">let </span>alternate_shifted = <span class="kw-2">&amp;</span>transformed - <span class="kw-2">&amp;</span>centers[<span class="number">1</span>];
+<a href=#1432 id=1432 data-nosnippet>1432</a>        <span class="macro">assert_eq!</span>(
+<a href=#1433 id=1433 data-nosnippet>1433</a>            shifted.hyper_radius_squared(subspaces[<span class="number">0</span>].as_subspace_simple()),
+<a href=#1434 id=1434 data-nosnippet>1434</a>            alternate_shifted.hyper_radius_squared(subspaces[<span class="number">1</span>].as_subspace_simple()),
+<a href=#1435 id=1435 data-nosnippet>1435</a>        );
+<a href=#1436 id=1436 data-nosnippet>1436</a>        <span class="kw">let </span>projected = <span class="kw-2">&amp;</span>shifted.rescale(<span class="kw-2">&amp;</span>F(<span class="number">0.37</span>), subspaces[<span class="number">0</span>].as_subspace_simple()) + <span class="kw-2">&amp;</span>centers[<span class="number">0</span>];
+<a href=#1437 id=1437 data-nosnippet>1437</a>        <span class="kw">let </span>alternate_projected =
+<a href=#1438 id=1438 data-nosnippet>1438</a>            <span class="kw-2">&amp;</span>alternate_shifted.rescale(<span class="kw-2">&amp;</span>F(<span class="number">0.37</span>), subspaces[<span class="number">1</span>].as_subspace_simple()) + <span class="kw-2">&amp;</span>centers[<span class="number">1</span>];
+<a href=#1439 id=1439 data-nosnippet>1439</a>        <span class="kw">let </span>expected = projected.lmb_transform(
+<a href=#1440 id=1440 data-nosnippet>1440</a>            <span class="kw-2">&amp;</span>lmbs[LmbIndex::from(<span class="number">0</span>)],
+<a href=#1441 id=1441 data-nosnippet>1441</a>            <span class="kw-2">&amp;</span>lmbs[LmbIndex::from(<span class="number">1</span>)],
+<a href=#1442 id=1442 data-nosnippet>1442</a>            <span class="kw-2">&amp;</span>externals,
+<a href=#1443 id=1443 data-nosnippet>1443</a>        );
+<a href=#1444 id=1444 data-nosnippet>1444</a>        <span class="kw">for </span>(actual, expected) <span class="kw">in </span>alternate_projected.iter().zip(expected.iter()) {
+<a href=#1445 id=1445 data-nosnippet>1445</a>            <span class="macro">assert!</span>((actual - expected).norm_squared() &lt; F(<span class="number">1e-24</span>));
+<a href=#1446 id=1446 data-nosnippet>1446</a>        }
+<a href=#1447 id=1447 data-nosnippet>1447</a>    }
+<a href=#1448 id=1448 data-nosnippet>1448</a>
+<a href=#1449 id=1449 data-nosnippet>1449</a>    <span class="attr">#[test]
+<a href=#1450 id=1450 data-nosnippet>1450</a>    </span><span class="kw">fn </span>explicit_parent_basis_edges_recover_their_fundamental_cycle_subspace() {
+<a href=#1451 id=1451 data-nosnippet>1451</a>        test_initialise().unwrap();
+<a href=#1452 id=1452 data-nosnippet>1452</a>        <span class="kw">let </span>graph: Graph = <span class="macro">dot!</span>(digraph explicit_basis_subspace {
+<a href=#1453 id=1453 data-nosnippet>1453</a>            graph [projector=<span class="number">1</span>]
+<a href=#1454 id=1454 data-nosnippet>1454</a>            ext [style=invis]
+<a href=#1455 id=1455 data-nosnippet>1455</a>            edge [num=<span class="number">1 </span>mass=<span class="number">0</span>]
+<a href=#1456 id=1456 data-nosnippet>1456</a>            node [num=<span class="number">1</span>]
+<a href=#1457 id=1457 data-nosnippet>1457</a>            ext-&gt;v1:<span class="number">0 </span>[particle=H id=<span class="number">0</span>]
+<a href=#1458 id=1458 data-nosnippet>1458</a>            v1-&gt;v2 [particle=H id=<span class="number">1 </span>lmb_id=<span class="number">0</span>]
+<a href=#1459 id=1459 data-nosnippet>1459</a>            v2-&gt;v1 [particle=H id=<span class="number">2 </span>lmb_id=<span class="number">2</span>]
+<a href=#1460 id=1460 data-nosnippet>1460</a>            v1-&gt;v2 [particle=H id=<span class="number">3 </span>lmb_id=<span class="number">1</span>]
+<a href=#1461 id=1461 data-nosnippet>1461</a>            v2-&gt;v1 [particle=H id=<span class="number">4</span>]
+<a href=#1462 id=1462 data-nosnippet>1462</a>            ext-&gt;v2:<span class="number">1 </span>[particle=H id=<span class="number">5</span>]
+<a href=#1463 id=1463 data-nosnippet>1463</a>        })
 <a href=#1464 id=1464 data-nosnippet>1464</a>        .unwrap();
-<a href=#1465 id=1465 data-nosnippet>1465</a>
-<a href=#1466 id=1466 data-nosnippet>1466</a>        <span class="macro">assert_eq!</span>(subspace.loopcount(), requested.len());
-<a href=#1467 id=1467 data-nosnippet>1467</a>        <span class="macro">assert_eq!</span>(
-<a href=#1468 id=1468 data-nosnippet>1468</a>            subspace
-<a href=#1469 id=1469 data-nosnippet>1469</a>                .iter_basis_edges(<span class="kw-2">&amp;</span>all_lmbs)
-<a href=#1470 id=1470 data-nosnippet>1470</a>                .collect::&lt;std::collections::BTreeSet&lt;<span class="kw">_</span>&gt;&gt;(),
-<a href=#1471 id=1471 data-nosnippet>1471</a>            requested
-<a href=#1472 id=1472 data-nosnippet>1472</a>                .into_iter()
-<a href=#1473 id=1473 data-nosnippet>1473</a>                .collect::&lt;std::collections::BTreeSet&lt;<span class="kw">_</span>&gt;&gt;(),
-<a href=#1474 id=1474 data-nosnippet>1474</a>        );
-<a href=#1475 id=1475 data-nosnippet>1475</a>        <span class="kw">let </span>nested_subspace = SubspaceData::new_from_parent_basis_edges(
-<a href=#1476 id=1476 data-nosnippet>1476</a>            <span class="kw-2">&amp;</span>[requested[<span class="number">0</span>]],
-<a href=#1477 id=1477 data-nosnippet>1477</a>            <span class="kw-2">&amp;</span>containing_subgraph,
-<a href=#1478 id=1478 data-nosnippet>1478</a>            LmbIndex::from(<span class="number">0</span>),
-<a href=#1479 id=1479 data-nosnippet>1479</a>            <span class="kw-2">&amp;</span>graph,
-<a href=#1480 id=1480 data-nosnippet>1480</a>            <span class="kw-2">&amp;</span>all_lmbs,
-<a href=#1481 id=1481 data-nosnippet>1481</a>        )
-<a href=#1482 id=1482 data-nosnippet>1482</a>        .unwrap();
-<a href=#1483 id=1483 data-nosnippet>1483</a>        <span class="kw">let </span>common_subspace =
-<a href=#1484 id=1484 data-nosnippet>1484</a>            SubspaceData::union_in_common_parent([<span class="kw-2">&amp;</span>nested_subspace, <span class="kw-2">&amp;</span>subspace], <span class="kw-2">&amp;</span>graph, <span class="kw-2">&amp;</span>all_lmbs)
-<a href=#1485 id=1485 data-nosnippet>1485</a>                .unwrap();
-<a href=#1486 id=1486 data-nosnippet>1486</a>        <span class="macro">assert_eq!</span>(
-<a href=#1487 id=1487 data-nosnippet>1487</a>            common_subspace
-<a href=#1488 id=1488 data-nosnippet>1488</a>                .iter_basis_edges(<span class="kw-2">&amp;</span>all_lmbs)
-<a href=#1489 id=1489 data-nosnippet>1489</a>                .collect::&lt;std::collections::BTreeSet&lt;<span class="kw">_</span>&gt;&gt;(),
-<a href=#1490 id=1490 data-nosnippet>1490</a>            requested
-<a href=#1491 id=1491 data-nosnippet>1491</a>                .into_iter()
-<a href=#1492 id=1492 data-nosnippet>1492</a>                .collect::&lt;std::collections::BTreeSet&lt;<span class="kw">_</span>&gt;&gt;(),
-<a href=#1493 id=1493 data-nosnippet>1493</a>        );
-<a href=#1494 id=1494 data-nosnippet>1494</a>        <span class="kw">let </span>disjoint_subspace = SubspaceData::new_from_parent_basis_edges(
-<a href=#1495 id=1495 data-nosnippet>1495</a>            <span class="kw-2">&amp;</span>[requested[<span class="number">1</span>]],
-<a href=#1496 id=1496 data-nosnippet>1496</a>            <span class="kw-2">&amp;</span>containing_subgraph,
-<a href=#1497 id=1497 data-nosnippet>1497</a>            LmbIndex::from(<span class="number">0</span>),
-<a href=#1498 id=1498 data-nosnippet>1498</a>            <span class="kw-2">&amp;</span>graph,
-<a href=#1499 id=1499 data-nosnippet>1499</a>            <span class="kw-2">&amp;</span>all_lmbs,
-<a href=#1500 id=1500 data-nosnippet>1500</a>        )
-<a href=#1501 id=1501 data-nosnippet>1501</a>        .unwrap();
-<a href=#1502 id=1502 data-nosnippet>1502</a>        <span class="kw">let </span>sparse_common_subspace = SubspaceData::union_in_common_parent(
-<a href=#1503 id=1503 data-nosnippet>1503</a>            [<span class="kw-2">&amp;</span>nested_subspace, <span class="kw-2">&amp;</span>disjoint_subspace],
-<a href=#1504 id=1504 data-nosnippet>1504</a>            <span class="kw-2">&amp;</span>graph,
-<a href=#1505 id=1505 data-nosnippet>1505</a>            <span class="kw-2">&amp;</span>all_lmbs,
-<a href=#1506 id=1506 data-nosnippet>1506</a>        )
-<a href=#1507 id=1507 data-nosnippet>1507</a>        .unwrap();
-<a href=#1508 id=1508 data-nosnippet>1508</a>        <span class="macro">assert_eq!</span>(sparse_common_subspace.loopcount(), <span class="number">2</span>);
-<a href=#1509 id=1509 data-nosnippet>1509</a>        <span class="macro">assert_eq!</span>(
-<a href=#1510 id=1510 data-nosnippet>1510</a>            sparse_common_subspace
-<a href=#1511 id=1511 data-nosnippet>1511</a>                .iter_basis_edges(<span class="kw-2">&amp;</span>all_lmbs)
-<a href=#1512 id=1512 data-nosnippet>1512</a>                .collect::&lt;std::collections::BTreeSet&lt;<span class="kw">_</span>&gt;&gt;(),
-<a href=#1513 id=1513 data-nosnippet>1513</a>            requested
-<a href=#1514 id=1514 data-nosnippet>1514</a>                .into_iter()
-<a href=#1515 id=1515 data-nosnippet>1515</a>                .collect::&lt;std::collections::BTreeSet&lt;<span class="kw">_</span>&gt;&gt;(),
-<a href=#1516 id=1516 data-nosnippet>1516</a>        );
-<a href=#1517 id=1517 data-nosnippet>1517</a>        <span class="macro">assert!</span>(
-<a href=#1518 id=1518 data-nosnippet>1518</a>            SubspaceData::new_from_parent_basis_edges(
-<a href=#1519 id=1519 data-nosnippet>1519</a>                <span class="kw-2">&amp;</span>[requested[<span class="number">0</span>], requested[<span class="number">0</span>]],
-<a href=#1520 id=1520 data-nosnippet>1520</a>                <span class="kw-2">&amp;</span>containing_subgraph,
-<a href=#1521 id=1521 data-nosnippet>1521</a>                LmbIndex::from(<span class="number">0</span>),
-<a href=#1522 id=1522 data-nosnippet>1522</a>                <span class="kw-2">&amp;</span>graph,
-<a href=#1523 id=1523 data-nosnippet>1523</a>                <span class="kw-2">&amp;</span>all_lmbs,
-<a href=#1524 id=1524 data-nosnippet>1524</a>            )
-<a href=#1525 id=1525 data-nosnippet>1525</a>            .unwrap_err()
-<a href=#1526 id=1526 data-nosnippet>1526</a>            .to_string()
-<a href=#1527 id=1527 data-nosnippet>1527</a>            .contains(<span class="string">"repeats basis edge"</span>)
-<a href=#1528 id=1528 data-nosnippet>1528</a>        );
-<a href=#1529 id=1529 data-nosnippet>1529</a>    }
-<a href=#1530 id=1530 data-nosnippet>1530</a>}
+<a href=#1465 id=1465 data-nosnippet>1465</a>        <span class="kw">let </span>all_lmbs = <span class="macro">ti_vec!</span>[graph.loop_momentum_basis.clone()];
+<a href=#1466 id=1466 data-nosnippet>1466</a>        <span class="kw">let </span>requested = [
+<a href=#1467 id=1467 data-nosnippet>1467</a>            graph.loop_momentum_basis.loop_edges[LoopIndex(<span class="number">0</span>)],
+<a href=#1468 id=1468 data-nosnippet>1468</a>            graph.loop_momentum_basis.loop_edges[LoopIndex(<span class="number">2</span>)],
+<a href=#1469 id=1469 data-nosnippet>1469</a>        ];
+<a href=#1470 id=1470 data-nosnippet>1470</a>        <span class="kw">let </span>containing_subgraph: SuBitGraph = graph.full_filter();
+<a href=#1471 id=1471 data-nosnippet>1471</a>
+<a href=#1472 id=1472 data-nosnippet>1472</a>        <span class="kw">let </span>subspace = SubspaceData::new_from_parent_basis_edges(
+<a href=#1473 id=1473 data-nosnippet>1473</a>            <span class="kw-2">&amp;</span>requested,
+<a href=#1474 id=1474 data-nosnippet>1474</a>            <span class="kw-2">&amp;</span>containing_subgraph,
+<a href=#1475 id=1475 data-nosnippet>1475</a>            LmbIndex::from(<span class="number">0</span>),
+<a href=#1476 id=1476 data-nosnippet>1476</a>            <span class="kw-2">&amp;</span>graph,
+<a href=#1477 id=1477 data-nosnippet>1477</a>            <span class="kw-2">&amp;</span>all_lmbs,
+<a href=#1478 id=1478 data-nosnippet>1478</a>        )
+<a href=#1479 id=1479 data-nosnippet>1479</a>        .unwrap();
+<a href=#1480 id=1480 data-nosnippet>1480</a>
+<a href=#1481 id=1481 data-nosnippet>1481</a>        <span class="macro">assert_eq!</span>(subspace.loopcount(), requested.len());
+<a href=#1482 id=1482 data-nosnippet>1482</a>        <span class="macro">assert_eq!</span>(
+<a href=#1483 id=1483 data-nosnippet>1483</a>            subspace
+<a href=#1484 id=1484 data-nosnippet>1484</a>                .iter_basis_edges(<span class="kw-2">&amp;</span>all_lmbs)
+<a href=#1485 id=1485 data-nosnippet>1485</a>                .collect::&lt;std::collections::BTreeSet&lt;<span class="kw">_</span>&gt;&gt;(),
+<a href=#1486 id=1486 data-nosnippet>1486</a>            requested
+<a href=#1487 id=1487 data-nosnippet>1487</a>                .into_iter()
+<a href=#1488 id=1488 data-nosnippet>1488</a>                .collect::&lt;std::collections::BTreeSet&lt;<span class="kw">_</span>&gt;&gt;(),
+<a href=#1489 id=1489 data-nosnippet>1489</a>        );
+<a href=#1490 id=1490 data-nosnippet>1490</a>        <span class="kw">let </span>nested_subspace = SubspaceData::new_from_parent_basis_edges(
+<a href=#1491 id=1491 data-nosnippet>1491</a>            <span class="kw-2">&amp;</span>[requested[<span class="number">0</span>]],
+<a href=#1492 id=1492 data-nosnippet>1492</a>            <span class="kw-2">&amp;</span>containing_subgraph,
+<a href=#1493 id=1493 data-nosnippet>1493</a>            LmbIndex::from(<span class="number">0</span>),
+<a href=#1494 id=1494 data-nosnippet>1494</a>            <span class="kw-2">&amp;</span>graph,
+<a href=#1495 id=1495 data-nosnippet>1495</a>            <span class="kw-2">&amp;</span>all_lmbs,
+<a href=#1496 id=1496 data-nosnippet>1496</a>        )
+<a href=#1497 id=1497 data-nosnippet>1497</a>        .unwrap();
+<a href=#1498 id=1498 data-nosnippet>1498</a>        <span class="kw">let </span>common_subspace =
+<a href=#1499 id=1499 data-nosnippet>1499</a>            SubspaceData::union_in_common_parent([<span class="kw-2">&amp;</span>nested_subspace, <span class="kw-2">&amp;</span>subspace], <span class="kw-2">&amp;</span>graph, <span class="kw-2">&amp;</span>all_lmbs)
+<a href=#1500 id=1500 data-nosnippet>1500</a>                .unwrap();
+<a href=#1501 id=1501 data-nosnippet>1501</a>        <span class="macro">assert_eq!</span>(
+<a href=#1502 id=1502 data-nosnippet>1502</a>            common_subspace
+<a href=#1503 id=1503 data-nosnippet>1503</a>                .iter_basis_edges(<span class="kw-2">&amp;</span>all_lmbs)
+<a href=#1504 id=1504 data-nosnippet>1504</a>                .collect::&lt;std::collections::BTreeSet&lt;<span class="kw">_</span>&gt;&gt;(),
+<a href=#1505 id=1505 data-nosnippet>1505</a>            requested
+<a href=#1506 id=1506 data-nosnippet>1506</a>                .into_iter()
+<a href=#1507 id=1507 data-nosnippet>1507</a>                .collect::&lt;std::collections::BTreeSet&lt;<span class="kw">_</span>&gt;&gt;(),
+<a href=#1508 id=1508 data-nosnippet>1508</a>        );
+<a href=#1509 id=1509 data-nosnippet>1509</a>        <span class="kw">let </span>disjoint_subspace = SubspaceData::new_from_parent_basis_edges(
+<a href=#1510 id=1510 data-nosnippet>1510</a>            <span class="kw-2">&amp;</span>[requested[<span class="number">1</span>]],
+<a href=#1511 id=1511 data-nosnippet>1511</a>            <span class="kw-2">&amp;</span>containing_subgraph,
+<a href=#1512 id=1512 data-nosnippet>1512</a>            LmbIndex::from(<span class="number">0</span>),
+<a href=#1513 id=1513 data-nosnippet>1513</a>            <span class="kw-2">&amp;</span>graph,
+<a href=#1514 id=1514 data-nosnippet>1514</a>            <span class="kw-2">&amp;</span>all_lmbs,
+<a href=#1515 id=1515 data-nosnippet>1515</a>        )
+<a href=#1516 id=1516 data-nosnippet>1516</a>        .unwrap();
+<a href=#1517 id=1517 data-nosnippet>1517</a>        <span class="kw">let </span>sparse_common_subspace = SubspaceData::union_in_common_parent(
+<a href=#1518 id=1518 data-nosnippet>1518</a>            [<span class="kw-2">&amp;</span>nested_subspace, <span class="kw-2">&amp;</span>disjoint_subspace],
+<a href=#1519 id=1519 data-nosnippet>1519</a>            <span class="kw-2">&amp;</span>graph,
+<a href=#1520 id=1520 data-nosnippet>1520</a>            <span class="kw-2">&amp;</span>all_lmbs,
+<a href=#1521 id=1521 data-nosnippet>1521</a>        )
+<a href=#1522 id=1522 data-nosnippet>1522</a>        .unwrap();
+<a href=#1523 id=1523 data-nosnippet>1523</a>        <span class="macro">assert_eq!</span>(sparse_common_subspace.loopcount(), <span class="number">2</span>);
+<a href=#1524 id=1524 data-nosnippet>1524</a>        <span class="macro">assert_eq!</span>(
+<a href=#1525 id=1525 data-nosnippet>1525</a>            sparse_common_subspace
+<a href=#1526 id=1526 data-nosnippet>1526</a>                .iter_basis_edges(<span class="kw-2">&amp;</span>all_lmbs)
+<a href=#1527 id=1527 data-nosnippet>1527</a>                .collect::&lt;std::collections::BTreeSet&lt;<span class="kw">_</span>&gt;&gt;(),
+<a href=#1528 id=1528 data-nosnippet>1528</a>            requested
+<a href=#1529 id=1529 data-nosnippet>1529</a>                .into_iter()
+<a href=#1530 id=1530 data-nosnippet>1530</a>                .collect::&lt;std::collections::BTreeSet&lt;<span class="kw">_</span>&gt;&gt;(),
+<a href=#1531 id=1531 data-nosnippet>1531</a>        );
+<a href=#1532 id=1532 data-nosnippet>1532</a>        <span class="macro">assert!</span>(
+<a href=#1533 id=1533 data-nosnippet>1533</a>            SubspaceData::new_from_parent_basis_edges(
+<a href=#1534 id=1534 data-nosnippet>1534</a>                <span class="kw-2">&amp;</span>[requested[<span class="number">0</span>], requested[<span class="number">0</span>]],
+<a href=#1535 id=1535 data-nosnippet>1535</a>                <span class="kw-2">&amp;</span>containing_subgraph,
+<a href=#1536 id=1536 data-nosnippet>1536</a>                LmbIndex::from(<span class="number">0</span>),
+<a href=#1537 id=1537 data-nosnippet>1537</a>                <span class="kw-2">&amp;</span>graph,
+<a href=#1538 id=1538 data-nosnippet>1538</a>                <span class="kw-2">&amp;</span>all_lmbs,
+<a href=#1539 id=1539 data-nosnippet>1539</a>            )
+<a href=#1540 id=1540 data-nosnippet>1540</a>            .unwrap_err()
+<a href=#1541 id=1541 data-nosnippet>1541</a>            .to_string()
+<a href=#1542 id=1542 data-nosnippet>1542</a>            .contains(<span class="string">"repeats basis edge"</span>)
+<a href=#1543 id=1543 data-nosnippet>1543</a>        );
+<a href=#1544 id=1544 data-nosnippet>1544</a>    }
+<a href=#1545 id=1545 data-nosnippet>1545</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>
