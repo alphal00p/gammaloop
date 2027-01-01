@@ -105,8 +105,8 @@ pub(super) fn validate_zero(parameter: &Parameter) -> Result<(), ModelError> {
         kind: EntityKind::Parameter,
         name: parameter.name.clone(),
         target: parameter.name.clone(),
-        reason: "is read as 0: set its `value` to 0 and its `expression` to 0 or null, or choose \
-                 another one",
+        reason: "is read as 0: set its `value` to [0,0] and its `expression` to \"0\" or null, or \
+                 choose another one",
     }
     .into())
 }
@@ -536,6 +536,9 @@ impl Model {
                     Form::Call(1) if target == CONJUGATE => continue,
                     _ if target == CONJUGATE => {
                         "this function of UFO is read as `conj`, and has one argument"
+                    }
+                    Form::Call(_) if ["complex", "Slash"].contains(&target.as_str()) => {
+                        "this function name is reserved: no function can have it"
                     }
                     Form::Call(_) if is_indexed(&target) => {
                         "a tensor or an index with this name cannot stand here"

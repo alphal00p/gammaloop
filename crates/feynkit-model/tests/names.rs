@@ -78,6 +78,7 @@ fn an_undeclared_name_is_refused() {
     let built_in = "this built-in name has no value in this form";
     let tensor = "a tensor or an index with this name cannot stand here";
     let conjugate = "this function of UFO is read as `conj`, and has one argument";
+    let reserved = "this function name is reserved";
     for (place, text, target, reason) in [
         (STRUCTURE, "lab(1)*Gamma(3,1,2)", "lab", missing),
         (STRUCTURE, "y*Gamma(3,1,2)", "y", missing),
@@ -87,7 +88,10 @@ fn an_undeclared_name_is_refused() {
         // No tensors.
         (STRUCTURE, "idx(1,3)*Gamma(3,1,2)", "idx", tensor),
         (STRUCTURE, "dummy(1)*Gamma(3,1,2)", "dummy", tensor),
-        (STRUCTURE, "Slash(1/ee)*Gamma(3,1,2)", "Slash", missing),
+        (STRUCTURE, "Slash(1/ee)*Gamma(3,1,2)", "Slash", reserved),
+        (COUPLING, "1𝑖*Slash(ee)", "Slash", reserved),
+        (COUPLING, "complex(0,1)*ee", "complex", reserved),
+        (COUPLING, "1𝑖*complex", "complex", missing),
         (COLOR, "y", "y", missing),
         // The tensors of the other kind of structure.
         (STRUCTURE, "f(1,2,3)*Gamma(3,1,2)", "f", tensor),
@@ -321,6 +325,13 @@ fn a_built_in_name_with_a_prefix_is_refused() {
         (PROPAGATOR, "1𝑖*UFO::𝑖"),
         (FORM_FACTOR, "UFO::𝑖"),
         (STRUCTURE, "Gamma(3,1,2)*Metric(UFO::𝑖,4)"),
+        // Other names of a built-in symbol, and its own.
+        (COUPLING, "1𝑖*UFO::euler_gamma"),
+        (COUPLING, "1𝑖*UFO::𝜋"),
+        (COUPLING, "1𝑖*UFO::𝑒"),
+        (PROPAGATOR, "1𝑖*UFO::euler_gamma"),
+        (FORM_FACTOR, "UFO::root_var"),
+        (STRUCTURE, "Gamma(3,1,2)*Metric(UFO::euler_gamma,4)"),
     ] {
         let mut definition = with(place, text);
         push(&mut definition, "functions", function("gamma", "z", None));
@@ -328,6 +339,11 @@ fn a_built_in_name_with_a_prefix_is_refused() {
             definition,
             &[place[1], "this name is built in: write it without `UFO::`"],
         );
+    }
+    // These signs stand for infinite and undefined numbers, and for no name.
+    for text in ["1𝑖*UFO::∞", "1𝑖*UFO::⧞", "1𝑖*UFO::¿"] {
+        let error = read(&with(COUPLING, text)).unwrap_err().to_string();
+        assert!(error.contains("could not parse"), "{text}: {error}");
     }
 }
 
@@ -662,7 +678,9 @@ fn a_parameter_with_the_name_zero_is_zero() {
         zero("internal", null, json!("ee")),
         zero("internal", none, json!("ee")),
     ] {
-        assert_refused(refused, &["parameter 'ZERO': the name 'ZERO' is read as 0"]);
+        let fields = "set its `value` to [0,0] and its `expression` to";
+        let expected = format!("parameter 'ZERO': the name 'ZERO' is read as 0: {fields}");
+        assert_refused(refused, &[&expected]);
     }
 }
 
