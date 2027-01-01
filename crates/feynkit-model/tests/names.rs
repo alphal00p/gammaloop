@@ -533,7 +533,7 @@ fn a_name_without_its_own_symbol_is_refused() {
     let coupling = function("g", "GC", Some("2*GC"));
     let reason = "of an argument is that of a coupling or the regulator";
     cases.push(("functions", "model function", coupling, "GC", reason));
-    // Symbolica reads `exp(arg(x))` as `exp(x)`, and `sec` has one argument.
+    // Symbolica reads `cos(arg(x))` as `cos(x)`, and `sec` has one argument.
     let mut secant = function("sec", "x", None);
     secant["arguments"] = json!(["x", "y"]);
     for (function, target) in [
