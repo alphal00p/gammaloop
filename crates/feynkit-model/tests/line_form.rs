@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use feynkit_model::{LineForm, Model};
+use feynkit_model::{LineForm, Model, ParameterCard};
 use serde_json::{Value, json};
 use symbolica::{
     atom::{Atom, AtomCore},
@@ -26,6 +26,17 @@ fn with_width(denominator: &str) -> Model {
         value["particles"][0]["width"] = json!("lam");
         value["propagators"][0]["denominator"] = json!(denominator);
     })
+}
+
+/// The internal `parameters`, each with its definition, in a model file, and this denominator for its particle.
+fn define(file: &mut Value, parameters: &[(&str, &str)], denominator: &str) {
+    for (name, expression) in parameters {
+        file["parameters"].as_array_mut().unwrap().push(json!({
+            "name": name, "lhablock": null, "lhacode": null, "nature": "internal",
+            "parameter_type": "real", "value": null, "expression": expression,
+        }));
+    }
+    file["propagators"][0]["denominator"] = json!(denominator);
 }
 
 fn form(model: &Model) -> LineForm {
@@ -307,10 +318,10 @@ fn the_entry_of_the_antiparticle_counts() {
     assert!(error.contains("of particle 'e-' has"), "{error}");
 }
 
-/// A width that is zero for good leaves `P^2 - m^2`, also where the file writes its name. One whose value is zero can
+/// A width that is exactly zero leaves `P^2 - m^2`, also where the file writes its name. One whose value is zero can
 /// change.
 #[test]
-fn a_width_counts_unless_it_is_zero_for_good() {
+fn a_width_counts_unless_it_is_exactly_zero() {
     for width in ["lam", "Width(id)"] {
         let mut model = phi4(|value| {
             let lam = (value["parameters"].as_array_mut().unwrap().iter_mut())
@@ -330,64 +341,67 @@ fn a_width_counts_unless_it_is_zero_for_good() {
     }
 }
 
-/// A parameter defined through another one that is zero for good is zero for good too.
+/// Any parameter that is exactly zero can stand in a denominator.
 #[test]
-fn a_width_through_another_zero_is_no_width() {
-    for (value, expected) in [("2*ZERO", true), ("ZERO+lam", false)] {
-        for width in ["w", "Width(id)"] {
-            let model = phi4(|file| {
-                let parameters = file["parameters"].as_array_mut().unwrap();
-                parameters.extend([("v", value), ("w", "3*v")].map(|(name, expression)| {
-                    json!({
-                        "name": name, "lhablock": null, "lhacode": null, "nature": "internal",
-                        "parameter_type": "real", "value": [0.0, 0.0], "expression": expression,
-                    })
-                }));
-                file["particles"][0]["width"] = json!("w");
-                file["propagators"][0]["denominator"] =
-                    json!(format!("P(1)^2-mass^2+1𝑖*mass*{width}"));
-            });
-            assert_eq!(form(&model) == LineForm::Mass, expected, "{value}, {width}");
-        }
+fn another_parameter_counts_unless_it_is_exactly_zero() {
+    for (value, is_mass) in [("0", true), ("2*ZERO", false)] {
+        let model = phi4(|file| define(file, &[("x", value)], "P(1)^2-mass^2-x*mass^2"));
+        assert_eq!(form(&model) == LineForm::Mass, is_mass, "{value}");
     }
 }
 
-/// Mass and width can be one parameter. If its definition makes it zero, the line is `P^2 - m^2` in both spellings.
+/// A parameter card can give a parameter another value than its definition does. So a mass or a width that the
+/// definition makes zero is a mass and a width like every other, before and after such a card.
 #[test]
-fn a_mass_that_is_the_width_and_zero_for_good_is_the_mass() {
-    for (value, zero) in [("y-lam", true), ("y+lam", false)] {
-        for (denominator, has_width) in [
-            ("P(1)^2-m^2", false),
-            ("P(1)^2-Mass(id)^2", false),
-            ("P(1)^2-m^2+1𝑖*m*m", true),
-            ("P(1)^2-Mass(id)^2+1𝑖*Mass(id)*Width(id)", true),
+fn a_definition_does_not_make_a_mass_or_a_width_exactly_zero() {
+    for definition in ["y-lam", "2*ZERO", "3*v", "y+lam"] {
+        for (mass, denominator, expected) in [
+            ("mass", "P(1)^2-mass^2", "Mass"),
+            ("mass", "P(1)^2-mass^2+1𝑖*mass*w", "MassAndWidth"),
+            (
+                "mass",
+                "P(1)^2-Mass(id)^2+1𝑖*Mass(id)*Width(id)",
+                "MassAndWidth",
+            ),
+            ("mass", "P(1)^2-mass^2+2𝑖*mass*w", "Other"),
+            ("w", "P(1)^2-w^2", "Mass"),
+            ("w", "P(1)^2-w^2+1𝑖*w*w", "MassAndWidth"),
+            (
+                "w",
+                "P(1)^2-Mass(id)^2+1𝑖*Mass(id)*Width(id)",
+                "MassAndWidth",
+            ),
+            ("w", "P(1)^2-2*w^2", "Other"),
         ] {
-            let model = phi4(|file| {
-                let parameters = file["parameters"].as_array_mut().unwrap();
-                parameters.extend([("y", "lam"), ("m", value)].map(|(name, expression)| {
-                    json!({
-                        "name": name, "lhablock": null, "lhacode": null, "nature": "internal",
-                        "parameter_type": "real", "value": null, "expression": expression,
-                    })
-                }));
-                file["particles"][0]["mass"] = json!("m");
-                file["particles"][0]["width"] = json!("m");
-                file["propagators"][0]["denominator"] = json!(denominator);
-            });
-            let form = form(&model);
-            if has_width && !zero {
-                assert!(
-                    matches!(form, LineForm::MassAndWidth { .. }),
-                    "{value}, {denominator}"
-                );
-            } else {
-                assert_eq!(form, LineForm::Mass, "{value}, {denominator}");
+            // A mass that is a multiple of `ZERO` is `ZERO`, and its name is zero in the denominators of the model.
+            if mass == "w" && definition.contains(['Z', 'v']) {
+                continue;
             }
-            let phi = model.particle("phi").unwrap();
-            assert!(
-                model.validate_denominator(phi).is_ok(),
-                "{value}, {denominator}"
+            let mut model = phi4(|file| {
+                define(
+                    file,
+                    &[("y", "lam"), ("v", "2*ZERO"), ("w", definition)],
+                    denominator,
+                );
+                file["particles"][0]["mass"] = json!(mass);
+                file["particles"][0]["width"] = json!("w");
+            });
+            let found = form(&model);
+            let name = format!("{found:?}");
+            assert_eq!(
+                name.split(' ').next(),
+                Some(expected),
+                "{definition}, {denominator}"
             );
+            let refused = model.validate_denominator(model.particle("phi").unwrap());
+            assert_eq!(
+                refused.is_err(),
+                expected == "Other",
+                "{definition}, {denominator}"
+            );
+            let card = ParameterCard::from_json(r#"{"w": [1.0, 0.0]}"#).unwrap();
+            model.apply_parameter_card(&card).unwrap();
+            assert_eq!(form(&model), found, "{definition}, {denominator}");
         }
     }
 }
@@ -502,7 +516,7 @@ fn a_particle_and_its_antiparticle_have_one_mass() {
     }
 }
 
-/// `P^2` beside a mass of value zero is right for this value only. A mass that is zero for good is another matter.
+/// `P^2` beside a mass of value zero is right for this value only. A mass that is exactly zero is another matter.
 #[test]
 fn a_mass_of_value_zero_can_change() {
     let mut model = phi4(|value| {

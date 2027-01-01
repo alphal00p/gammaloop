@@ -3,13 +3,13 @@
 //! particle, [`Propagator::has_squared_mass`] a squared mass of the caller.
 
 use symbolica::{
-    atom::{Atom, AtomCore, AtomView, Symbol},
+    atom::{Atom, AtomCore, AtomView},
     function,
     id::{Pattern, Replacement},
     symbol,
 };
 
-use super::{Model, Particle, Propagator, export_expression, standard_denominator};
+use super::{Model, Parameter, Particle, Propagator, export_expression, standard_denominator};
 use crate::ModelError;
 
 /// The form of the denominator that a model file gives the line of a particle, see [`Model::line_form`].
@@ -37,8 +37,9 @@ use crate::ModelError;
 pub enum LineForm {
     /// `P^2 - M^2` with the mass of the particle, [`Particle::symbolic_mass`].
     Mass,
-    /// `P^2 - M^2 + i*M*Gamma` with the mass and the width of the particle. A width that is exactly zero gives
-    /// [`LineForm::Mass`]; one whose value is zero can change and counts here.
+    /// `P^2 - M^2 + i*M*Gamma` with the mass and the width of the particle. Only a width that is exactly zero
+    /// ([`Parameter::is_zero`]) gives [`LineForm::Mass`]. One whose value is zero counts here, also if its definition
+    /// makes it zero, as `2*ZERO` does: a parameter card can give it another value.
     MassAndWidth {
         /// The name of the propagator.
         propagator: String,
@@ -104,30 +105,30 @@ impl Model {
         particle: &Particle,
         propagator: &Propagator,
     ) -> Result<LineForm, ModelError> {
-        let mut mass = particle.symbolic_mass(self);
+        let mass = particle.symbolic_mass(self);
         let width = particle.symbolic_width(self);
-        let mut own = propagator.denominator.replace_map(|part, _, out| {
-            if let AtomView::Fun(function) = part
-                && function.get_nargs() == 1
-                && is_own_line(function.get(0))
-            {
-                // By name: a symbol made here would keep a later parameter of this name from its label.
-                match function.get_symbol().get_name() {
-                    "UFO::Mass" if !self.declares_function("Mass") => **out = mass.clone(),
-                    "UFO::Width" if !self.declares_function("Width") => **out = width.clone(),
-                    _ => {}
+        let own = propagator
+            .denominator
+            .replace_map(|part, _, out| match part {
+                // exactly zero, as in `mass` and `width`
+                AtomView::Var(name)
+                    if (name.get_symbol().get_name().strip_prefix("UFO::"))
+                        .is_some_and(|name| self.parameter(name).is_ok_and(Parameter::is_zero)) =>
+                {
+                    **out = Atom::Zero;
                 }
-            }
-        });
-        let width_name = symbol!(&format!(
-            "UFO::{}",
-            self.parameter_by_id(particle.width)?.name
-        ));
-        if own.contains_symbol(width_name) && self.is_always_zero(width_name) {
-            own = own.replace(width_name).with(Atom::Zero);
-            // The mass can be the same parameter.
-            mass = mass.replace(width_name).with(Atom::Zero);
-        }
+                AtomView::Fun(function)
+                    if function.get_nargs() == 1 && is_own_line(function.get(0)) =>
+                {
+                    // By name: a symbol made here would keep a later parameter of this name from its label.
+                    match function.get_symbol().get_name() {
+                        "UFO::Mass" if !self.declares_function("Mass") => **out = mass.clone(),
+                        "UFO::Width" if !self.declares_function("Width") => **out = width.clone(),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            });
         let squared_mass = mass.pow(2);
         let has = |squared: &Atom| same_denominator(&own, &standard_denominator(squared));
         if has(&squared_mass) {
@@ -146,16 +147,6 @@ impl Model {
                 propagator,
                 denominator,
             }
-        })
-    }
-
-    /// Whether the definitions of the parameters make this one zero, whatever values the others have.
-    fn is_always_zero(&self, parameter: Symbol) -> bool {
-        // Cyclic definitions, which cannot be expanded, prove nothing.
-        let value = self.expand_parameters(&Atom::var(parameter));
-        value.is_ok_and(|value| {
-            let value = value.replace(symbol!("UFO::ZERO")).with(Atom::Zero);
-            value.is_zero()
         })
     }
 }

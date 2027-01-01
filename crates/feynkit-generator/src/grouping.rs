@@ -11500,35 +11500,51 @@ mod tests {
         }
     }
 
-    /// The mass of phi and chi is zero by its definition, and it is the width of phi too: both have
-    /// the line `P^2 - m^2`.
+    /// The definition of Z makes it zero, but a parameter card can give it another value. So it is a
+    /// mass and a width like every other, before and after such a card.
     #[test]
-    fn a_mass_that_is_the_width_and_zero_for_good_is_one_line() {
-        let mut model: Value = serde_json::from_str(GROUPING_MODEL).unwrap();
-        for (name, expression) in [("Y", "N"), ("M", "Y-N")] {
-            let internal = json!({
-                "name": name, "lhablock": null, "lhacode": null, "nature": "internal",
-                "parameter_type": "real", "value": null, "expression": expression,
-            });
-            let parameters = model["parameters"].as_array_mut().unwrap();
-            parameters.retain(|parameter| parameter["name"] != name);
-            parameters.push(internal);
-        }
-        model["particles"][0]["width"] = json!("M");
-        model["propagators"] = (["phi", "chi"].iter())
-            .map(|name| {
-                json!({
-                    "name": format!("{name}_prop"), "particle": name,
-                    "numerator": "1", "denominator": "P(1)^2-M^2",
+    fn a_definition_does_not_make_two_lines_equal() {
+        for (mass, denominator, groups) in [
+            ("Z", "P(1)^2-Z^2", 1),
+            ("Z", "P(1)^2-2*Z^2", 2),
+            ("Z", "P(1)^2-Z^2+1𝑖*Z*Z", 2),
+            ("M", "P(1)^2-M^2", 1),
+            ("M", "P(1)^2-M^2+1𝑖*M*Z", 2),
+            ("M", "P(1)^2-M^2+2𝑖*M*Z", 2),
+        ] {
+            let mut model: Value = serde_json::from_str(GROUPING_MODEL).unwrap();
+            for (name, expression) in [("Y", "N"), ("Z", "Y-N")] {
+                model["parameters"].as_array_mut().unwrap().push(json!({
+                    "name": name, "lhablock": null, "lhacode": null, "nature": "internal",
+                    "parameter_type": "real", "value": null, "expression": expression,
+                }));
+            }
+            model["particles"][0]["width"] = json!("Z");
+            for line in [0, 1] {
+                model["particles"][line]["mass"] = json!(mass);
+            }
+            let standard = format!("P(1)^2-{mass}^2");
+            model["propagators"] = [("phi", denominator), ("chi", &standard)]
+                .map(|(name, denominator)| {
+                    json!({
+                        "name": format!("{name}_prop"), "particle": name,
+                        "numerator": "1", "denominator": denominator,
+                    })
                 })
-            })
-            .collect();
-        let model = Arc::new(Model::from_json(&model.to_string()).unwrap());
-        for order in [[25, 35], [35, 25]] {
-            let diagrams = order.map(|pdg| {
-                DiagramPair::Shared(diagram(&model, &format!("line_{pdg}"), "1", pdg, 21))
-            });
-            assert_eq!(sampled_groups(&model, diagrams.into()), 1, "{order:?}");
+                .into();
+            let model = Model::from_json(&model.to_string()).unwrap();
+            let mut changed = model.clone();
+            let card = ParameterCard::from_json(r#"{"Z": [1.0, 0.0]}"#).unwrap();
+            changed.apply_parameter_card(&card).unwrap();
+            for model in [model, changed].map(Arc::new) {
+                for order in [[25, 35], [35, 25]] {
+                    let diagrams = order.map(|pdg| {
+                        DiagramPair::Shared(diagram(&model, &format!("line_{pdg}"), "1", pdg, 21))
+                    });
+                    let found = sampled_groups(&model, diagrams.into());
+                    assert_eq!(found, groups, "{denominator}, {order:?}");
+                }
+            }
         }
     }
 
