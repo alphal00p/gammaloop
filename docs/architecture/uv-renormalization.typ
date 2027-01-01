@@ -256,10 +256,26 @@ operations into trace levels, and the resulting forest stores typed local,
 integrated and cut-dependent results in a compute store. Disconnected unions
 are ordinary nodes of this forest.
 
-`Graph::parametric_integrands`, `Graph::renormalization_part` and computed
+`Graph::parametric_integrands`, `Graph::renormalization_parts` and computed
 UV-forest exports all use this backend. The orchestrator validates scheme
 assignments and selects the requested representations; the forest owns
 scheduling, dependency lookup, caching and disconnected-component composition.
+
+`Graph::renormalization_parts` reads the value of the graph off one forest:
+the sum over the nodes that no other node extends, times the graph's global
+numerator, projector and overall factor. This is the counterterm of the graph if
+the graph itself is subtracted. If it converges or has an edge outside every loop,
+it is the sum of the counterterms of its largest subtracted subgraphs, without the
+rest of the graph. With
+`RenormalizationScope::GraphAndSubgraphs` it also gives the counterterm of each
+subtracted subgraph, the sum over all nodes that end at this subgraph. This value
+has no factor of the graph and is written in the loop momenta of the whole graph.
+With `PolePart` it is `-K Rbar` of the subgraph: minus the pole part after the
+subtraction of the subdivergences, the counterterm as it is inserted into the rest
+of the graph. With `MUV`, `IR` and `OS` it is only the finite
+projection of #link(<signs-and-integrated-projections>)[Signs and Integrated Projections];,
+without the local term that belongs to it and with the two auxiliary masses set equal,
+so it is not what one puts back into a larger graph.
 
 Exact finite-component certificates keep the tensor's external interface while
 contracting its finite entries. Scalar normalization extracts numeric content

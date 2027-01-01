@@ -1596,8 +1596,64 @@ impl Forests {
         })
     }
 
+    /// The sum over the nodes that no other node extends, times the graph's own
+    /// factors: its global numerator, projector and overall factor.
     pub(crate) fn renormalization_part_of_ends(
         &self,
+        graph: &Graph,
+        settings: &UVgenerationSettings,
+    ) -> Result<RenormalizationPart> {
+        let overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())?;
+        let prefactor = graph.global_prefactor.scoped_product()?.try_mul(&overall)?;
+        let ends = self.graph.iter_nodes().filter_map(|(node, mut crown, _)| {
+            (!crown.any(|hedge| self.graph.flow(hedge).is_source())).then_some(node)
+        });
+        self.sum_of_nodes(ends, Some(&prefactor), graph, settings)
+    }
+
+    /// The internal edges of the subgraph at which the history of `node` ends.
+    fn support(&self, node: NodeIndex, graph: &Graph) -> BTreeSet<EdgeIndex> {
+        graph
+            .paired_edges(self.source_spinney(node).filter())
+            .into_iter()
+            .collect()
+    }
+
+    /// The nodes of every subgraph in the wood, one for each history of
+    /// subtractions that ends there.
+    fn histories(&self, graph: &Graph) -> BTreeMap<BTreeSet<EdgeIndex>, Vec<NodeIndex>> {
+        let mut histories = BTreeMap::<_, Vec<_>>::new();
+        for (node, _, _) in self.graph.iter_nodes() {
+            histories
+                .entry(self.support(node, graph))
+                .or_default()
+                .push(node);
+        }
+        // The root subtracts nothing.
+        histories.remove(&BTreeSet::new());
+        histories
+    }
+
+    /// The counterterm of every subgraph in the wood, by its edges: the sum over
+    /// its histories. It belongs to the subgraph alone, so the graph's own factors
+    /// do not enter.
+    pub(crate) fn renormalization_parts_of_subgraphs(
+        &self,
+        graph: &Graph,
+        settings: &UVgenerationSettings,
+    ) -> Result<BTreeMap<BTreeSet<EdgeIndex>, RenormalizationPart>> {
+        self.histories(graph)
+            .into_iter()
+            .map(|(edges, nodes)| Ok((edges, self.sum_of_nodes(nodes, None, graph, settings)?)))
+            .collect()
+    }
+
+    /// The sum of the counterterms of `nodes`, written in the loop momenta of
+    /// `graph`. A `prefactor` completes each term to a term of the whole graph.
+    fn sum_of_nodes(
+        &self,
+        nodes: impl IntoIterator<Item = NodeIndex>,
+        prefactor: Option<&SymbolicTensor<IndexedStructure>>,
         graph: &Graph,
         settings: &UVgenerationSettings,
     ) -> Result<RenormalizationPart> {
@@ -1608,13 +1664,8 @@ impl Forests {
 
         let replacements =
             graph.integrand_replacement(&graph.full_filter(), &graph.loop_momentum_basis, &[wild]);
-        let mut retained_prefactor = None;
-        for (node, mut crown, key) in self.graph.iter_nodes() {
-            if crown.any(|r| self.graph.flow(r).is_source()) {
-                continue;
-            }
-
-            let forest_node = key.forest_node(graph, key.key.op_count())?;
+        for node in nodes {
+            let key = &self.graph[node];
             // A disconnected terminal can combine components with different schemes. Select
             // each component's projection before multiplying; the aggregate integrated value
             // only represents the homogeneous all-finite and all-pole projections.
@@ -1648,28 +1699,25 @@ impl Forests {
                     Ok(product.try_mul(&projection)?)
                 },
             )?;
-            let marked = marker.prefix(
-                &graph.full_filter(),
-                forest_node.subgraph(),
-                physical.expression(),
-            );
-            let physical = physical.with_produced_expression(marked)?;
             debug!(
                 key=%key,
                expr = % physical.expression().log_print(None),"Term before simplification"
             );
-            if retained_prefactor.is_none() {
-                let overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())?;
-                retained_prefactor =
-                    Some(graph.global_prefactor.scoped_product()?.try_mul(&overall)?);
-            }
-            let prefactor = retained_prefactor
-                .as_ref()
-                .expect("initialized user prefactor")
-                .clone();
+            let physical = if let Some(prefactor) = prefactor {
+                let forest_node = key.forest_node(graph, key.key.op_count())?;
+                let marked = marker.prefix(
+                    &graph.full_filter(),
+                    forest_node.subgraph(),
+                    physical.expression(),
+                );
+                physical
+                    .with_produced_expression(marked)?
+                    .try_mul(prefactor)?
+            } else {
+                physical
+            };
             let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
             let reduced = physical
-                .try_mul(&prefactor)?
                 .simplify_algebra(&idenso::tensor::AlgebraSettings {
                     color: Some(ColorSimplifySettings::default()),
                     ..Default::default()

@@ -1168,7 +1168,11 @@ anchor = "impl Graph {"
 # main (with #414, #452, #457, #456 and #443, without #438); the legacy comparison code
 # that #457 moved to `try_*` arithmetic is removed with the legacy forest, and the
 # remaining hedge-poset paths are unchanged.
-digest = "145861abb7b7a4a5c689a2185e45ed5ddb71b5a3"
+# Reviewed 2026-12-29 (pending owner confirmation): Graph::renormalization_parts
+# replaces Graph::renormalization_part. It builds the same forest once and also reads
+# the counterterms of the subgraphs off it on request; the UV note describes both sums.
+# A request for subgraphs without the subtraction or its integrated counterterms is an error.
+digest = "76ae3fa7135f511d1f93263e3aa6f9711576605f"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -1246,7 +1250,10 @@ end_anchor = "\n#[debug_instrument]\npub(crate) fn to_vakint_integrand<"
 # carry Spenso's ETS.proj slice embeddings across Vakint's single-dimension
 # tensor reducer under the inert GS.vakint_proj head; behavior and contracts are
 # unchanged.
-digest = "96609b835344aea868546ca1d9e66f1c97c35a22"
+# No-impact attestation 2026-12-29 (pending owner confirmation): dimensionally_regularized
+# is visible in the crate, because RenormalizationPart::laurent_coefficients calls it on
+# a finished value. The function and its use in this range are unchanged.
+digest = "fcc71a9ac70fb60b8fbb6c32c936ae290a6a74d6"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lib.rs"
@@ -2413,7 +2420,11 @@ anchor = "pub struct Vakint {"
 # Reviewed 2026-12-30 (pending owner confirmation): Vakint::unexpanded_masters lists the
 # master integrals that a result keeps by name, and VakintTerm::evaluate_integral no longer
 # cuts their coefficients; topologies, backend dispatch and expanded results are unchanged.
-digest = "711184e1a1a53b1d02a01495d9d2859446cd0a54"
+# Reviewed 2026-12-31 (pending owner confirmation):
+# NumericalEvaluationResult::epsilon_coefficients is public and documented. It also refuses
+# an epsilon inside a rational polynomial stored as one number, which its numerical callers
+# refused one step later; topologies, precision and backend contracts are unchanged.
+digest = "5c6c9d8764b421171db682b28420c38f68de848d"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"

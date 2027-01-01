@@ -668,7 +668,10 @@ pub(crate) mod overlap_control;
 #[cfg(test)]
 pub(crate) mod overlap_numerators;
 pub mod renormalization;
-pub use renormalization::{RenormalizationPart, RenormalizationStats};
+pub use renormalization::{
+    RenormalizationPart, RenormalizationPartError, RenormalizationParts, RenormalizationScope,
+    RenormalizationStats,
+};
 pub mod settings;
 pub use settings::{
     ApproximationType, CTIdentifier, CTRenormalizationRule, DuplicateOverrideError,

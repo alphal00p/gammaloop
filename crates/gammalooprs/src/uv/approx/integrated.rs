@@ -1501,7 +1501,7 @@ impl Integrated<'_> {
     /// Continue the scalar dimensions to `d = 4 - 2 epsilon` and the BMHV
     /// evanescent tag `dh = d - 4 = -2 epsilon`. Lorentz representations keep
     /// their symbolic dimension.
-    fn dimensionally_regularized(numerator: &Atom) -> Atom {
+    pub(crate) fn dimensionally_regularized(numerator: &Atom) -> Atom {
         let minkowski = Minkowski {}.to_symbolic([GS.dim]).get_symbol().unwrap();
         let dimension = Atom::var(GS.dim);
         let hat_dimension = Atom::var(GS.dim_hat);
@@ -2755,7 +2755,7 @@ impl VakintMomentumSolution {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use spenso::chain;
     use spenso::structure::abstract_index::AIND_SYMBOLS;
     use spenso::structure::slot::DummyAind;
@@ -3074,7 +3074,7 @@ mod tests {
 
     use super::*;
 
-    fn exact_one_loop_constants(atom: &Atom) -> Atom {
+    pub(crate) fn exact_one_loop_constants(atom: &Atom) -> Atom {
         // MATAD's symbolic mode retains Gamma/PolyGamma atoms, whereas AlphaLoop
         // uses z3. Its numerical constant substitution would approximate zeta(3),
         // so compare the two backends using only these exact identities. They
