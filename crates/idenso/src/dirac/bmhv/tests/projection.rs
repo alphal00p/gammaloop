@@ -580,6 +580,27 @@ fn the_physical_projection_drops_hatted_objects_at_linear_places_only() {
     }
 }
 
+/// Full, barred and native indices of one name become one native index.
+#[test]
+fn the_physical_projection_keeps_equal_names_of_different_spaces_apart() {
+    test_initialize();
+    let (full, bar) = (spaces().full_rep(), spaces().bar_rep());
+    let pair = |left, right, space| component(left, space, "x") * component(right, space, "x");
+    let [k, p, q] = ["k", "p", "q"].map(|name| native(&vector(name, Bar)));
+    let dot = |left: &Atom, right: &Atom| ETS.metric_literal(left.clone(), right.clone());
+    let free = |name, space| component(name, space, "x");
+    assert_same(
+        &project(&(free("q", full) * pair("k", "p", bar) - free("k", full) * pair("q", "p", bar))),
+        &(free("q", four()) * dot(&k, &p) - free("k", four()) * dot(&q, &p)),
+    );
+    let product = pair("k", "p", four()) * pair("k", "p", bar);
+    assert_same(&project(&product), &dot(&k, &p).pow(2));
+    assert_same(
+        &project(&(product - pair("k", "k", four()) * pair("p", "p", bar) + 4)),
+        &(dot(&k, &p).pow(2) - dot(&k, &k) * dot(&p, &p) + 4),
+    );
+}
+
 /// The fixed coordinate vector of `port` with the given local component.
 fn basis(component: i64, port: Atom) -> Atom {
     FunctionBuilder::new(ETS.delta)

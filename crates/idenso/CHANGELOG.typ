@@ -63,7 +63,7 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
   even if another factor vanishes (`BmhvError::HattedScalarArgument`). It dropped the
   whole term, so `1/(1 + khat^2)` became zero and not one. The square of a hatted
   coordinate vector is refused and not zero, and so is a trace or a word over the full
-  space.
+  space. A summed index keeps apart from an index of another space with its name.
 - The default Dirac scheme no longer moves `gamma5` through gammas of symbolic or
   unknown Lorentz dimension to cancel a pair of `gamma5` in a trace, which applied
   the naive anticommuting prescription without being asked. The pair is reduced

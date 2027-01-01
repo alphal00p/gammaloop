@@ -19,7 +19,7 @@ use spenso::{
         dimension::{Dimension, SliceRelation},
         partial::{PartialIndex, PartialStructure, PartialStructureExt},
         representation::{LibraryRep, Minkowski, RepName, Representation},
-        slot::{IsAbstractSlot, ParseableAind, SlotMatch, SlotMatcher},
+        slot::{IsAbstractSlot, ParseableAind, Slot, SlotMatch, SlotMatcher},
     },
 };
 use symbolica::atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol};
@@ -1838,7 +1838,7 @@ impl BmhvSpaces {
                 epsilon_norm: None,
             },
         )?;
-        self.check_projected_interface(tensor)?;
+        let mut native = self.projected_interface(tensor)?;
         // Per expanded term (a product of sums repeats a free index once per
         // term): a term vanishes with a hatted external factor. A hatted object
         // in another place, or a remaining summed full or hatted index, is refused.
@@ -1861,6 +1861,10 @@ impl BmhvSpaces {
         }
         let projected = Atom::sum(&kept);
         let projected = expanded.with_identity_result(projected, None)?;
+        // A summed index takes a fresh name if its native slot is another one's.
+        let fresh = SymbolicTensor::<PartialStructure>::reserved_dummies([&projected]);
+        let projected = projected
+            .freshened_private_bindings(|slot| !native.insert(self.native_slot(slot)), &fresh)?;
         // The full and the barred space become the native four-space, in the
         // payload and the ports, and a slice within the barred space the same
         // coordinates of the native one.
@@ -1908,32 +1912,41 @@ impl BmhvSpaces {
         }
     }
 
-    /// Refuse an interface in which two free slots become the same native slot:
+    /// The slot of the physical projection that replaces the Minkowski `slot`.
+    fn native_slot(
+        &self,
+        slot: Slot<LibraryRep, AbstractIndex>,
+    ) -> Slot<LibraryRep, AbstractIndex> {
+        let space = slot.rep();
+        let dimension = self.native_dimension(space.dim).unwrap_or(space.dim);
+        space.rep.new_rep(dimension).slot(slot.aind())
+    }
+
+    /// The free slots of the physical projection. Refuse an interface in which
+    /// two of them become the same native slot:
     /// `Π(mink(d, i), mink(slice(d, 0, 4), i))` has two free indices, while
     /// `g(mink(4, i), mink(4, i))` is a trace.
-    fn check_projected_interface(
+    fn projected_interface(
         &self,
         tensor: &SymbolicTensor<PartialStructure>,
-    ) -> Result<(), BmhvError> {
-        let minkowski = LibraryRep::from(Minkowski {});
+    ) -> Result<HashSet<Slot<LibraryRep, AbstractIndex>>, BmhvError> {
         let mut projected = HashSet::new();
         for slot in tensor.structure.logical_slots() {
             let PartialIndex::Explicit(index) = slot.aind else {
                 continue;
             };
             let space = slot.rep();
-            if space.rep.base() != minkowski {
+            if space.rep.base() != LibraryRep::from(Minkowski {}) {
                 continue;
             }
-            let dimension = self.native_dimension(space.dim).unwrap_or(space.dim);
-            let native = minkowski.new_rep(dimension).slot::<AbstractIndex, _>(index);
+            let native = self.native_slot(space.slot(index));
             if !projected.insert(native) {
                 return Err(BmhvError::ProjectedIndexCollision(
                     native.to_atom().to_canonical_string(),
                 ));
             }
         }
-        Ok(())
+        Ok(projected)
     }
 
     /// Whether `node` is a fixed coordinate vector along a hatted direction, as
