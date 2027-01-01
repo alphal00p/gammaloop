@@ -1802,24 +1802,21 @@ impl Model {
         let mut definitions = (names.zip(parameters.iter().chain(&couplings)))
             .flat_map(|(name, uses)| define(name, false, uses))
             .collect::<Vec<_>>();
+        // A name that is not called is the parameter or the coupling, before a form factor. A call
+        // takes part with the function and with the form factor of its name.
+        let scalars = (definitions.iter().map(|it| it.0)).collect::<BTreeSet<_>>();
+        for form_factor in &self.form_factors {
+            let uses = form_factor.value.as_ref().map(uses).unwrap_or_default();
+            let bare = define(&form_factor.name, false, &uses).into_iter();
+            definitions.extend(bare.filter(|it| !scalars.contains(&it.0)));
+            definitions.extend(define(&form_factor.name, true, &uses));
+        }
         for function in &self.functions {
-            let Some(mut uses) = function.expression.as_ref().map(uses) else {
-                continue;
-            };
+            let mut uses = function.expression.as_ref().map(uses).unwrap_or_default();
             for argument in &function.arguments {
                 uses = &uses - &used_symbols(argument, false);
             }
             definitions.extend(define(&function.name, true, &uses));
-        }
-        // A parameter or a coupling goes before a form factor of its name that is not called, and a
-        // function with a body before one that is called.
-        let defined = (definitions.iter().map(|it| it.0)).collect::<BTreeSet<_>>();
-        for form_factor in &self.form_factors {
-            let uses = form_factor.value.as_ref().map(uses).unwrap_or_default();
-            for called in [false, true] {
-                let names = define(&form_factor.name, called, &uses).into_iter();
-                definitions.extend(names.filter(|it| !defined.contains(&it.0)));
-            }
         }
         let mut changed = true;
         while changed {
@@ -3922,6 +3919,9 @@ mod tests {
                 [false, true],
             ),
             ("other::f(z) = mass*z", "1", "3", "f(7)", [false, false]),
+            // A call takes part with the function and with the form factor of its name.
+            ("F(z) = mass*z", "1", "3", "F(7)", [false, true]),
+            ("F(z) = mass*z", "1", "3", "7*F", [false, false]),
             (
                 "f(gamma) = UFO::gamma^2",
                 "1",
@@ -4044,7 +4044,8 @@ mod tests {
             ("double_mass", "7", Some(2.0)),
             ("double_mass", "7*double_mass", Some(2.0)),
             ("GC1", "7", Some(2.0)),
-            ("f", "f(7)", Some(2.0)),
+            ("f", "f(7)", None),
+            ("f", "f(7,2)", None),
             ("f", "7*f", None),
             ("gamma", "7*UFO::gamma", None),
             ("gamma", "7*UFO::gamma(2)", None),
