@@ -27,9 +27,11 @@ mod parameter_print;
 pub(crate) mod quantum_number;
 mod quantum_number_token;
 mod tex_label;
+mod unread_numerator;
 
 pub use parameter_print::ParameterMathMl;
 use tex_label::TexLabel;
+pub use unread_numerator::{UnreadNumerator, is_model_symbol};
 
 const fn default_true() -> bool {
     true

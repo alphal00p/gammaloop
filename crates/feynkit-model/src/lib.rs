@@ -24,6 +24,7 @@ pub use model::{
     Coupling, CouplingId, LineKind, LineStyle, LorentzStructure, LorentzStructureId, Model,
     ModelFingerprint, ModelFormFactor, ModelFormFactorId, ModelFunction, ModelFunctionId, Order,
     OrderId, Parameter, ParameterId, ParameterMathMl, ParameterNature, ParameterType, Particle,
-    ParticleId, Propagator, PropagatorId, VertexRule, VertexRuleId,
+    ParticleId, Propagator, PropagatorId, UnreadNumerator, VertexRule, VertexRuleId,
+    is_model_symbol,
 };
 pub use scalar_bindings::resolve_scalar_bindings;
