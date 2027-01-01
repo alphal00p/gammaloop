@@ -1703,8 +1703,9 @@ impl Forests {
             let (mut prefactor, is_open) = retained_prefactor
                 .clone()
                 .expect("initialized user prefactor");
-            // An index that the prefactor shares with a region has `GS.dim` dimensions there. Those
-            // that are summed in the prefactor itself have four.
+            // An index that the prefactor shares with a region has `GS.dim` dimensions there. Metric
+            // traces of the prefactor itself are contracted above, in four. All that is left in it
+            // then changes to `GS.dim`, the square of a momentum too.
             let in_regions = lorentz_ports(&physical, GS.dim.into());
             if is_open && !lorentz_ports(&prefactor, 4.into()).is_disjoint(&in_regions) {
                 prefactor = prefactor.with_lorentz_dimension(GS.dim.into())?;
