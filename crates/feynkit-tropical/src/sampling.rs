@@ -482,20 +482,24 @@ fn compute_loop_momenta<T: MomTropFloat, const D: usize>(
     u_vectors: &[Vector<T, D>],
 ) -> Vec<Vector<T, D>> {
     let num_loops = q_t_inverse.get_dim();
-    // The ratio of `v` and `lambda` can overflow although its square root does not.
-    let prefactor = v.sqrt() / lambda.sqrt() / lambda.from_isize(2).sqrt();
+    // For small `lambda`, even sqrt(v / (2 lambda)) can overflow although its products with the
+    // Gaussian variates do not. The factor sqrt(1 / (2 lambda)) is finite and comes last.
+    let sqrt_v = v.sqrt();
+    let inverse_width = (lambda.from_isize(2) * lambda).sqrt().inv();
 
     (0..num_loops)
         .map(|l| {
-            q_vectors.iter().zip(u_vectors.iter()).enumerate().fold(
-                q_vectors[0].new(),
-                |acc, (l_prime, (q, u))| {
-                    let q_part: Vector<T, D> = q * (prefactor.ref_mul(&q_t_inverse[(l, l_prime)]));
+            let (gaussian, shift) = q_vectors.iter().zip(u_vectors.iter()).enumerate().fold(
+                (q_vectors[0].new(), q_vectors[0].new()),
+                |(gaussian, shift), (l_prime, (q, u))| {
+                    let q_part: Vector<T, D> = q * sqrt_v.ref_mul(&q_t_inverse[(l, l_prime)]);
                     let u_part: Vector<T, D> = u * &l_inverse[(l, l_prime)];
 
-                    &(&acc + &q_part) - &u_part
+                    (&gaussian + &q_part, &shift + &u_part)
                 },
-            )
+            );
+
+            &(&gaussian * &inverse_width) - &shift
         })
         .collect_vec()
 }
@@ -765,6 +769,39 @@ mod tests {
             "{sample:?}"
         );
         assert_eq!(sample.metadata.unwrap().lambda, 1.0e-310);
+    }
+
+    #[test]
+    fn test_momenta_close_to_the_largest_number_do_not_overflow_intermediates() {
+        let sampler = massive_bubble([1.0, 1.5])
+            .build_sampler::<3>(vec![vec![1]; 2])
+            .unwrap();
+        let mut point = vec![0.5; sampler.get_dimension()];
+        point[2] = 1.0e-310;
+        // With the smaller Gaussian variates, sqrt(v / (2 lambda)) overflows as well.
+        for (gaussian, mass, expected) in [
+            (0.5, 1.5e153, -1.248_83e308),
+            (0.99, 1.0e154, -1.002_52e308),
+        ] {
+            // The radial coordinates of the two Box-Muller transforms.
+            point[3] = gaussian;
+            point[5] = gaussian;
+            let edge_data = vec![(Some(mass), Vector::new_from_num(&0.0)); 2];
+            let sample = sampler
+                .generate_sample_from_x_space_point(&point, edge_data, &METADATA, None)
+                .unwrap();
+            assert_finite(&sample, 1);
+
+            let builder = TestFloat::new(113, 0.0);
+            let wide_point = point.iter().map(|&x| builder.from_f64(x)).collect_vec();
+            let edge_data = vec![(Some(builder.from_f64(mass)), Vector::new_from_num(&builder)); 2];
+            let reference = sampler
+                .generate_sample_from_x_space_point(&wide_point, edge_data, &METADATA, None)
+                .unwrap();
+            let momentum = sample.loop_momenta[0][0];
+            assert_approx_eq(&momentum, &expected, &1.0e-5);
+            assert_approx_eq(&momentum, &reference.loop_momenta[0][0].to_f64(), &1.0e-14);
+        }
     }
 
     #[test]
