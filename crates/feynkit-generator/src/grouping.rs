@@ -363,6 +363,7 @@ enum InternalParticleColor {
     MassAndSpin {
         mass: ParameterId,
         spin: i64,
+        propagator: PropagatorClass,
     },
     /// Propagator class, spin (statistics), and canonical expanded chemical
     /// potential, used when `identify_equal_denominators` is disabled while
@@ -458,6 +459,7 @@ impl InternalParticleColor {
                 Self::MassAndSpin {
                     mass: data.mass,
                     spin: data.spin,
+                    propagator: PropagatorClass::of(model, particle)?,
                 }
             } else {
                 Self::MediumLine {
@@ -6030,7 +6032,7 @@ fn topology_key_variant(
     // (a W and its Goldstone boson, massless gluons, ghosts and quarks): numerators are compared
     // separately, and only threshold partitions move through the vertex frame, which maps
     // lines of equal denominators onto each other. A cut partition of a cross section keeps the
-    // spin, so the frame never exchanges a cut line for one of another spin
+    // spin too, so the frame never exchanges a cut line for one of another spin or denominator
     // (`InternalParticleColor::of_line`).
     let mut graph = HedgeGraphBuilder::new();
     let nodes: Vec<NodeIndex> = diagram.vertices().map(|_| graph.add_node(())).collect();
@@ -11591,9 +11593,10 @@ mod tests {
         }
     }
 
-    /// The numerators are the ones of the file. `-1/(M^2-P^2)` is `1/(P^2-M^2)`, so the two diagrams
-    /// of each row have the same sign, and a group of both, which compares only the numerators,
-    /// would drop them. The last row is one line with one entry in both directions.
+    /// The diagrams get their numerators directly. The first two rows are `1/D` and `-1/(-D)`, which
+    /// are equal; the third has a line with a width and one without. A group of both diagrams, which
+    /// compares only the numerators, would drop them. The last row is one line with one entry in
+    /// both directions.
     #[test]
     fn different_lines_do_not_cancel() {
         let mass = Some("P^2-M^2");
@@ -14837,6 +14840,91 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// Two lines from the vertex 0 to the vertex 3 of a beam, through the vertex 1 and through the
+    /// vertex 2, with a phi between 1 and 2. `hp` runs through the vertex `of_hp` and `hm` through
+    /// the other one. The cut has the vertex 0 and the vertex `near` on one side. The numerator is
+    /// `k.p` with the momentum k of the first line of `hp`, a loop momentum, and the one of the beam.
+    fn sewn_ladder(model: &Arc<Model>, of_hp: usize, near: usize) -> FeynmanDiagram {
+        let mut builder = FeynmanDiagram::builder(Arc::clone(model), "sewn-ladder");
+        let vertices = [0, 1, 2, 3].map(|index| {
+            builder.add_vertex(DiagramVertex {
+                name: format!("v{index}"),
+                interaction: None,
+                numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
+            })
+        });
+        let mut beam = DiagramEdge::new(particle(model, 21), false);
+        beam.external = Some(leg("incoming", 0, ExternalState::Incoming, 0));
+        let beam = builder.add_edge(vertices[0], vertices[3], beam).unwrap();
+        let mut first_of_hp = None;
+        for middle in [1, 2] {
+            let pdg = if middle == of_hp { 37 } else { -37 };
+            for (from, to) in [(0, middle), (middle, 3)] {
+                let line = inner_line(model, pdg);
+                let edge = builder
+                    .add_edge(vertices[from], vertices[to], line)
+                    .unwrap();
+                if (from, pdg) == (0, 37) {
+                    first_of_hp = Some(edge);
+                }
+            }
+        }
+        let first_of_hp = first_of_hp.unwrap();
+        let (of_hm, scalar) = (vertices[3 - of_hp], inner_line(model, 25));
+        let between = builder.add_edge(of_hm, vertices[of_hp], scalar).unwrap();
+        let diagram = builder.build().unwrap();
+        let (right, left) = diagram.half_edges().partition(|half_edge| {
+            let node = diagram
+                .underlying()
+                .node_id(diagram.half_edge_id(*half_edge).unwrap());
+            [vertices[0], vertices[near]].contains(&VertexId(node.0))
+        });
+        let mu = Minkowski {}
+            .new_rep(4)
+            .to_symbolic([feynkit_graph::symbols::vertex_index().call((0, 9))]);
+        let momentum = |edge: EdgeId| {
+            FunctionBuilder::new(kinematics_symbols::momentum())
+                .add_arg(edge.0 as i64)
+                .add_arg(mu.clone())
+                .finish()
+        };
+        diagram
+            .with_loop_momentum_edges(&[first_of_hp, between])
+            .unwrap()
+            .with_cut_partitions(vec![(left, right)])
+            .unwrap()
+            .with_numerator(SymbolicTensor::infer(momentum(first_of_hp) * momentum(beam)).unwrap())
+            .unwrap()
+            .with_overall_factor(Atom::one())
+    }
+
+    /// Both diagrams route the same propagators. The first two are cut through different ones, the
+    /// second line of `hp` with the first of `hm` against the first of `hp` with the second of
+    /// `hm`. The other two are one graph with the vertices 1 and 2 exchanged.
+    #[test]
+    fn a_cut_follows_the_denominators_of_its_lines() {
+        let model = model_with_charged_lines(
+            ["N"; 3],
+            [Some("P^2-M^2"), Some("P^2-M^2+1𝑖*M*N"), Some("P^2-M^2")],
+        );
+        let sampled = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        for options in [sampled, exact_options()] {
+            let grouping = Grouping::UpToScalar(options);
+            for symmetrize_left_right in [false, true] {
+                let shapes = |other: (usize, usize)| {
+                    let diagrams = [(1, 1), other].map(|(hp, near)| sewn_ladder(&model, hp, near));
+                    group_shapes(&model, diagrams.into(), &grouping, symmetrize_left_right)
+                };
+                assert_eq!(shapes((2, 1)), [(1, 1), (1, 1)], "{symmetrize_left_right}");
+                assert_eq!(shapes((2, 2)), [(2, 1)], "{symmetrize_left_right}");
+            }
+        }
     }
 
     #[test]

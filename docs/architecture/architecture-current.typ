@@ -1493,12 +1493,13 @@ denominator alone (`GraphGroupingOptions::identify_equal_denominators`), so line
 different species with equal denominators, such as a W and its Goldstone boson or massless
 gluons, ghosts and quarks, can share a class; numerators are still compared. The class is the
 mass for `P^2 - m^2`, the mass and the width with the width of the particle, and for another
-denominator its text with both, which the text may call `Mass(id)` and `Width(id)`. A particle
-without a propagator has a class of its own. If the entries of a particle and its antiparticle are
-not one and the same denominator, even in the momentum, the class is the particle itself, and its
-line is compared in its own direction only. So lines of one class have equal denominators and the
-same form of `Model::line_form`, and a check of the masters of the groups sees every line that has to
-be refused. A medium weights each
+denominator its text with both, which the text may call `Mass(id)` and `Width(id)`. Lines without a
+propagator share a class for each mass. For a denominator other than `P^2 - m^2`, a particle and its
+antiparticle need the same width and one and the same denominator, even in the momentum. Otherwise
+the class is the particle itself, and the sign of its momentum counts. So lines of one class have
+equal denominators and the same form of `Model::line_form`, and a check of the masters of the groups
+sees every line that has to be refused. The skeleton of a cut or sewn diagram colours its lines by
+mass, spin and this class. A medium weights each
 line by its statistics and chemical potential, which the denominator does not record, so GammaLoop
 turns the option off for non-vacuum generations. Their lines are then coloured by propagator class,
 spin and chemical potential.
