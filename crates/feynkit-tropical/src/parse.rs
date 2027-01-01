@@ -69,7 +69,6 @@ impl TryFrom<&str> for GraphAndLoopSign {
                     }
                 }
 
-                println!("adding node {} with id {}", node_name, node_id);
                 Ok((node_name.clone(), node_id as u8))
             })
             .collect::<Result<HashMap<String, u8>, String>>()?;
@@ -181,6 +180,10 @@ fn parse_str_to_sign_comp(input: &str) -> Result<Vec<isize>, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
+    use std::process::Command;
+
+    use crate::SampleGenerator;
     use crate::parse::GraphAndLoopSign;
 
     #[test]
@@ -195,6 +198,38 @@ mod tests {
         }";
 
         let graph = GraphAndLoopSign::try_from(triangle_dot).unwrap();
-        println!("{:?}", graph);
+        assert_eq!(graph.graph.edges.len(), 3);
+        assert_eq!(graph.graph.externals.len(), 3);
+        assert_eq!(graph.loop_signature, vec![vec![1]; 3]);
+    }
+
+    #[test]
+    fn test_parse_writes_nothing_to_stdout() {
+        // Run `test_parse` again without output capture, so that its stdout can be inspected.
+        let output = Command::new(env::current_exe().unwrap())
+            .args(["--exact", "parse::tests::test_parse", "--nocapture"])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+
+        assert!(output.status.success(), "{stdout}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
+        assert!(!stdout.contains("v1"), "{stdout}");
+    }
+
+    #[test]
+    fn test_parse_rejects_inconsistent_loop_signatures() {
+        let bubble_dot = "digraph G {
+            v1 [is_ext=true];
+            v2 [is_ext=true];
+            v1 -> v2 [weight=\"1.0\", loop_sign=\"[1]\"];
+            v2 -> v1 [weight=\"1.0\", loop_sign=\"[1, 0]\"];
+        }";
+
+        let error = SampleGenerator::<3>::try_from(bubble_dot).unwrap_err();
+        assert_eq!(
+            error,
+            "Loop signature of edge 1 has 2 entries, but the graph has 1 loops"
+        );
     }
 }

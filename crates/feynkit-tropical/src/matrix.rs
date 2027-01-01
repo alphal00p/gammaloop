@@ -1,5 +1,6 @@
 use smallvec::SmallVec;
 use std::ops::{Add, Index, IndexMut, Mul, Sub};
+use thiserror::Error;
 
 use crate::{TropicalSamplingSettings, float::MomTropFloat};
 
@@ -10,12 +11,14 @@ pub struct SquareMatrix<T> {
     dim: usize,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 /// Error type for when problems occur in the matrix algorithms
 pub enum MatrixError {
     /// Used when the determinant of L is zero.
+    #[error("the determinant of the matrix L is zero")]
     ZeroDet,
     /// Used when the stability condition is not met.
+    #[error("the inversion of the matrix L is numerically unstable")]
     Unstable,
 }
 

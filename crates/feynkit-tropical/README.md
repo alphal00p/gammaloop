@@ -57,12 +57,20 @@ println!("loop momentum {:?}, jacobian {}", sample.loop_momenta[0], sample.jacob
 
 To drive the sampler from an external integrator, pass an explicit point of
 the unit hypercube with `sampler.get_dimension()` coordinates to
-`SampleGenerator::generate_sample_from_x_space_point` instead.
+`SampleGenerator::generate_sample_from_x_space_point` instead. Every coordinate
+must lie strictly between zero and one. A `SamplingError` reports coordinates on
+the boundary and inputs of the wrong length.
 
 ## Arbitrary precision
 
 Implement `feynkit_tropical::float::MomTropFloat` for a floating-point type to
 sample with it. Wrap foreign types in a newtype before implementing the trait.
+
+The map from the unit hypercube to the loop momenta, including the quantile of
+the gamma distribution, is evaluated in the precision of that type. The edge
+weights and the quantities that the sampler precomputes from them are binary64:
+the degrees of divergence, the probabilities of the sectors and the overall
+normalization of the Jacobian.
 
 ## Origin and license
 

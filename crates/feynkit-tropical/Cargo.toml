@@ -20,6 +20,10 @@ ref-ops = "0.2.5"
 serde = { workspace = true, features = ["derive"] }
 smallvec = "1.13.2"
 statrs = "0.16.0"
+thiserror = { workspace = true }
+
+[dev-dependencies]
+rug = "1.29.0"
 
 [features]
 default = []

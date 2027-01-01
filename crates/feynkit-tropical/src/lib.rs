@@ -13,7 +13,7 @@ use itertools::Itertools;
 use matrix::{DecompositionResult, SquareMatrix};
 use preprocessing::{TropicalGraph, TropicalSubgraphTable};
 use rand::Rng;
-use sampling::{SamplingError, sample};
+use sampling::{check_edge_data, is_in_open_unit_interval, sample};
 use serde::{Deserialize, Serialize};
 use vector::Vector;
 
@@ -25,7 +25,11 @@ mod mimic_rng;
 pub mod parse;
 mod preprocessing;
 mod sampling;
+#[cfg(test)]
+mod test_float;
 pub mod vector;
+
+pub use sampling::SamplingError;
 
 /// Maximum number of edges supported by `feynkit-tropical`.
 ///
@@ -120,7 +124,7 @@ pub struct Metadata<T: MomTropFloat, const D: usize> {
     /// Matrix L at sample point.
     pub l_matrix: SquareMatrix<T>,
     /// Cholesky decomposition and inverse of L at sample point.
-    pub decompoisiton_result: DecompositionResult<T>,
+    pub decomposition_result: DecompositionResult<T>,
     /// The vectors u at sample point.
     pub u_vectors: Vec<Vector<T, D>>,
     /// L^-1 u at sample point
@@ -129,9 +133,14 @@ pub struct Metadata<T: MomTropFloat, const D: usize> {
 
 impl Graph {
     /// Build the sampler from a graph. `loop_signature` is the signature matrix determining the loop-momentum routing.
-    /// Returns `Err` if a divergent subgraph is found.
+    /// It has one row per edge, in the order of `edges`, and one column per loop of the graph.
     ///
-    /// For example, the following code builds a sampler for the massless triangle with all edges having weight 2/3.
+    /// # Errors
+    /// Returns `Err` if an edge weight is not finite, if a divergent subgraph is found, if the graph
+    /// has no loops or if the shape of `loop_signature` does not match the graph.
+    ///
+    /// # Examples
+    /// The following code builds a sampler for the massless triangle with all edges having weight 2/3.
     ///
     ///```rust
     ///use feynkit_tropical::{Graph, Edge};
@@ -173,12 +182,40 @@ impl Graph {
         loop_signature: Vec<Vec<isize>>,
     ) -> Result<SampleGenerator<D>, String> {
         let tropical_graph = TropicalGraph::from_graph(self, D)?;
+        check_loop_signature(&tropical_graph, &loop_signature)?;
         let table = TropicalSubgraphTable::generate_from_tropical(tropical_graph, D, None)?;
 
         Ok(SampleGenerator {
             loop_signature,
             table,
         })
+    }
+}
+
+fn check_loop_signature(
+    tropical_graph: &TropicalGraph,
+    loop_signature: &[Vec<isize>],
+) -> Result<(), String> {
+    let num_edges = tropical_graph.topology.len();
+    let num_loops = tropical_graph.num_loops;
+
+    if num_loops == 0 {
+        return Err("Graph has no loops, so there are no loop momenta to sample".to_string());
+    }
+
+    if loop_signature.len() != num_edges {
+        return Err(format!(
+            "Loop signature has {} rows, but the graph has {num_edges} edges",
+            loop_signature.len()
+        ));
+    }
+
+    match loop_signature.iter().position(|row| row.len() != num_loops) {
+        Some(edge) => Err(format!(
+            "Loop signature of edge {edge} has {} entries, but the graph has {num_loops} loops",
+            loop_signature[edge].len()
+        )),
+        None => Ok(()),
     }
 }
 
@@ -199,8 +236,19 @@ pub struct SampleGenerator<const D: usize> {
 
 impl<const D: usize> SampleGenerator<D> {
     /// Generate a sample point for a given random point `x_space_point` in the unit hypercube.
-    /// `edge_data` contains masses and shifs of each propagator.
-    /// Dimensionality of the unit hypercube, should match the length of `x_space_point`.
+    /// `edge_data` contains the mass and shift of each propagator, in the order of the graph's edges.
+    /// `x_space_point` has [`get_dimension`](Self::get_dimension) coordinates strictly between zero
+    /// and one.
+    ///
+    /// `force_sector` replaces the sampled order in which the edges are removed by a permutation of
+    /// all edges. The point keeps its dimension, and its last coordinates remain unused.
+    ///
+    /// # Errors
+    /// Returns `Err` if the lengths of `x_space_point` or `edge_data` do not match the sampler, if a
+    /// coordinate is outside the open unit interval, if `force_sector` is not a permutation of the
+    /// edges, or if the numerical computation of the sample fails.
+    ///
+    /// # Examples
     ///```rust
     ///# use feynkit_tropical::{Graph, Edge};
     ///use feynkit_tropical::{TropicalSamplingSettings, vector::Vector};
@@ -268,7 +316,13 @@ impl<const D: usize> SampleGenerator<D> {
     }
 
     /// Alternative to `generate_sample_from_x_space_point`. Uses a `Rng` to generate the point
-    /// in the unit hypercube.
+    /// in the unit hypercube. Variates on the boundary of the hypercube are drawn again.
+    ///
+    /// # Errors
+    /// Returns `Err` if the length of `edge_data` does not match the number of edges, or if the
+    /// numerical computation of the sample fails.
+    ///
+    /// # Examples
     ///```rust
     ///# use feynkit_tropical::{Graph, Edge};
     ///use feynkit_tropical::{TropicalSamplingSettings, vector::Vector};
@@ -323,17 +377,20 @@ impl<const D: usize> SampleGenerator<D> {
         settings: &TropicalSamplingSettings,
         rng: &mut R,
     ) -> Result<TropicalSampleResult<T, D>, SamplingError> {
+        check_edge_data(&self.table, &edge_data)?;
         let const_builder = edge_data[0].1.zero();
 
+        // The generator includes zero, and rounding to a narrower `T` can give one.
         let num_vars = self.get_dimension();
         let x_space_point = repeat_with(|| const_builder.from_f64(rng.r#gen::<f64>()))
+            .filter(is_in_open_unit_interval)
             .take(num_vars)
             .collect_vec();
 
         self.generate_sample_from_x_space_point(&x_space_point, edge_data, settings, None)
     }
 
-    /// Dimensionality of the unit hypercube, should match the length of `x_space_point`.
+    /// Dimensionality of the unit hypercube, which the length of `x_space_point` must match.
     ///```rust
     ///# use feynkit_tropical::{Graph, Edge};
     ///#

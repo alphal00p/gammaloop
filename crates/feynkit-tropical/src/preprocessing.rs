@@ -35,6 +35,18 @@ impl TropicalGraph {
             ));
         }
 
+        if let Some((id, edge)) = graph
+            .edges
+            .iter()
+            .enumerate()
+            .find(|(_, edge)| !edge.weight.is_finite())
+        {
+            return Err(format!(
+                "Edge {id} has a non-finite weight: {}",
+                edge.weight
+            ));
+        }
+
         let topology = graph
             .edges
             .into_iter()
@@ -64,7 +76,8 @@ impl TropicalGraph {
 
         let dod = weight_sum - (loop_number as f64 * dimension as f64) / 2.;
 
-        if dod <= 0.0 {
+        // The sum of finite weights can still overflow, and NaN passes `dod <= 0.0`.
+        if !dod.is_finite() || dod <= 0.0 {
             return Err(format!("Divergent graph, dod: {dod}"));
         }
 
@@ -399,8 +412,11 @@ impl TropicalGraph {
         dimension: usize,
         mut progress: Vec<OptionTropicalSubgraphTableEntry>,
     ) -> Result<TropicalSubgraphTable, String> {
-        if self.dod < 0.0 {
-            return Err(format!("Graph has negative DoD: {}", self.dod));
+        if !self.dod.is_finite() || self.dod < 0.0 {
+            return Err(format!(
+                "Graph has negative or non-finite DoD: {}",
+                self.dod
+            ));
         }
 
         let full_subgraph_id = self.get_full_subgraph_id();
@@ -429,9 +445,12 @@ impl TropicalGraph {
                 1.0
             };
 
-            if generalized_dod <= 0.0 && !subgraph.is_empty() && subgraph != full_subgraph_id {
+            // The generalized DoD of the full graph is zero by construction.
+            if !generalized_dod.is_finite()
+                || (generalized_dod <= 0.0 && !subgraph.is_empty() && subgraph != full_subgraph_id)
+            {
                 return Err(format!(
-                    "Generalized DoD: {generalized_dod} is negative for subgraph {subgraph:?}\n
+                    "Generalized DoD: {generalized_dod} is not positive and finite for subgraph {subgraph:?}\n
                     loop number: {loop_number}, mass-momentum spanning: {is_mass_momentum_spanning}, weight sum: {weight_sum}"
                 ));
             }
@@ -660,11 +679,7 @@ impl TropicalSubgraphTable {
     pub fn get_num_variables(&self) -> usize {
         let num_edges = self.tropical_graph.topology.len();
 
-        let loop_number = self
-            .tropical_graph
-            .get_loop_number(&(0..num_edges).collect_vec());
-
-        let num_gaussian_variables = loop_number * self.dimension;
+        let num_gaussian_variables = self.tropical_graph.num_loops * self.dimension;
 
         2 * num_edges - 1 + num_gaussian_variables + num_gaussian_variables % 2
     }
@@ -916,6 +931,45 @@ mod tests {
         );
         assert!(
             error.starts_with(&expected_prefix),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn test_from_graph_rejects_non_finite_weights() {
+        for weight in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut graph = sunrise_graph();
+            graph.edges[1].weight = weight;
+            let error = TropicalGraph::from_graph(graph, 3).unwrap_err();
+            assert_eq!(error, format!("Edge 1 has a non-finite weight: {weight}"));
+        }
+
+        // Finite weights whose sum overflows.
+        let mut graph = sunrise_graph();
+        for edge in &mut graph.edges {
+            edge.weight = f64::MAX;
+        }
+        let error = TropicalGraph::from_graph(graph, 3).unwrap_err();
+        assert_eq!(error, "Divergent graph, dod: inf");
+    }
+
+    #[test]
+    fn test_subgraph_table_rejects_non_finite_dods() {
+        for dod in [f64::NAN, f64::INFINITY] {
+            let mut graph = TropicalGraph::from_graph(sunrise_graph(), 3).unwrap();
+            graph.dod = dod;
+            let error = TropicalSubgraphTable::generate_from_tropical(graph, 3, None).unwrap_err();
+            assert_eq!(
+                error,
+                format!("Graph has negative or non-finite DoD: {dod}")
+            );
+        }
+
+        let mut graph = TropicalGraph::from_graph(double_triangle_graph(), 3).unwrap();
+        graph.topology[2].weight = f64::NAN;
+        let error = TropicalSubgraphTable::generate_from_tropical(graph, 3, None).unwrap_err();
+        assert!(
+            error.starts_with("Generalized DoD: NaN is not positive and finite"),
             "unexpected error: {error}"
         );
     }

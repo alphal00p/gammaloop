@@ -1,4 +1,5 @@
 use itertools::{Itertools, izip};
+use thiserror::Error;
 
 use super::TropicalSubgraphTable;
 use crate::gamma::GammaError;
@@ -14,10 +15,95 @@ fn box_muller<T: MomTropFloat>(x1: &T, x2: &T) -> (T, T) {
     (theta.cos() * &r, theta.sin() * &r)
 }
 
-#[derive(Debug, Clone, Copy)]
+/// Error type for when a sample point cannot be generated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum SamplingError {
-    MatrixError(MatrixError),
-    GammaError(GammaError),
+    /// The matrix L could not be decomposed.
+    #[error(transparent)]
+    MatrixError(#[from] MatrixError),
+    /// The parameter lambda could not be sampled.
+    #[error(transparent)]
+    GammaError(#[from] GammaError),
+    /// The number of unit hypercube coordinates differs from the sampler's dimension.
+    #[error("expected {expected} unit hypercube coordinates, but received {actual}")]
+    WrongNumberOfCoordinates {
+        /// Dimension of the unit hypercube.
+        expected: usize,
+        /// Number of coordinates received.
+        actual: usize,
+    },
+    /// A coordinate is not strictly between zero and one.
+    #[error("unit hypercube coordinate {index} is not strictly between zero and one")]
+    CoordinateOutOfRange {
+        /// Position of the coordinate in the sample point.
+        index: usize,
+    },
+    /// The number of masses and shifts differs from the number of edges.
+    #[error("expected a mass and a shift for each of {expected} edges, but received {actual}")]
+    WrongNumberOfEdges {
+        /// Number of edges of the sampler's graph.
+        expected: usize,
+        /// Number of edge data entries received.
+        actual: usize,
+    },
+    /// The forced sector does not list every edge of the graph exactly once.
+    #[error("the forced sector is not a permutation of the edges")]
+    InvalidSector,
+}
+
+/// Whether `x` can be used as a unit hypercube coordinate. The boundary has measure zero, and
+/// the Box-Muller transform and the quantiles of lambda diverge there. Rejects NaN.
+pub fn is_in_open_unit_interval<T: MomTropFloat>(x: &T) -> bool {
+    x > &x.zero() && x < &x.one()
+}
+
+/// Check that `edge_data` has one entry for each edge of the sampler's graph.
+pub fn check_edge_data<E>(
+    tropical_subgraph_table: &TropicalSubgraphTable,
+    edge_data: &[E],
+) -> Result<(), SamplingError> {
+    let expected = tropical_subgraph_table.tropical_graph.topology.len();
+    if edge_data.len() == expected {
+        Ok(())
+    } else {
+        Err(SamplingError::WrongNumberOfEdges {
+            expected,
+            actual: edge_data.len(),
+        })
+    }
+}
+
+fn check_x_space_point<T: MomTropFloat>(
+    tropical_subgraph_table: &TropicalSubgraphTable,
+    x_space_point: &[T],
+) -> Result<(), SamplingError> {
+    let expected = tropical_subgraph_table.get_num_variables();
+    if x_space_point.len() != expected {
+        return Err(SamplingError::WrongNumberOfCoordinates {
+            expected,
+            actual: x_space_point.len(),
+        });
+    }
+
+    match x_space_point
+        .iter()
+        .position(|x| !is_in_open_unit_interval(x))
+    {
+        Some(index) => Err(SamplingError::CoordinateOutOfRange { index }),
+        None => Ok(()),
+    }
+}
+
+fn check_sector(
+    tropical_subgraph_table: &TropicalSubgraphTable,
+    sector: &[usize],
+) -> Result<(), SamplingError> {
+    let num_edges = tropical_subgraph_table.tropical_graph.topology.len();
+    if sector.len() == num_edges && (0..num_edges).all(|edge| sector.contains(&edge)) {
+        Ok(())
+    } else {
+        Err(SamplingError::InvalidSector)
+    }
 }
 
 pub fn sample<T: MomTropFloat, const D: usize>(
@@ -28,6 +114,12 @@ pub fn sample<T: MomTropFloat, const D: usize>(
     settings: &TropicalSamplingSettings,
     force_sector: Option<&[usize]>,
 ) -> Result<TropicalSampleResult<T, D>, SamplingError> {
+    check_x_space_point(tropical_subgraph_table, x_space_point)?;
+    check_edge_data(tropical_subgraph_table, edge_data)?;
+    if let Some(sector) = force_sector {
+        check_sector(tropical_subgraph_table, sector)?;
+    }
+
     let num_loops = tropical_subgraph_table.tropical_graph.num_loops;
 
     let mut mimic_rng = MimicRng::new(x_space_point);
@@ -45,20 +137,14 @@ pub fn sample<T: MomTropFloat, const D: usize>(
     };
 
     let l_matrix = compute_l_matrix(&permatuhedral_sample.x, loop_signature);
-    let decomposed_l_matrix = match l_matrix.decompose_for_tropical(settings) {
-        Ok(decomposition_result) => decomposition_result,
-        Err(error) => {
-            return Err(SamplingError::MatrixError(error));
-        }
-    };
+    let decomposed_l_matrix = l_matrix.decompose_for_tropical(settings)?;
 
     let lambda = inverse_gamma_lr(
         &const_builder.from_f64(tropical_subgraph_table.tropical_graph.dod),
         mimic_rng.get_random_number(Some("sample lambda")),
         50,
         &const_builder.from_f64(5.0),
-    )
-    .map_err(SamplingError::GammaError)?;
+    )?;
 
     if settings.print_debug_info {
         println!("lambda: {:?}", lambda);
@@ -117,7 +203,7 @@ pub fn sample<T: MomTropFloat, const D: usize>(
             q_vectors,
             lambda,
             shift: compute_only_shift(&decomposed_l_matrix.inverse, &u_vectors),
-            decompoisiton_result: decomposed_l_matrix.clone(),
+            decomposition_result: decomposed_l_matrix.clone(),
             u_vectors,
         })
     } else {
@@ -417,4 +503,305 @@ fn compute_only_shift<T: MomTropFloat, const D: usize>(
             )
         })
         .collect_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::iter::repeat_with;
+
+    use itertools::Itertools;
+    use rand::Rng;
+    use rand::rngs::mock::StepRng;
+
+    use crate::float::MomTropFloat;
+    use crate::test_float::TestFloat;
+    use crate::vector::Vector;
+    use crate::{
+        Edge, Graph, SampleGenerator, SamplingError, TropicalSampleResult,
+        TropicalSamplingSettings, assert_approx_eq,
+    };
+
+    const NUM_EDGES: usize = 5;
+    const NUM_LOOPS: usize = 2;
+    const METADATA: TropicalSamplingSettings = TropicalSamplingSettings {
+        matrix_stability_test: None,
+        print_debug_info: false,
+        return_metadata: true,
+    };
+
+    fn graph(vertices: &[(u8, u8)]) -> Graph {
+        Graph {
+            edges: vertices
+                .iter()
+                .map(|&vertices| Edge {
+                    vertices,
+                    is_massive: false,
+                    weight: 0.7,
+                })
+                .collect(),
+            externals: vec![0, 1],
+        }
+    }
+
+    fn double_triangle() -> Graph {
+        graph(&[(0, 2), (0, 3), (2, 3), (2, 1), (3, 1)])
+    }
+
+    fn double_triangle_signature() -> Vec<Vec<isize>> {
+        vec![
+            vec![1, 0],
+            vec![-1, 0],
+            vec![1, -1],
+            vec![0, 1],
+            vec![0, -1],
+        ]
+    }
+
+    fn sampler() -> SampleGenerator<3> {
+        double_triangle()
+            .build_sampler(double_triangle_signature())
+            .unwrap()
+    }
+
+    fn edge_data<T: MomTropFloat>(builder: &T, len: usize) -> Vec<(Option<T>, Vector<T, 3>)> {
+        (0..len)
+            .map(|edge| {
+                let shift = [0.5, -1.0, 2.0].map(|x| builder.from_f64(x * edge as f64));
+                (None, Vector::from_array(shift))
+            })
+            .collect()
+    }
+
+    fn sample_at(
+        x_space_point: &[f64],
+        num_edges: usize,
+        sector: Option<&[usize]>,
+    ) -> Result<TropicalSampleResult<f64, 3>, SamplingError> {
+        sampler().generate_sample_from_x_space_point(
+            x_space_point,
+            edge_data(&0.0, num_edges),
+            &METADATA,
+            sector,
+        )
+    }
+
+    fn interior_point() -> Vec<f64> {
+        (0..sampler().get_dimension())
+            .map(|i| (0.37 * (i + 1) as f64).fract())
+            .collect()
+    }
+
+    fn assert_finite(sample: &TropicalSampleResult<f64, 3>) {
+        assert!(sample.jacobian.is_finite(), "{sample:?}");
+        assert_eq!(sample.loop_momenta.len(), NUM_LOOPS);
+        for momentum in &sample.loop_momenta {
+            assert!(
+                momentum.get_elements().iter().all(|x| x.is_finite()),
+                "{sample:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_build_sampler_rejects_malformed_loop_signatures() {
+        let signature = double_triangle_signature();
+        let mut missing_row = signature.clone();
+        missing_row.pop();
+        let mut additional_row = signature.clone();
+        additional_row.push(vec![1, 1]);
+        let mut short_row = signature.clone();
+        short_row[3].pop();
+        let mut long_row = signature.clone();
+        long_row[0].push(1);
+
+        for (signature, expected) in [
+            (
+                vec![],
+                "Loop signature has 0 rows, but the graph has 5 edges",
+            ),
+            (
+                missing_row,
+                "Loop signature has 4 rows, but the graph has 5 edges",
+            ),
+            (
+                additional_row,
+                "Loop signature has 6 rows, but the graph has 5 edges",
+            ),
+            (
+                short_row,
+                "Loop signature of edge 3 has 1 entries, but the graph has 2 loops",
+            ),
+            (
+                long_row,
+                "Loop signature of edge 0 has 3 entries, but the graph has 2 loops",
+            ),
+            (
+                vec![vec![]; NUM_EDGES],
+                "Loop signature of edge 0 has 0 entries, but the graph has 2 loops",
+            ),
+        ] {
+            let error = double_triangle().build_sampler::<3>(signature).unwrap_err();
+            assert_eq!(error, expected);
+        }
+    }
+
+    #[test]
+    fn test_build_sampler_rejects_graphs_without_loops() {
+        let error = graph(&[(0, 1)])
+            .build_sampler::<3>(vec![vec![]])
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "Graph has no loops, so there are no loop momenta to sample"
+        );
+        assert!(graph(&[]).build_sampler::<3>(vec![]).is_err());
+    }
+
+    #[test]
+    fn test_rejects_points_of_another_dimension() {
+        let point = interior_point();
+        let expected = point.len();
+        for actual in [0, 1, expected - 1, expected + 1] {
+            let point = point.iter().copied().cycle().take(actual).collect_vec();
+            assert_eq!(
+                sample_at(&point, NUM_EDGES, None).unwrap_err(),
+                SamplingError::WrongNumberOfCoordinates { expected, actual }
+            );
+        }
+        assert_finite(&sample_at(&point, NUM_EDGES, None).unwrap());
+    }
+
+    #[test]
+    fn test_rejects_edge_data_of_another_length() {
+        for actual in [0, 1, NUM_EDGES - 1, NUM_EDGES + 1] {
+            let expected = SamplingError::WrongNumberOfEdges {
+                expected: NUM_EDGES,
+                actual,
+            };
+            assert_eq!(
+                sample_at(&interior_point(), actual, None).unwrap_err(),
+                expected
+            );
+
+            let mut rng = StepRng::new(1 << 62, 0x9e37_79b9_7f4a_7c15);
+            let error = sampler()
+                .generate_sample_from_rng(edge_data(&0.0, actual), &METADATA, &mut rng)
+                .unwrap_err();
+            assert_eq!(error, expected);
+        }
+    }
+
+    #[test]
+    fn test_rejects_coordinates_outside_the_open_unit_interval() {
+        let point = interior_point();
+        for index in 0..point.len() {
+            for coordinate in [0.0, -0.0, 1.0, -0.25, 1.25, f64::NAN, f64::INFINITY] {
+                let mut point = point.clone();
+                point[index] = coordinate;
+                assert_eq!(
+                    sample_at(&point, NUM_EDGES, None).unwrap_err(),
+                    SamplingError::CoordinateOutOfRange { index },
+                    "coordinate {coordinate}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_smallest_box_muller_coordinates_are_finite() {
+        let mut point = interior_point();
+        let num_gaussians = 3 * NUM_LOOPS;
+        let first_gaussian = point.len() - num_gaussians;
+        for coordinate in point[first_gaussian..].iter_mut().step_by(2) {
+            *coordinate = f64::MIN_POSITIVE;
+        }
+        assert_finite(&sample_at(&point, NUM_EDGES, None).unwrap());
+    }
+
+    #[test]
+    fn test_rng_draws_boundary_variates_again() {
+        // `StepRng` starts with zero, which `gen::<f64>` maps to the coordinate zero.
+        let rng = StepRng::new(0, 0x9e37_79b9_7f4a_7c15);
+        let mut draws = rng.clone();
+        assert_eq!(draws.r#gen::<f64>(), 0.0);
+        let point = repeat_with(|| draws.r#gen::<f64>())
+            .take(sampler().get_dimension())
+            .collect_vec();
+
+        let sample = sampler()
+            .generate_sample_from_rng(edge_data(&0.0, NUM_EDGES), &METADATA, &mut rng.clone())
+            .unwrap();
+        assert_finite(&sample);
+        let expected = sample_at(&point, NUM_EDGES, None).unwrap();
+        assert_eq!(sample.jacobian, expected.jacobian);
+        for (momentum, expected) in sample.loop_momenta.iter().zip(&expected.loop_momenta) {
+            assert_eq!(momentum.get_elements(), expected.get_elements());
+        }
+    }
+
+    #[test]
+    fn test_forced_sector_must_be_a_permutation_of_the_edges() {
+        let point = interior_point();
+        for sector in [
+            &[][..],
+            &[0, 1, 2, 3],
+            &[0, 1, 2, 3, 3],
+            &[0, 1, 2, 3, 5],
+            &[0, 1, 2, 3, 4, 4],
+        ] {
+            assert_eq!(
+                sample_at(&point, NUM_EDGES, Some(sector)).unwrap_err(),
+                SamplingError::InvalidSector
+            );
+        }
+        assert_finite(&sample_at(&point, NUM_EDGES, Some(&[2, 0, 4, 1, 3])).unwrap());
+    }
+
+    #[test]
+    fn test_metadata_contains_the_decomposition_result() {
+        let sample = sample_at(&interior_point(), NUM_EDGES, None).unwrap();
+        let metadata = sample.metadata.unwrap();
+        let identity = &metadata.decomposition_result.inverse * &metadata.l_matrix;
+        for row in 0..NUM_LOOPS {
+            for column in 0..NUM_LOOPS {
+                let expected = if row == column { 1.0 } else { 0.0 };
+                assert_approx_eq(&identity[(row, column)], &expected, &1.0e-12);
+            }
+        }
+        assert_eq!(metadata.decomposition_result.determinant, sample.u);
+    }
+
+    #[test]
+    fn test_samples_keep_the_precision_of_their_type() {
+        let sample = |precision| {
+            let point = interior_point()
+                .into_iter()
+                .map(|x| TestFloat::new(precision, x))
+                .collect_vec();
+            let edge_data = edge_data(&point[0], NUM_EDGES);
+            sampler()
+                .generate_sample_from_x_space_point(&point, edge_data, &METADATA, None)
+                .unwrap()
+        };
+        let quadruple = sample(113);
+        let reference = sample(400);
+        let tolerance = TestFloat::new(400, 2.0_f64.powi(-95));
+        let widen = |x: &TestFloat| reference.jacobian.zero() + x;
+
+        for (actual, expected) in quadruple.loop_momenta.iter().zip(&reference.loop_momenta) {
+            for (actual, expected) in actual
+                .get_elements()
+                .iter()
+                .zip_eq(&expected.get_elements())
+            {
+                assert_approx_eq(&widen(actual), expected, &tolerance);
+            }
+        }
+        assert_approx_eq(&widen(&quadruple.jacobian), &reference.jacobian, &tolerance);
+        assert_approx_eq(
+            &widen(&quadruple.metadata.unwrap().lambda),
+            &reference.metadata.unwrap().lambda,
+            &tolerance,
+        );
+    }
 }
