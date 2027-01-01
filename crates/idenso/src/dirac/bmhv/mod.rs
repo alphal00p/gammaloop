@@ -591,12 +591,42 @@ pub enum BmhvError {
          rename one of their indices first"
     )]
     ProjectedIndexCollision(String),
+    /// A hatted object inside a denominator, another power which is no natural
+    /// number, a scalar function, or only some terms of an unexpanded sum. Its
+    /// limit does not make the whole term vanish, and is not taken there.
+    #[error(
+        "the physical projection cannot take the four-dimensional limit of {0}, which does not \
+         vanish with the hatted object in it; set that object to zero there first"
+    )]
+    HattedScalarArgument(String),
     /// A compact subspace vector appears outside a recognized linear Lorentz port.
     #[error("cannot embed the compact vector {0} without a linear Lorentz port")]
     UnsupportedVectorPosition(String),
     /// The tensor interface of an intermediate result could not be established.
     #[error(transparent)]
     Tensor(#[from] TensorInferenceError),
+}
+
+/// The hatted external objects in a factor of an expanded term.
+#[derive(Default)]
+struct HattedObjects<'a> {
+    /// The factor vanishes with one of them.
+    vanishing: bool,
+    /// A part of the factor which holds one of them, but does not vanish with it.
+    surviving: Option<AtomView<'a>>,
+}
+
+impl<'a> HattedObjects<'a> {
+    /// Add the objects `inner` of an operand of `node`, which vanishes with that
+    /// operand only if it is `linear` in it.
+    fn add(&mut self, inner: Self, linear: bool, node: AtomView<'a>) {
+        self.surviving = self.surviving.or(inner.surviving);
+        if linear {
+            self.vanishing |= inner.vanishing;
+        } else if inner.vanishing {
+            self.surviving.get_or_insert(node);
+        }
+    }
 }
 
 impl BmhvSpaces {
@@ -1781,6 +1811,8 @@ impl BmhvSpaces {
     ///
     /// [`BmhvError::OpenDummy`] if a full or hatted index is still summed,
     /// since the projection does not commute with contractions;
+    /// [`BmhvError::HattedScalarArgument`] if a hatted object is left in a
+    /// denominator or a function, as in `1 / (1 + khat^2)`;
     /// [`BmhvError::ProjectedIndexCollision`] if two different free slots, such
     /// as `mink(d, i)` and `mink(slice(d, 0, 4), i)`, would become the same native
     /// slot; [`BmhvError::Tensor`] if the projected interface cannot be established.
@@ -1832,9 +1864,15 @@ impl BmhvSpaces {
         let mut kept = Vec::with_capacity(terms.len());
         for term in terms {
             let mut counts = HashMap::<AtomView<'_>, usize>::new();
-            let mut hatted_external = false;
+            let mut hatted = HattedObjects::default();
             let mut slots = SlotMatcher::default();
-            self.count_projection_slots(term, 1, &mut counts, &mut hatted_external, &mut slots);
+            self.count_projection_slots(term, 1, &mut counts, &mut hatted, &mut slots);
+            if let Some(scalar) = hatted.surviving {
+                return Err(BmhvError::HattedScalarArgument(
+                    scalar.to_canonical_string(),
+                ));
+            }
+            let mut hatted_external = hatted.vanishing;
             let free = |slot: AtomView<'_>| counts.get(&slot).copied() == Some(1);
             term.visitor(&mut |node| {
                 if let Some((LorentzSpace::Hat, full, _)) = self.embedding_parts(node)
@@ -1953,13 +1991,13 @@ impl BmhvSpaces {
     /// recognized as a summed index rather than a single free occurrence.
     /// A hatted representation without an index, alone or as the port of a
     /// compact vector, is an external hatted port, and so is a fixed coordinate
-    /// vector along a hatted direction.
+    /// vector along a hatted direction. They are collected in `hatted`.
     fn count_projection_slots<'a>(
         &self,
         node: AtomView<'a>,
         multiplicity: usize,
         counts: &mut HashMap<AtomView<'a>, usize>,
-        hatted_external: &mut bool,
+        hatted: &mut HattedObjects<'a>,
         slots: &mut SlotMatcher,
     ) {
         if let SlotMatch::Explicit(_) = slots.classify(node) {
@@ -1972,50 +2010,43 @@ impl BmhvSpaces {
         if self.compact_space(node) == Some(Some(LorentzSpace::Hat))
             || self.is_hatted_basis_vector(node)
         {
-            *hatted_external = true;
+            hatted.vanishing = true;
         }
         match node {
             AtomView::Pow(power) => {
                 let (base, exponent) = power.get_base_exp();
-                let base_mult = i64::try_from(exponent)
+                let natural = i64::try_from(exponent)
                     .ok()
                     .and_then(|value| usize::try_from(value).ok())
-                    .filter(|&value| value > 0)
-                    .map_or(multiplicity, |value| multiplicity.saturating_mul(value));
-                self.count_projection_slots(base, base_mult, counts, hatted_external, slots);
-                self.count_projection_slots(exponent, 1, counts, hatted_external, slots);
+                    .filter(|&value| value > 0);
+                let repeated = multiplicity.saturating_mul(natural.unwrap_or(1));
+                let mut inner = HattedObjects::default();
+                self.count_projection_slots(base, repeated, counts, &mut inner, slots);
+                self.count_projection_slots(exponent, 1, counts, &mut inner, slots);
+                hatted.add(inner, natural.is_some(), node);
             }
             AtomView::Mul(product) => {
                 for child in product.iter() {
-                    self.count_projection_slots(
-                        child,
-                        multiplicity,
-                        counts,
-                        hatted_external,
-                        slots,
-                    );
+                    self.count_projection_slots(child, multiplicity, counts, hatted, slots);
                 }
             }
             AtomView::Add(sum) => {
+                let mut terms = HattedObjects::default();
+                let mut all_vanish = true;
                 for child in sum.iter() {
-                    self.count_projection_slots(
-                        child,
-                        multiplicity,
-                        counts,
-                        hatted_external,
-                        slots,
-                    );
+                    let mut inner = HattedObjects::default();
+                    self.count_projection_slots(child, multiplicity, counts, &mut inner, slots);
+                    all_vanish &= inner.vanishing;
+                    terms.add(inner, true, node);
                 }
+                hatted.add(terms, all_vanish, node);
             }
             AtomView::Fun(function) => {
+                let linear = !InterfaceInference::is_opaque_call(node, slots);
                 for child in function.iter() {
-                    self.count_projection_slots(
-                        child,
-                        multiplicity,
-                        counts,
-                        hatted_external,
-                        slots,
-                    );
+                    let mut inner = HattedObjects::default();
+                    self.count_projection_slots(child, multiplicity, counts, &mut inner, slots);
+                    hatted.add(inner, linear, node);
                 }
             }
             AtomView::Num(_) | AtomView::Var(_) => {}

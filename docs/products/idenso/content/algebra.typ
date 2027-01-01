@@ -233,7 +233,8 @@ trace). A bosonic `k^2` or `g^mu_mu` outside a Dirac word stays in `d`.
 `BmhvSpaces::physical_projection` (Python: `TensorExpression.bmhv_physical_projection(d, dh)`)
 returns the four-dimensional limit of a reduced result: hatted external objects vanish, the
 barred `Π` identifies a full index with its barred part, and full and barred slots become the
-native `mink(4)`. It refuses an expression with a summed full or hatted index. `BmhvSpaces::embed_in_full_space` writes a loop momentum through its
+native `mink(4)`. It refuses an expression with a summed full or hatted index, or with a hatted
+object in a denominator or a scalar function. `BmhvSpaces::embed_in_full_space` writes a loop momentum through its
 full components for a `d`-dimensional tensor reduction. A scalar function of a momentum
 invariant keeps its argument scope: embedding `F(khat^2)` must leave the component
 contraction inside `F`. A summed product of two identical two-gamma traces has

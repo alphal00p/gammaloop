@@ -443,6 +443,65 @@ fn the_physical_projection_tells_sums_with_one_index_name_apart() {
     }
 }
 
+/// A term vanishes with a hatted factor. `1 / (1 + khat^2)` is 1 in four dimensions
+/// and `1 / khat^2` has no limit, so neither may be dropped.
+#[test]
+fn the_physical_projection_drops_hatted_factors_and_refuses_them_in_scalar_arguments() {
+    test_initialize();
+    let square = |space| ETS.metric_literal(vector("k", space), vector("k", space));
+    let hat = square(Hat);
+    let other = ETS.metric_literal(vector("q", Hat), vector("q", Hat));
+    let (one, n) = (Atom::one(), index("n"));
+    let call = |argument: Atom| function!(symbol!("bmhv_test::form_factor"), argument);
+    let places: [&dyn Fn(&Atom) -> Atom; 7] = [
+        &|square| (&one + square).pow(-1),
+        &|square| (&one + square).pow(&n),
+        &|square| Atom::num(2).pow(square),
+        &|square| square.pow(-1),
+        &|square| square.pow(&n),
+        &|square| call(square.clone()),
+        &|square| call(&n + square),
+    ];
+    for place in places {
+        for input in [
+            place(&hat),
+            place(&(&hat + square(Full))),
+            &other * place(&hat),
+            component("q", spaces().full_rep(), "mu") * place(&hat),
+        ] {
+            let result =
+                spaces().physical_projection(&SymbolicTensor::infer(input.clone()).unwrap());
+            assert!(
+                matches!(result, Err(BmhvError::HattedScalarArgument(_))),
+                "{input}"
+            );
+        }
+        for space in [Full, Bar] {
+            assert_same(
+                &project(&place(&square(space))),
+                &place(&native(&square(Bar))),
+            );
+            assert_eq!(project(&(&hat * place(&square(space)))), Atom::Zero);
+        }
+    }
+    assert_eq!(project(&((&one + &hat).pow(2) * (&hat + &n))), n);
+    // A chain is linear in its letters.
+    let letter = |space| gamma!(vector("k", space));
+    assert_eq!(project(&open(vec![letter(Hat), letter(Bar)])), Atom::Zero);
+    for port in [
+        &|letter| open(vec![letter, gamma!(vector("q", Bar))]),
+        &|letter| closed(vec![letter, gamma!(vector("q", Bar))]),
+    ] as [&dyn Fn(Atom) -> Atom; 2]
+    {
+        let sum = SymbolicTensor::infer(port(letter(Hat) + letter(Bar))).unwrap();
+        match spaces().physical_projection(&sum) {
+            Ok(value) => assert_same(value.expression(), &project(&port(letter(Bar)))),
+            // A trace keeps the sum in its word.
+            Err(error) => assert!(matches!(error, BmhvError::HattedScalarArgument(_))),
+        }
+    }
+}
+
 /// The fixed coordinate vector of `port` with the given local component.
 fn basis(component: i64, port: Atom) -> Atom {
     FunctionBuilder::new(ETS.delta)
