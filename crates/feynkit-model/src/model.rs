@@ -14,6 +14,7 @@ use symbolica::domains::rational::Rational;
 use symbolica::id::{Pattern, Replacement};
 use symbolica::parser::ParseSettings;
 use symbolica::printer::CanonicalOrderingSettings;
+use symbolica::state::State;
 use symbolica::{function, symbol, try_symbol};
 use symbolica_notation::MathMlSubset;
 
@@ -68,11 +69,16 @@ fn parse_expression(
 /// Keeping that conversion in one place also gives every exported expression
 /// a deterministic ordering.
 fn export_expression(expression: &Atom) -> String {
+    // `UFO::pi` without its namespace would be read as the built-in number.
+    let is_built_in = |symbol: &Symbol| {
+        symbol.get_namespace() == "UFO" && State::is_builtin(symbol.get_stripped_name())
+    };
+    let hides_ufo = !expression.get_all_symbols(true).iter().any(is_built_in);
     expression.to_canonically_ordered_string(
         CanonicalOrderingSettings::new()
             .include_namespace(true)
             .include_attributes(false)
-            .hide_namespace(Some("UFO")),
+            .hide_namespace(hides_ufo.then_some("UFO")),
     )
 }
 
