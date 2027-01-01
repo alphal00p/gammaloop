@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub(crate) mod flow;
 pub mod sample;
 pub mod signature;
 
@@ -2797,8 +2798,7 @@ pub struct Rotation {
     /// Shared, since the rotations are copied for every evaluated point.
     pub lorentz_rotation:
         std::sync::Arc<EvalTensor<ExpressionEvaluator<Complex<F<f64>>>, OrderedStructure>>,
-    pub bispinor_rotation:
-        std::sync::Arc<EvalTensor<ExpressionEvaluator<Complex<F<f64>>>, OrderedStructure>>,
+    pub bispinor_rotation: EvalTensor<ExpressionEvaluator<Complex<F<f64>>>, OrderedStructure>,
     // phantom: PhantomData<T>,
 }
 
@@ -2972,9 +2972,9 @@ impl Rotation {
             lorentz_rotation: std::sync::Arc::new(lorentz_eval.map_coeff(&|f| {
                 Complex::new(F::from_f64(f.re.to_f64()), F::from_f64(f.im.to_f64()))
             })),
-            bispinor_rotation: std::sync::Arc::new(spinor_eval.map_coeff(&|f| {
+            bispinor_rotation: spinor_eval.map_coeff(&|f| {
                 Complex::new(F::from_f64(f.re.to_f64()), F::from_f64(f.im.to_f64()))
-            })),
+            }),
         }
     }
 }

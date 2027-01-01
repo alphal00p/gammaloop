@@ -9,6 +9,8 @@ This is the sum of runs 1 to 4, +3.266e-6 +- 0.027e-6 pb, minus a bias of +0.250
 threshold counterterms cause in 12 graphs, see "Products of counterterms". The value quoted before, +3.229e-6 +- 0.034e-6 pb from
 runs 1 to 3 and the first three graphs of run 4 (GL286, GL302, GL638), still contains the bias.
 
+The distribution in the Higgs momentum is described in `HIGGS.md`.
+
 ## Contents
 
 | | |
@@ -25,6 +27,8 @@ runs 1 to 3 and the first three graphs of run 4 (GL286, GL302, GL638), still con
 | `data/graph_kinds.json` | loop in a gluon line and kind of two-loop UV counterterm of every graph |
 | `data/channel_lists.tar.xz` | channels before any fit |
 | `reference.json` | value, error and the 8 independent estimates of every graph |
+| `HIGGS.md`, `higgs*.py`, `plan_higgs.py`, `plans/higgs_*.json` | distributions in the Higgs momentum |
+| `data/higgs*.npz`, `data/higgs_lo_nlo.json`, `data/analysis_HwU_tth.f` | their results, the LO and NLO distributions and the MadGraph analysis for them |
 | `first_sampler.patch` | turns the sampler of this branch into its first version, which computed about 70 % of the points |
 | `sampler_tool/` | fit, pruning and normalisation test of the sampler files (Rust) |
 
@@ -145,11 +149,16 @@ largest single difference 1.2e-4, in a small channel of GL448).
 - The channel lists come from a Python prototype that reads the thresholds of a generated state. It is not included, so
   the sampler files of another process cannot be made with this folder.
 - The switches `GL55_*`, `GL66_REST` and `GL_LU_SCALE_EXACT` are environment variables of a prototype; `common.py` sets
-  them. The new code has no unit tests and was not formatted or checked with Clippy as CONTRIBUTING.typ asks.
-- Double-double values are accepted without a further check, and only the largest samples are repeated in arbitrary precision.
-  With a gluon of about 1e-6 GeV at the landing point of a counterterm, double-double values can be wrong by many orders of
-  magnitude. `common.py` refuses a run whose list of largest samples ends before the wrong values do. This happened in run 4 for
+  them. Apart from `momentum/flow.rs`, the new code has no unit tests and was not formatted or checked with Clippy as
+  CONTRIBUTING.typ asks. The existing unit tests of `gammalooprs` pass as far as they run without a Symbolica licence.
+- Next to a gluon of about 1e-6 GeV even double-double values can be wrong by many orders of magnitude. Since January such points are
+  recognised by their binary64 value (more than 1e8 times the mean) and evaluated in arbitrary precision at once. The stored runs were
+  made before, when only the largest samples were repeated in arbitrary precision. `common.py` refuses a run whose list of largest samples ends before the wrong values do. This happened in run 4 for
   GL224 and GL490, where an earlier version of the plan gave one channel far too many draws. Both graphs were repeated with the
   sizes in `plans/run4.json`.
+- A recording finds the start points of the counterterm rays by their values. Until January two start points with exactly the same
+  value were taken for one. This gave wrong weights in GL596 with a fixed Higgs momentum. The stored runs are not affected: parts of
+  all four runs, repeated after the correction for the eight graphs where such values occur (GL076, GL358, GL382, GL438, GL474, GL490,
+  GL524, GL554), give the same sums.
 - `GL66_REST=1` (a gluon at rest in the start point) and the envelope of the threshold counterterms are chosen per graph,
   see `rest` and `damper` in the sampler files.

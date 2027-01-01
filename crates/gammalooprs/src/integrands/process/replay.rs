@@ -219,7 +219,10 @@ pub fn record(
         return Err(eyre!("only cross sections can be recorded"));
     };
     let mut metadata = EvaluationMetaData::new_empty();
-    let anchor = prepare(integrand, model, input, &mut metadata)?;
+    let mut anchor = prepare(integrand, model, input, &mut metadata)?;
+    for row in anchor.groups.iter_mut().flat_map(|(_, rows)| rows) {
+        row.physical_overlaps = row.physical_overlaps.as_ref().map(|x| Arc::new(x.with_distinct_components()));
+    }
     let representation = integrand
         .get_settings()
         .stability
@@ -313,5 +316,12 @@ impl Recorded {
             live_guards,
             count,
         )
+    }
+
+    /// Start points of the counterterm rays for `GL55_TAPE_TRACE=1`: active lines, lines of the thresholds, and for every
+    /// overlap group its thresholds and its point.
+    pub fn start_points(&self) -> String {
+        let line = |g: &SolveGroupLayout| format!("\nSTART lines {:?} thresholds {:?} points {:?}", g.active, g.thresholds, g.overlaps);
+        self.groups.iter().map(line).collect()
     }
 }

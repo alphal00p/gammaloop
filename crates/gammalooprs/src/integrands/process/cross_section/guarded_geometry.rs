@@ -15,7 +15,8 @@ use crate::integrands::process::GraphTermEvaluationContext;
 use crate::integrands::process::cross_section::{CrossSectionGraphTerm, CutEventGenerationContext};
 use crate::integrands::process::sampling::maps::SamplingEvaluationError;
 use crate::model::Model;
-use crate::momentum::sample::{MomentumSample, Subspace};
+use crate::momentum::flow::LuFlow;
+use crate::momentum::sample::MomentumSample;
 use crate::processes::CutGroupId;
 use crate::settings::RuntimeSettings;
 use crate::subtraction::lu_counterterm::CanonicalGeometry;
@@ -139,19 +140,29 @@ impl CrossSectionGraphTerm {
                     &identity,
                 )
                 .ok()?;
-            let scale = fixed_scale.clone().max(&loop_scale * &solution.solution);
+            // With a fixed line, `|C + t (k - C)| <= t |k| + |1 - t| |C|`, and `C` is at most the sum of all loop momenta.
+            let growth = match LuFlow::get() {
+                Some(_) => {
+                    &solution.solution
+                        + (e_cm.one() - &solution.solution).abs()
+                            * e_cm.from_usize(sample.loop_moms().len())
+                }
+                None => solution.solution.clone(),
+            };
+            let scale = fixed_scale.clone().max(&loop_scale * &growth);
             let magnitude = e_cm.from_usize(surface.growth_bound(momentum_terms)) * &scale;
             let residual_error = &magnitude * &roundoff;
             let root_error =
                 ray.certified_root_error(&solution, &e_cm, &magnitude, &residual_error, |edge| {
-                    lmb.edge_signatures[edge]
-                        .internal
-                        .iter()
-                        .any(|sign| sign.is_sign())
+                    let signature = &lmb.edge_signatures[edge].internal;
+                    signature.iter().any(|sign| sign.is_sign())
+                        && !LuFlow::get().is_some_and(|flow| {
+                            flow.fixes(signature) && flow.is_constant(sample.loop_moms())
+                        })
                 })?;
             representatives.push((
                 cut_group_id,
-                sample.rescaled_loop_momenta(&solution.solution, Subspace::None),
+                sample.at_lu_scale(&solution.solution),
                 KinematicErrorBall {
                     scale,
                     relative_error: root_error + &roundoff,
@@ -221,10 +232,7 @@ impl CrossSectionGraphTerm {
                     continue;
                 }
             }
-            representatives.push((
-                cut_group_id,
-                sample.rescaled_loop_momenta(&solution.solution, Subspace::None),
-            ));
+            representatives.push((cut_group_id, sample.at_lu_scale(&solution.solution)));
         }
         self.counterterm.canonical_geometry(
             &representatives

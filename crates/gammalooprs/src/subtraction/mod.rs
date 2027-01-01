@@ -30,7 +30,8 @@ use crate::{
     },
     momentum::{
         Energy, FourMomentum,
-        sample::{MomentumSample, SubspaceData},
+        flow::LuFlow,
+        sample::{LoopIndex, MomentumSample, SubspaceData},
     },
     processes::EvaluatorSettings,
     settings::runtime::{
@@ -897,6 +898,28 @@ pub(crate) fn center_scales_with_t() -> bool {
     *ON.get_or_init(|| std::env::var("GL55_COMOVE").is_ok_and(|v| v == "1"))
 }
 
+/// Momenta of the loop edges of a subspace at the start of the LU path, see [`LuFlow::share`], and zero for the loops
+/// outside the subspace. `generation` is the basis in which the path is defined.
+pub(crate) fn center_shares(
+    flow: &LuFlow,
+    subspace: &SubspaceData,
+    all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+    generation: &LoopMomentumBasis,
+) -> Vec<f64> {
+    let active = subspace.as_subspace_simple();
+    let edges = subspace.get_lmb(all_lmbs).loop_edges.iter().enumerate();
+    edges
+        .map(|(i, edge)| {
+            let is_active = active.is_none_or(|loops| loops.contains(&LoopIndex(i)));
+            if is_active {
+                flow.share(&generation.edge_signatures[*edge].internal)
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
 #[derive(Clone, Encode, Decode)]
 #[trait_decode(trait = GammaLoopContext)]
 pub(crate) struct RstarTDependenceEvaluator {
@@ -933,9 +956,11 @@ impl RstarTDependenceEvaluator {
         let dual_alpha = dual.variable(0, alpha.clone());
         let dual_t = dual.variable(1, t_star.clone());
 
-        let rescale_tstar = unrescaled_momentum_sample
-            .loop_moms()
-            .rescale_with_hyper_dual(&dual_t, None);
+        let raw_momenta = unrescaled_momentum_sample.loop_moms();
+        let rescale_tstar = match LuFlow::get() {
+            Some(flow) => flow.rescaled_dual(raw_momenta, &dual_t),
+            None => raw_momenta.rescale_with_hyper_dual(&dual_t, None),
+        };
 
         let dualized_externals_three_momenta = unrescaled_momentum_sample
             .external_moms()
@@ -968,10 +993,18 @@ impl RstarTDependenceEvaluator {
         } else {
             new_constant(&dual, &t_star.one())
         };
-        let dualized_overlap_center = overlap_center
-            .iter()
-            .map(|momentum| momentum.map_ref(&|x| new_constant(&dual, x) * &center_scale))
-            .collect::<crate::momentum::sample::LoopMomenta<_>>();
+        let dualized_overlap_center = match LuFlow::get() {
+            Some(flow) => LuFlow::moved_center(
+                overlap_center,
+                &center_shares(flow, subspace, all_lmbs, lmb),
+                &flow.first(raw_momenta),
+                &center_scale,
+            ),
+            None => overlap_center
+                .iter()
+                .map(|momentum| momentum.map_ref(&|x| new_constant(&dual, x) * &center_scale))
+                .collect::<crate::momentum::sample::LoopMomenta<_>>(),
+        };
 
         let shifted_t_dependent_momenta = lmb_transform
             .iter()

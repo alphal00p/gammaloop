@@ -38,6 +38,7 @@ use crate::{GammaLoopContext, define_index};
 use crate::graph::FinalizedCut;
 use crate::integrands::process::sampling::maps::SamplingEvaluationError;
 use crate::integrands::process::{GenericEvaluator, ImplicitSurfaceRadialMap};
+use crate::momentum::flow::LuFlow;
 use crate::momentum::sample::{
     ExternalFourMomenta, ExternalIndex, ExternalThreeMomenta, LoopIndex, LoopMomenta, SubspaceData,
 };
@@ -2880,7 +2881,7 @@ impl Esurface {
         Ok((ray, solution))
     }
 
-    /// The physical LU scaling ray about zero generation momentum.
+    /// The physical LU scaling ray about zero generation momentum, or about the start of the path with a fixed line.
     pub(crate) fn lu_cut_ray<T: FloatLike>(
         &self,
         loop_momenta: &LoopMomenta<F<T>>,
@@ -2888,6 +2889,21 @@ impl Esurface {
         masses: &EdgeVec<F<T>>,
         lmb: &LoopMomentumBasis,
     ) -> EsurfaceRay<T> {
+        if let Some(flow) = LuFlow::get() {
+            let center = flow.center(loop_momenta);
+            let velocity = loop_momenta - &center;
+            let mut ray = self.routed_ray(&velocity, &center, external_momenta, masses, lmb);
+            // A line with constant momentum has only a rounding error as velocity.
+            if flow.is_constant(loop_momenta) {
+                for (edge, velocity, _, _) in &mut ray.energies {
+                    if flow.fixes(&lmb.edge_signatures[*edge].internal) {
+                        let zero = velocity.px.zero();
+                        *velocity = ThreeMomentum::new(zero.clone(), zero.clone(), zero);
+                    }
+                }
+            }
+            return ray;
+        }
         let zero = loop_momenta[LoopIndex(0)].px.zero();
         let center = LoopMomenta::from_iter(
             (0..loop_momenta.len())

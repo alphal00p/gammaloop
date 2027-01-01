@@ -1,5 +1,8 @@
 """Run a plan: one JSON file per graph in OUT; finished graphs are skipped.
 
+With a fixed Higgs momentum (samplers `first_higgs` and `second_higgs`) there is also a file GLxxx.npz with the
+cells of the distributions, see higgs.py.
+
 produce.py plans/run1.json OUT [--graphs GL134,GL638] [--workers 3] [--threads 15]
            [--setting general.m_uv=100.0]
 
@@ -16,6 +19,8 @@ import threading
 import traceback
 from pathlib import Path
 
+import numpy as np
+
 from common import Estimate, run
 
 
@@ -31,6 +36,18 @@ def tasks_of(entry):
     ]
 
 
+def save_cells(path, tasks, cells):
+    """Sums [task, cell] and sums of squares [channel, cell] in single precision."""
+    channels = np.array(tasks)[:, 0]
+    squares = np.zeros((channels.max() + 1, cells.shape[1]))
+    np.add.at(squares, channels, cells[:, :, 1])
+    partial = path.with_suffix(".partial.npz")
+    np.savez_compressed(
+        partial, sums=cells[:, :, 0].astype("<f4"), squares=squares.astype("<f4")
+    )
+    os.replace(partial, path)
+
+
 def produce(graph, entry, out, threads, settings=()):
     result = run(
         graph,
@@ -44,6 +61,8 @@ def produce(graph, entry, out, threads, settings=()):
     result["corrected"] = [
         [result["top"][index][0], old, new] for index, old, new in result["corrected"]
     ]
+    if "cells" in result:
+        save_cells(out / f"{graph}.npz", result["tasks"], result.pop("cells"))
     partial = out / f"{graph}.json.partial"
     partial.write_text(json.dumps(result))
     os.replace(partial, out / f"{graph}.json")

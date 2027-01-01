@@ -49,6 +49,7 @@ use crate::{
     },
     momentum::{
         Rotatable, Rotation, SignOrZero, ThreeMomentum,
+        flow::LuFlow,
         sample::{
             ExternalFourMomenta, ExternalIndex, LoopIndex, LoopMomenta, MomentumSample,
             SubspaceData,
@@ -1989,6 +1990,27 @@ impl CanonicalOverlaps {
             .flat_map(|group| &group.overlap.overlap_groups)
             .flat_map(|center| center.center.iter().flat_map(|p| [p.px.0, p.py.0, p.pz.0]))
             .collect()
+    }
+
+    /// The same centers, with components that all differ, if need be in the last digits. A
+    /// recorded evaluation identifies the components by their values, and centers of different
+    /// groups can coincide.
+    pub(crate) fn with_distinct_components(&self) -> Self {
+        let mut distinct = self.clone();
+        let mut seen = std::collections::HashSet::new();
+        for p in distinct
+            .groups
+            .iter_mut()
+            .flat_map(|group| &mut group.overlap.overlap_groups)
+            .flat_map(|center| &mut center.center.0)
+        {
+            for x in [&mut p.px.0, &mut p.py.0, &mut p.pz.0] {
+                while *x != 0.0 && !seen.insert(x.to_bits()) {
+                    *x = x.next_up();
+                }
+            }
+        }
+        distinct
     }
 
     #[cfg(test)]
@@ -4923,7 +4945,26 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             activate_threshold_variable_in_target_shape(&mut scale, t_variable);
             scale = scale / new_constant(&alpha, &t_star)
                 + new_constant(&alpha, &self.alpha.one());
-            center = center.iter().map(|momentum| momentum * &scale).collect();
+            center = match LuFlow::get() {
+                Some(flow) => {
+                    let builder = self.esurface_ct_builder.overlap_builder;
+                    let counterterms = &builder.counterterm_builder;
+                    let generation = &counterterms.graph.loop_momentum_basis;
+                    let raw = builder.transformed_kinematic_point.unrescaled_sample();
+                    LuFlow::moved_center(
+                        &builder.center,
+                        &super::center_shares(
+                            flow,
+                            self.subspace(),
+                            counterterms.all_lmbs,
+                            generation,
+                        ),
+                        &flow.first(raw.loop_moms()),
+                        &scale,
+                    )
+                }
+                None => center.iter().map(|momentum| momentum * &scale).collect(),
+            };
         }
         let external_moms = dualize_external_momenta(&alpha, source_externals);
         let shifted_momenta = dual_loop_momenta

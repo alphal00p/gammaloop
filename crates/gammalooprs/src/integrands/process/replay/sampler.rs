@@ -2,7 +2,8 @@
 //! the density of the whole mixture at any point together with the start points of the rays.
 //!
 //! The channels are defined in a JSON file per graph (`export.py`). Lines are numbered as in that file. All densities
-//! are homogeneous of degree -12 in the loop momenta, as the scale-integrated integrand.
+//! are homogeneous of degree -12 in the loop momenta, as the scale-integrated integrand. With a fixed line
+//! (`momentum::flow`) they scale along the path in the same way as the integrand.
 use super::center::{MOST, Memory, Space, Starts, Surface};
 use serde::Deserialize;
 use std::f64::consts::PI;
@@ -200,9 +201,43 @@ fn radial_draw(c: &ChannelData, which: usize, y: f64) -> f64 {
         _ => y,
     }
 }
+/// Path of the LU rescaling on which one line keeps its momentum `p`, see `momentum::flow`.
+#[derive(Deserialize, Clone)]
+struct FlowData {
+    /// the fixed line
+    line: usize,
+    /// loop momenta at the start of the path in units of the momentum of the fixed line there
+    center: Vec<f64>,
+    /// largest momentum that stays the same
+    limit: f64,
+}
+/// A path with a fixed line: momenta of all lines at its start in units of the momentum of the fixed line there.
+struct Flow {
+    line: usize,
+    shares: Vec<f64>,
+    limit: f64,
+}
+impl Flow {
+    /// Momentum of the fixed line at the start of the path, and whether it is the same everywhere.
+    fn first(&self, p: V3) -> (V3, bool) {
+        let size = norm(p);
+        if size > self.limit { (mul(self.limit / size, p), false) } else { (p, true) }
+    }
+}
+/// The path for the fixed lines of one group, all at the scale of its cut.
+struct GroupFlow {
+    /// `p` as a combination of the fixed lines
+    row: [f64; LOOPS],
+    /// for the lines of every foreign cut the momentum at the start of the path, and whether it is the fixed line
+    foreign: Vec<Vec<(f64, bool)>>,
+    /// the same for the fixed parts of the threshold lines
+    parts: Vec<f64>,
+}
 #[derive(Deserialize)]
 #[allow(non_snake_case)]
 struct GraphData {
+    #[serde(default)]
+    flow: Option<FlowData>,
     damper: String,
     rest: usize,
     eps: f64,
@@ -236,6 +271,7 @@ struct Group {
     axes: Vec<usize>,
     /// lines of the own thresholds
     own_lines: Vec<Vec<usize>>,
+    flow: Option<GroupFlow>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -270,6 +306,7 @@ struct Channel {
 
 /// Sampler of one graph.
 pub struct Sampler {
+    flow: Option<Flow>,
     cuts: Vec<Cut>,
     groups: Vec<Group>,
     channels: Vec<Channel>,
@@ -290,7 +327,7 @@ pub struct Sampler {
 #[derive(Default, Clone)]
 struct AtCut {
     p: Vec<V3>,
-    /// `t^12 / (dE/dt volume)`: density of flat cut momenta
+    /// `J / (t dE/dt volume)` with the Jacobian `J` of the scaling, `t^12` about zero: density of flat cut momenta
     prefactor: f64,
     /// first two coordinates of the cut momenta
     first: [f64; 2],
@@ -501,6 +538,33 @@ fn cut_scale(p2: &[f64], m2: &[f64], energy: f64) -> f64 {
     t
 }
 
+/// Scale `t` with `sum_i sqrt(m2_i + |c_i + t (p_i - c_i)|^2) = energy` and `t` times the derivative of the sum there. A line
+/// is given by `(p, c, m2)`, one that does not move by `c = p`. `None` if the start of the path is not inside the surface.
+fn path_scale(lines: &[(V3, V3, f64)], energy: f64) -> Option<(f64, f64)> {
+    let mut terms = [(0.0, 0.0, 0.0); 6];
+    let (mut n, mut rest, mut far, mut speed, mut lowest) = (0, energy, 0.0, 0.0, 0.0);
+    for &(p, c, m2) in lines {
+        let c0 = m2 + dot(c, c);
+        if p == c {
+            rest -= c0.sqrt();
+            continue;
+        }
+        let d = sub(p, c);
+        terms[n] = (c0, dot(c, d), dot(d, d));
+        n += 1;
+        lowest += c0.sqrt();
+        far += norm(c);
+        speed += norm(d);
+    }
+    if !(lowest < rest) {
+        return None;
+    }
+    // `E_i >= t |p_i - c_i| - |c_i|`: the start value lies outside
+    let t = largest_root(&terms[..n], rest, (rest + far) / speed);
+    let slope: f64 = terms[..n].iter().map(|(c0, cd, dd)| t * (cd + t * dd) / (c0 + t * (2.0 * cd + t * dd)).sqrt()).sum();
+    Some((t, slope))
+}
+
 /// Coordinates in the unit cube, consumed in order.
 struct Coordinates<'a>(&'a [f64], usize);
 impl Coordinates<'_> {
@@ -538,10 +602,56 @@ fn product(a: &[f64; LOOPS], b: &[Vec<f64>]) -> [f64; LOOPS] {
     std::array::from_fn(|j| (0..LOOPS).map(|l| a[l] * b[l][j]).sum())
 }
 
+impl GroupFlow {
+    fn new(flow: &Flow, g: &GroupData, s: &[[f64; LOOPS]]) -> eyre::Result<Self> {
+        // The fixed lines of a group are independent: `p` is the combination with the row of the fixed line.
+        let n = g.fixed.len();
+        let mut a = vec![vec![0.0; n + 1]; n];
+        for i in 0..n {
+            for j in 0..n {
+                a[i][j] = dot4(&s[g.fixed[i]], &s[g.fixed[j]]);
+            }
+            a[i][n] = dot4(&s[g.fixed[i]], &s[flow.line]);
+        }
+        for i in 0..n {
+            let pivot = (i..n).max_by(|x, y| a[*x][i].abs().total_cmp(&a[*y][i].abs())).unwrap();
+            a.swap(i, pivot);
+            for j in (0..n).filter(|j| *j != i) {
+                let f = a[j][i] / a[i][i];
+                for c in i..=n {
+                    a[j][c] -= f * a[i][c];
+                }
+            }
+        }
+        let mut row = [0.0; LOOPS];
+        for i in 0..n {
+            row[i] = a[i][n] / a[i][i];
+        }
+        let sum: [f64; LOOPS] = std::array::from_fn(|l| (0..n).map(|i| row[i] * s[g.fixed[i]][l]).sum());
+        if (0..LOOPS).any(|l| (sum[l] - s[flow.line][l]).abs() > 1e-9) {
+            return Err(eyre::eyre!("the fixed line moves with a counterterm loop"));
+        }
+        let share = |r: &[f64]| r.iter().zip(&g.fixed).map(|(r, e)| r * flow.shares[*e]).sum::<f64>();
+        let same = |r: &[f64], sign: f64| (0..n).all(|i| (r[i] - sign * row[i]).abs() < 1e-9);
+        let foreign = g.cuts2.iter().map(|cut| {
+            cut.R.iter().map(|r| (share(r), same(r, 1.0) || same(r, -1.0))).collect()
+        });
+        Ok(Self { row, foreign: foreign.collect(), parts: g.Rb.iter().map(|r| share(r)).collect() })
+    }
+}
+fn dot4(a: &[f64; LOOPS], b: &[f64; LOOPS]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
 impl Sampler {
     pub fn new(json: &str, energy: f64) -> eyre::Result<Self> {
         let g: GraphData = serde_json::from_str(json)?;
         let s: Vec<[f64; LOOPS]> = (0..g.S.len()).map(|e| row4(&g.S, e)).collect();
+        let flow = g.flow.map(|flow| Flow {
+            line: flow.line,
+            limit: flow.limit,
+            shares: s.iter().map(|row| row.iter().zip(&flow.center).map(|(s, a)| s * a).sum()).collect(),
+        });
         let cuts = g
             .cuts
             .into_iter()
@@ -605,7 +715,8 @@ impl Sampler {
             }
             let (leader, order, axes) =
                 found.unwrap_or((groups.len(), (0..mine.len()).collect(), (0..data.k).collect()));
-            groups.push(Group { data, space, leader, order, axes, own_lines });
+            let flow = flow.as_ref().map(|flow| GroupFlow::new(flow, &data, &s)).transpose()?;
+            groups.push(Group { data, space, leader, order, axes, own_lines, flow });
         }
         let m2: Vec<f64> = g.m.iter().map(|m| m * m).collect();
         let channels = g
@@ -629,7 +740,11 @@ impl Sampler {
                 Ok(Channel { kind, data, lines, m2 })
             })
             .collect::<eyre::Result<Vec<_>>>()?;
+        if flow.is_some() && channels.iter().zip(&g.weights).any(|(c, w)| c.kind == Kind::Basis && *w != 0.0) {
+            return Err(eyre::eyre!("channels of type LMBChannel scale about zero and need the weight zero with a fixed line"));
+        }
         Ok(Self {
+            flow,
             cuts,
             groups,
             channels,
@@ -653,8 +768,81 @@ impl Sampler {
         self.channels.is_empty()
     }
 
+    pub(crate) fn has_fixed_line(&self) -> bool {
+        self.flow.is_some()
+    }
+
+    /// Momentum of the fixed line, and the limit if its size changes between the cuts.
+    pub(crate) fn fixed_momentum(&self, k: &[V3; LOOPS]) -> Option<(V3, Option<f64>)> {
+        self.flow.as_ref().map(|flow| {
+            let p = combine(&self.s[flow.line], k);
+            (p, (norm(p) > flow.limit).then_some(flow.limit))
+        })
+    }
+
+    /// Whether the fixed line changes its momentum between the cuts of the last point of [`Self::density`].
+    pub(crate) fn is_above_limit(&self, work: &Work) -> bool {
+        self.flow.as_ref().is_some_and(|flow| norm(work.k[flow.line]) > flow.limit)
+    }
+
+    /// Scale of a cut for the momenta `k` of all lines, and `t dE/dt` there. `None` outside the phase space of the fixed line.
+    fn scale_of(&self, cut: &Cut, k: &[V3]) -> Option<(f64, f64)> {
+        let lines = &cut.data.lines;
+        let Some(flow) = &self.flow else {
+            let mut p2 = [0.0; 6];
+            for (p2, e) in p2.iter_mut().zip(lines) {
+                *p2 = dot(k[*e], k[*e]);
+            }
+            let t = cut_scale(&p2[..lines.len()], &cut.m2, self.energy);
+            return Some((t, p2.iter().zip(&cut.m2).map(|(p2, m2)| t * t * p2 / (m2 + t * t * p2).sqrt()).sum()));
+        };
+        let mut terms = [([0.0; 3], [0.0; 3], 0.0); 6];
+        let (first, constant) = flow.first(k[flow.line]);
+        for ((term, e), m2) in terms.iter_mut().zip(lines).zip(&cut.m2) {
+            let p = k[*e];
+            *term = (p, if constant && *e == flow.line { p } else { mul(flow.shares[*e], first) }, *m2);
+        }
+        path_scale(&terms[..lines.len()], self.energy)
+    }
+
+    /// Jacobian of the scaling by `t` at the momenta `k` of all lines.
+    fn jacobian(&self, k: &[V3], t: f64) -> f64 {
+        match &self.flow {
+            None => t.powi(12),
+            Some(flow) => {
+                let size = norm(k[flow.line]);
+                if size > flow.limit {
+                    t.powi(10) * ((flow.limit + t * (size - flow.limit)) / size).powi(2)
+                } else {
+                    t.powi(9)
+                }
+            }
+        }
+    }
+
+    /// Momentum of line `e` at the scale `t`.
+    fn at_scale(&self, k: &[V3], e: usize, t: f64) -> V3 {
+        match &self.flow {
+            Some(flow) => {
+                let (first, constant) = flow.first(k[flow.line]);
+                if constant && e == flow.line {
+                    return k[e];
+                }
+                let start = mul(flow.shares[e], first);
+                axpy(t, sub(k[e], start), start)
+            }
+            None => mul(t, k[e]),
+        }
+    }
+
     /// Largest and smallest momentum of a line at `k`, at the scales of the cuts.
     pub(crate) fn momentum_range(&self, k: &[V3; LOOPS]) -> (f64, f64) {
+        if self.flow.is_some() {
+            let k: Vec<V3> = self.s.iter().map(|row| combine(row, k)).collect();
+            let scales = self.cuts.iter().filter_map(|cut| self.scale_of(cut, &k));
+            let sizes = scales.flat_map(|(t, _)| (0..k.len()).map(move |e| (t, e))).map(|(t, e)| norm(self.at_scale(&k, e, t)));
+            return sizes.fold((0.0, f64::INFINITY), |(h, s), p| (h.max(p), s.min(p)));
+        }
         let p: Vec<f64> = self.s.iter().map(|row| norm(combine(row, k))).collect();
         let (mut hardest, mut softest) = (0.0_f64, f64::INFINITY);
         for cut in &self.cuts {
@@ -816,7 +1004,21 @@ impl Sampler {
     fn offsets(&self, group: &Group, fixed: &[V3], b: &mut [V3; 32]) -> Option<u32> {
         let g = &group.data;
         let mut scale = [1.0; 8];
+        // The path starts from the same point for all cuts, also for a point at the scale of this cut.
+        let (first, constant) = match (&self.flow, &group.flow) {
+            (Some(flow), Some(own)) => flow.first(combine(&own.row, fixed)),
+            _ => Default::default(),
+        };
         for (x, cut) in g.cuts2.iter().enumerate() {
+            if let Some(flow) = &group.flow {
+                let mut terms = [([0.0; 3], [0.0; 3], 0.0); 6];
+                for (i, (m, (share, same))) in cut.m.iter().zip(&flow.foreign[x]).enumerate() {
+                    let p = combine(&cut.R[i], fixed);
+                    terms[i] = (p, if constant && *same { p } else { mul(*share, first) }, m * m);
+                }
+                scale[x] = path_scale(&terms[..cut.m.len()], self.energy)?.0;
+                continue;
+            }
             let mut p2 = [0.0; 6];
             let mut m2 = [0.0; 6];
             let n = cut.m.len();
@@ -828,7 +1030,14 @@ impl Sampler {
         }
         for (i, row) in g.Rb.iter().enumerate() {
             let p = combine(row, fixed);
-            b[i] = if g.lines[i].1 >= 0 { mul(scale[g.lines[i].1 as usize], p) } else { p };
+            b[i] = match (g.lines[i].1 >= 0, &group.flow) {
+                (false, _) => p,
+                (true, None) => mul(scale[g.lines[i].1 as usize], p),
+                (true, Some(flow)) => {
+                    let start = mul(flow.parts[i], first);
+                    axpy(scale[g.lines[i].1 as usize], sub(p, start), start)
+                }
+            };
         }
         let mut existing = 0;
         for j in 0..group.space.surfaces.len() {
@@ -1241,23 +1450,15 @@ impl Sampler {
     /// Density of every channel at `k` in `work.density`; returns the density of the mixture. `None` if the start
     /// points are uncertain there.
     pub fn density(&self, k: &[V3; LOOPS], work: &mut Work) -> Option<f64> {
-        let e12 = self.energy;
         let n = self.s.len();
         work.k.clear();
         work.k.extend(self.s.iter().map(|row| combine(row, k)));
         work.cuts.resize_with(self.cuts.len(), Default::default);
         for (cut, at) in self.cuts.iter().zip(&mut work.cuts) {
-            let mut p2 = [0.0; 6];
-            let lines = &cut.data.lines;
-            for (p2, e) in p2.iter_mut().zip(lines) {
-                *p2 = dot(work.k[*e], work.k[*e]);
-            }
-            let t = cut_scale(&p2[..lines.len()], &cut.m2, e12);
+            let (t, slope) = self.scale_of(cut, &work.k)?;
             at.p.clear();
-            at.p.extend(work.k.iter().map(|p| mul(t, *p)));
-            let slope: f64 =
-                p2.iter().zip(&cut.m2).map(|(p2, m2)| t * t * p2 / (m2 + t * t * p2).sqrt()).sum();
-            at.prefactor = t.powi(12) / (slope * cut.data.vol);
+            at.p.extend((0..n).map(|e| self.at_scale(&work.k, e, t)));
+            at.prefactor = self.jacobian(&work.k, t) / (slope * cut.data.vol);
             at.first = self.cut_coordinates(cut, &at.p);
             let n = cut.data.m.len();
             let outgoing = |i: usize| mul(cut.data.sign[cut.order[i] - 1], at.p[cut.data.lines[cut.order[i]]]);

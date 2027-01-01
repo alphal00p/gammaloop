@@ -19,12 +19,15 @@ from pathlib import Path
 
 import numpy as np
 
+from higgs_path import AXES, FIRST, fixed_higgs, split_name, switch
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[4]
 WORK = Path(os.environ.get("TTH_WORK", "tth_nnlo_work")).resolve()
 GRAPHS = json.loads((HERE / "graphs.json").read_text())
 INTEGRAND = "-p epem_a_tth -i NNLO"
 LOCK = threading.Lock()
+CUTS = 64  # largest number of cuts of a graph
 
 # Envelope of the threshold counterterms, chosen per graph (key "damper" of its sampler file).
 LOCALISATION = "subtraction.local_ct_settings.uv_localisation"
@@ -86,7 +89,16 @@ def unpack(archive, folder):
 
 
 def sampler_file(sampler, graph):
-    """Sampler file of a graph: `sampler` is `first`, `second`, `channel_lists` or a folder."""
+    """Sampler file of a graph: `sampler` is `first`, `second`, `channel_lists` or a folder.
+
+    `first_higgs` and `second_higgs` are the same samplers for a fixed Higgs momentum, see
+    higgs_path.py; `first_higgs140` has another limit, `first_higgs170from160` draws only
+    Higgs momenta above 160 GeV.
+    """
+    if parts := split_name(sampler):
+        source = sampler_file(parts[0], graph)
+        with LOCK:
+            return fixed_higgs(source, *parts[1:])
     if sampler in ("first", "second"):
         folder = unpack(f"samplers_{sampler}.tar.xz", WORK / "samplers" / sampler)
     elif sampler == "channel_lists":
@@ -180,13 +192,17 @@ def run(graph, sampler, version, tasks, seed, threads, top=100, settings=(), **o
     `tasks` are lists [channel, scrambling, first point, number of points]. The result holds for
     every task: accepted points, sum, sum of squares, sum of absolute values, largest weight,
     difference of the two copies, undecided start points, double-double evaluations, ordinary
-    evaluations, points without value, points with a single evaluation.
+    evaluations, points without value, points with a single evaluation. With a fixed Higgs momentum
+    there are also `cells`, the sums of the weights and of their squares in the cells of
+    higgs_path.AXES, as an array [task, cell, 2].
     """
     path = sampler_file(sampler, graph)
-    rest = json.loads(path.read_text())["rest"]
-    damper = json.loads(path.read_text())["damper"]
+    data = json.loads(path.read_text())
     with scratch() as folder:
         job, output = Path(folder, "job.json"), Path(folder, "out.json")
+        cells = Path(folder, "cells.bin")
+        if "flow" in data:
+            options["histograms"] = {"output": str(cells), "axes": AXES}
         job.write_text(
             json.dumps(
                 {
@@ -205,20 +221,26 @@ def run(graph, sampler, version, tasks, seed, threads, top=100, settings=(), **o
             "GL55_PRODUCE": str(job),
             "GL_BATCH_THREADS": str(threads),
             "GL55_FIBERS": "0",
-            "GL66_REST": str(rest),
+            "GL66_REST": str(data["rest"]),
         }
+        if "flow" in data:
+            environment["GL_LU_FLOW"] = switch(data)
         point = " ".join(["0.5"] * 12)
         code, log = call(
             version,
             graph,
             [f"inspect {INTEGRAND} -m -x {point}"],
             environment,
-            damper,
+            data["damper"],
             settings=settings,
         )
         if not output.exists():
             raise RuntimeError(f"{graph}: exit status {code}\n{log[-2500:]}")
         result = json.loads(output.read_text())
+        if "flow" in data:
+            result["cells"] = np.fromfile(cells, "<f8").reshape(
+                len(tasks), FIRST[-1], 2
+            )
     # The largest samples are repeated in arbitrary precision, in batches of `top`, until a batch
     # needs no correction. If the list ends before that, the sums still contain false values.
     checked, points = result["checked"], sum(sums[0] for sums in result["sums"])
@@ -245,11 +267,13 @@ def evaluate(
     rest=None,
     factors=None,
     environment=None,
+    particle=None,
 ):
     """GammaLoop's ordinary evaluation of loop momenta given in the basis of the sampler.
 
     With `factors`, the rotated copy that tests the precision is evaluated only where the value times
-    its factor exceeds 0.1.
+    its factor exceeds 0.1. With `particle`, a PDG number, the result has the additional array
+    [point, cut, 5] with the weight of every cut and the momentum E, px, py, pz of this particle.
     """
     data = json.loads(sampler_file(sampler, graph).read_text())
     points = np.asarray(points, float).reshape(len(points), 4, 3)
@@ -269,21 +293,31 @@ def evaluate(
                 "GL55_ROT_REF": "1.0",
                 **(environment or {}),
             }
+        cuts = 0 if particle is None else CUTS
         environment = {
             **(environment or {}),
             "GL_BATCH_IN": str(source),
             "GL_BATCH_OUT": str(output),
             "GL_BATCH_THREADS": str(threads),
-            "GL_BATCH_CUTS": "0",
+            "GL_BATCH_CUTS": str(cuts),
+            **({} if particle is None else {"GL_BATCH_PDG": str(particle)}),
             "GL55_FIBERS": "0" if arbitrary else "32",
             "GL66_REST": str(data["rest"] if rest is None else rest),
         }
+        if "flow" in data:
+            environment["GL_LU_FLOW"] = switch(data)
         inspect = f"inspect {INTEGRAND} -m {'-f ' if arbitrary else ''}-x 0.5 0.5"
-        code, log = call(version, graph, [inspect], environment, data["damper"])
+        settings = [] if particle is None else ["general.generate_events=true"]
+        code, log = call(
+            version, graph, [inspect], environment, data["damper"], settings=settings
+        )
         if not output.exists():
             raise RuntimeError(f"{graph}: exit status {code}\n{log[-2500:]}")
-        values = np.frombuffer(output.read_bytes(), dtype="<f8").reshape(len(points), 8)
-    return values[:, 0].copy()
+        values = np.fromfile(output, "<f8").reshape(len(points), 8 + 6 * cuts)
+    if particle is None:
+        return values[:, 0].copy()
+    events = values[:, 8:].reshape(len(points), cuts, 6)[:, :, [0, 2, 3, 4, 5]]
+    return values[:, 0].copy(), events
 
 
 def repair_squares(run):

@@ -204,14 +204,15 @@ pub(crate) fn finish() -> Option<Box<Tape>> {
 pub(crate) fn input(value: f64) -> Rec {
     with_tape(|tape| tape.input(value)).expect("inputs belong to an active tape")
 }
-/// Declare values which enter the evaluation through `from_f64_exact_binary` as inputs.
+/// Declare values which enter the evaluation through `from_f64_exact_binary` as inputs. They must differ, because the
+/// evaluation finds them by their values.
 pub(crate) fn register(values: &[f64]) {
     with_tape(|tape| {
         for &value in values {
             let x = tape.input(value);
             // Zero is a frequent constant; such a component stays constant and is checked by the caller.
-            if value != 0.0 {
-                tape.registered.entry(value.to_bits()).or_insert(x.id);
+            if value != 0.0 && tape.registered.insert(value.to_bits(), x.id).is_some() {
+                tape.failure.get_or_insert_with(|| "two inputs have the same value".to_string());
             }
         }
     });

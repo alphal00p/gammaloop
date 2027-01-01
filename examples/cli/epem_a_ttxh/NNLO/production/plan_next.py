@@ -1,6 +1,9 @@
 """Plan the continuation of finished runs to a smaller error of the sum.
 
-plan_next.py ERROR OUT.json RUN ...
+plan_next.py ERROR OUT.json RUN ... [--higgs SEED]
+
+With --higgs the plan is for new runs with a fixed Higgs momentum (higgs_path.py). The numbers of points
+come from the spreads in the given runs, and graph number i gets the seed SEED + i.
 
 The numbers of points follow from the measured spreads and times of all channels, so that the
 error of the sum is smallest for the CPU time. Where a graph has several independent runs, the one
@@ -13,7 +16,8 @@ from pathlib import Path
 
 import numpy as np
 
-from common import read_runs
+from common import read_runs, sampler_file
+from higgs_path import LIMIT
 
 DRAW = 3e-6  # seconds for a draw that gives no point
 
@@ -70,16 +74,36 @@ def best(estimates):
     )
 
 
+def with_path(estimate):
+    """Take the weights of the sampler for a fixed Higgs momentum; False if there is none."""
+    try:
+        file = sampler_file(f"{estimate.sampler}_higgs{LIMIT:g}", estimate.graph)
+    except ValueError as reason:
+        print(reason)
+        return False
+    estimate.weights = np.array(json.loads(file.read_text())["weights"])
+    estimate.draws = np.where(estimate.weights > 0, estimate.draws, 0)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("error", type=float, help="wanted error of the sum in pb")
     parser.add_argument("out", type=Path)
     parser.add_argument("runs", nargs="+")
+    parser.add_argument("--higgs", type=int, metavar="SEED")
     arguments = parser.parse_args()
     chosen = {
         graph: best(runs.values()) for graph, runs in read_runs(arguments.runs).items()
     }
+    if arguments.higgs is not None:
+        chosen = {
+            graph: estimate for graph, estimate in chosen.items() if with_path(estimate)
+        }
     costs = {graph: Costs(estimate) for graph, estimate in chosen.items()}
+    if arguments.higgs is not None:
+        for item in costs.values():
+            item.have[:] = 0
     total = sum(item.share() for item in costs.values())
 
     def sizes(core_hours):
@@ -123,6 +147,14 @@ def main():
                 "sizes": [int(size) for size in plan[graph] - present[graph]],
                 "first": [int(size) for size in present[graph]],
             }
+    if arguments.higgs is not None:
+        for number, graph in enumerate(sorted(graphs)):
+            graphs[graph].update(
+                sampler=f"{graphs[graph]['sampler']}_higgs{LIMIT:g}",
+                program="second",
+                seed=arguments.higgs + number,
+            )
+            del graphs[graph]["first"]
     arguments.out.write_text(json.dumps({"graphs": graphs}) + "\n")
 
 

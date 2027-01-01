@@ -146,7 +146,8 @@ impl Inspect {
     /// `[re, im, jacobian, precision, total_s, evaluator_s, parameterization_s, events]`
     /// followed by `[re, im, bare_re, local_re, local_local_re, integrated_integrated_re]` for each of
     /// `GL_BATCH_CUTS` cut ids. `GL_BATCH_KINDS` maps component ids to 3 (local), 4 (local x local),
-    /// 5 (integrated x integrated) or 9 (imaginary parts only, not recorded).
+    /// 5 (integrated x integrated) or 9 (imaginary parts only, not recorded). With `GL_BATCH_PDG` the last four
+    /// numbers of a cut are the momentum `E, px, py, pz` of the first outgoing particle with this PDG number.
     /// Integrals from recorded evaluations (`GL55_PRODUCE=job.json`), see `replay::production`.
     fn run_production(
         &self,
@@ -221,6 +222,7 @@ impl Inspect {
             None => None,
         };
         let width = 8 + 6 * n_cuts;
+        let particle: Option<isize> = std::env::var("GL_BATCH_PDG").ok().and_then(|v| v.parse().ok());
         let kinds: Vec<usize> = std::env::var("GL_BATCH_KINDS")
             .map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect())
             .unwrap_or_default();
@@ -237,6 +239,7 @@ impl Inspect {
                             *seen.entry(tape.signature.clone()).or_default() += 1;
                             println!("TAPE {row} {:.1} ms, signature {} of {}: {}", 1e3 * started.elapsed().as_secs_f64(), seen[&tape.signature], seen.len(), tape.statistics());
                             if row == 0 { println!("{}", tape.comparisons()); }
+                            if std::env::var("GL55_TAPE_TRACE").is_ok_and(|v| v == "1") { println!("{}", tape.start_points()); }
                         }
                         Err(error) => println!("TAPE {row} failed: {error:#}"),
                     }
@@ -384,6 +387,15 @@ impl Inspect {
                                             let base = 8 + 6 * cut;
                                             record[base] += event.weight.re.0;
                                             record[base + 1] += event.weight.im.0;
+                                            if let Some(pdg) = particle {
+                                                let outgoing = event.cut_info.particle_pdgs.1.iter();
+                                                if let Some(i) = outgoing.into_iter().position(|x| *x == pdg) {
+                                                    let p = &event.kinematic_configuration.1[i];
+                                                    let p = [&p.temporal.value, &p.spatial.px, &p.spatial.py, &p.spatial.pz];
+                                                    p.into_iter().zip(&mut record[base + 2..base + 6]).for_each(|(x, r)| *r = x.0);
+                                                }
+                                                continue;
+                                            }
                                             // Stored partial weights exclude the common overall factor.
                                             let factor = event
                                                 .additional_weights

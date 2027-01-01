@@ -8,12 +8,21 @@ use super::machine::{Compiled, Machine};
 use super::sampler::{Sampler, V3, Work};
 use super::*;
 use crate::integrands::process::evaluators::block::LANES;
+use crate::momentum::flow::LuFlow;
 use crate::subtraction::lu_counterterm::{ProductMode, product_mode};
 use std::collections::HashMap;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const SMALL: &str = "too small a weight for a recording:";
+/// Next to a very soft line even double-double values can be wrong by many orders of magnitude. Weights above this
+/// multiple of the mean |weight| are evaluated in arbitrary precision before they enter the sums: if they are corrected
+/// later, the sums of squares have lost all their digits.
+const HUGE: f64 = 300.0;
+/// A binary64 weight above this multiple of the mean |weight| is a rounding error: so many digits cancel next to a very
+/// soft gluon that double-double arithmetic does not keep enough of them either (about 1e-16 of this weight is its
+/// typical error, 1e-8 the largest one seen). These points are evaluated in arbitrary precision as well.
+const LOST: f64 = 1e8;
 
 fn mix(mut z: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -93,6 +102,71 @@ pub struct Job {
     /// compare every accepted point with double-double arithmetic and list the differences
     #[serde(default)]
     pub verify: bool,
+    /// distributions in the momentum of the fixed line, see `momentum::flow`
+    #[serde(default)]
+    pub histograms: Option<Histograms>,
+}
+
+/// Quantities of the momentum `p` of the fixed line; the beams are along the z axis.
+#[derive(serde::Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Quantity {
+    /// `|p|`
+    Momentum,
+    /// transverse momentum
+    Transverse,
+    /// `cos(theta)`
+    Cosine,
+    /// `|p|` with the additional weight `P_2(cos(theta))`
+    MomentumP2,
+}
+#[derive(serde::Deserialize)]
+pub struct Axis {
+    pub quantity: Quantity,
+    pub low: f64,
+    pub high: f64,
+    pub bins: usize,
+}
+/// Histograms filled with the complete weights of the points: all cuts of a point have the same momentum of the fixed line.
+/// Above the limit of `momentum::flow` they have only the same direction. These points fill the cell of `|p|` that begins
+/// at the limit, and the last cell of the transverse momentum.
+#[derive(serde::Deserialize)]
+pub struct Histograms {
+    /// File for the results: for every task, axis and cell the sum of the weights and the sum of their squares as binary64
+    /// numbers. The first cell of an axis holds the values below `low`, the last one those from `high` on.
+    pub output: String,
+    pub axes: Vec<Axis>,
+}
+impl Histograms {
+    /// cells of one task
+    fn len(&self) -> usize {
+        self.axes.iter().map(|x| x.bins + 2).sum()
+    }
+    /// Replace the weight `old` of a point by `new`.
+    fn fill(&self, cells: &mut [[f64; 2]], (p, limit): (V3, Option<f64>), old: f64, new: f64) {
+        let transverse = p[0].hypot(p[1]);
+        let cosine = p[2] / transverse.hypot(p[2]);
+        let (transverse, size) = match limit {
+            // just above the edge of the cell
+            Some(limit) => (f64::INFINITY, limit * (1.0 + 1e-9)),
+            None => (transverse, transverse.hypot(p[2])),
+        };
+        let mut first = 0;
+        for axis in &self.axes {
+            let (x, factor) = match axis.quantity {
+                Quantity::Momentum => (size, 1.0),
+                Quantity::Transverse => (transverse, 1.0),
+                Quantity::Cosine => (cosine, 1.0),
+                Quantity::MomentumP2 => (size, 1.5 * cosine * cosine - 0.5),
+            };
+            let cell = ((x - axis.low) / (axis.high - axis.low) * axis.bins as f64).floor();
+            let cell = (cell + 1.0).clamp(0.0, axis.bins as f64 + 1.0) as usize;
+            let [sum, square] = &mut cells[first + cell];
+            *sum += factor * (new - old);
+            *square += factor * factor * (new * new - old * old);
+            first += axis.bins + 2;
+        }
+    }
 }
 fn hardest() -> f64 {
     1e5
@@ -214,6 +288,8 @@ struct Worker<'a> {
     queues: Vec<Queue>,
     index: HashMap<Vec<u32>, usize>,
     pending: Vec<Sampled>,
+    /// points for arbitrary precision, see [`HUGE`]
+    huge: Vec<Sampled>,
     sums: Vec<Sums>,
     top: Vec<Sampled>,
     clock: Clock,
@@ -229,11 +305,14 @@ struct Worker<'a> {
     safe: usize,
     noise: (usize, f64, f64, f64),
     probed: Vec<(usize, Vec<f32>)>,
+    /// sums and sums of squares of the histograms, one task after the other
+    cells: Vec<[f64; 2]>,
     standard: &'a (dyn Fn(&mut ProcessIntegrand, &Model, &[f64], bool) -> Vec<f64> + Sync),
 }
 
 fn signature(sampler: &Sampler, work: &Work) -> Vec<u32> {
-    let mut key = Vec::new();
+    // The path of the scaling is different above its limit.
+    let mut key = vec![sampler.is_above_limit(work) as u32];
     for (leader, active, _) in sampler.solve_groups() {
         let s = &work.starts[leader];
         if s.existing == 0 {
@@ -250,6 +329,43 @@ fn signature(sampler: &Sampler, work: &Work) -> Vec<u32> {
 
 fn flat(k: &[V3; 4]) -> Vec<f64> {
     k.iter().flatten().copied().collect()
+}
+
+/// Inputs of a tape with slightly moved momenta. Rounding errors of LTD can be smooth functions of the energies: the copy is
+/// moved by a few hundred steps.
+fn moved(inputs: &[f64]) -> Vec<f64> {
+    const PATTERN: [f64; 5] = [1.0, -0.618, 0.755, -0.881, 0.57];
+    let mut moved = inputs.to_vec();
+    for (i, x) in moved[..12].iter_mut().enumerate() {
+        *x *= 1.0 + 450.0 * f64::EPSILON * PATTERN[i % 5];
+    }
+    moved
+}
+
+/// Whether the weight of a sample is right although arbitrary precision gives the weight `other`.
+///
+/// Where one threshold alone limits the start point of a counterterm ray, this point is not unique, and GammaLoop can choose
+/// another one than the sampler (GL596, GL570). Both are valid, but replacing only the largest weights by the values for
+/// the other point would bias the integral. Such a weight has the usual size, and double-double arithmetic gives it
+/// also for a slightly moved copy and with start points that differ in the last digits. False values come from very soft
+/// gluons, where the right value is smaller by many orders of magnitude; some of them pass the other tests.
+fn has_other_start(
+    sampler: &Sampler, tapes: &Tapes, sample: &Sampled, other: f64, work: &mut Work, machine: &mut Machine,
+) -> bool {
+    if other.abs() < 1e-3 * sample.weight.abs() || sampler.density(&sample.k, work).is_none() {
+        return false;
+    }
+    let Some(Some(entry)) = tapes.known.read().unwrap().get(&signature(sampler, work)).cloned() else {
+        return false;
+    };
+    let inputs = entry.inputs(&sampler.routed(&sample.k), work);
+    let mut starts = inputs.clone();
+    for (i, x) in starts[12 + entry.externals.len()..].iter_mut().enumerate() {
+        *x *= 1.0 + [3.0, -2.0, 4.0, -3.0, 2.0][i % 5] * f64::EPSILON;
+    }
+    let values = machine.run_precise(&entry.compiled, &[&inputs, &moved(&inputs), &starts]);
+    let same = |x: &f64| (x * sample.factor - sample.weight).abs() <= 1e-3 * sample.weight.abs();
+    values[..3].iter().all(same)
 }
 
 impl Entry {
@@ -464,12 +580,7 @@ impl Worker<'_> {
             }
             return;
         }
-        // Rounding errors of LTD can be smooth functions of the energies: the copy is moved by a few hundred steps.
-        const PATTERN: [f64; 5] = [1.0, -0.618, 0.755, -0.881, 0.57];
-        let mut moved = inputs.clone();
-        for (i, x) in moved[..12].iter_mut().enumerate() {
-            *x *= 1.0 + 450.0 * f64::EPSILON * PATTERN[i % 5];
-        }
+        let moved = moved(&inputs);
         let queue = &mut self.queues[position];
         queue.waiting.push((sample, inputs, moved));
         if queue.waiting.len() == LANES {
@@ -598,6 +709,7 @@ impl Worker<'_> {
             let values = self.machine.run_precise(&entry.compiled, &block.iter().map(|x| x.1.as_slice()).collect_vec());
             for ((sample, inputs, accepted), value) in block.iter().zip(values) {
                 let mut sample = *sample;
+                let lost = sample.weight.abs() > LOST * self.reference;
                 sample.weight = value * sample.factor;
                 if let Some(accepted) = accepted {
                     let allowed = (self.job.tolerance.0 * self.reference).max(self.job.tolerance.1 * accepted.abs());
@@ -609,14 +721,39 @@ impl Worker<'_> {
                     }
                     continue;
                 }
-                if sample.weight.is_finite() {
+                if sample.weight.abs() <= HUGE * self.reference && !lost {
                     self.accept(sample);
+                } else if sample.weight.is_finite() {
+                    self.huge.push(sample);
                 } else {
                     self.pending.push(sample);
                 }
             }
         }
         self.clock.precise += started.elapsed().as_secs_f64();
+        if self.huge.len() >= LANES {
+            self.finish_huge();
+        }
+    }
+
+    /// Evaluate the points with huge weights in arbitrary precision.
+    fn finish_huge(&mut self) {
+        let started = Instant::now();
+        let mut work = Work::default();
+        for mut sample in std::mem::take(&mut self.huge) {
+            let point = flat(&self.sampler.routed(&sample.k));
+            let weight = (self.standard)(&mut self.integrand, self.model, &point, true)[0] * sample.factor;
+            self.sums[sample.task].standard += 1;
+            if !weight.is_finite() {
+                self.sums[sample.task].lost += 1;
+                continue;
+            }
+            if !has_other_start(self.sampler, self.tapes, &sample, weight, &mut work, &mut self.machine) {
+                sample.weight = weight;
+            }
+            self.accept(sample);
+        }
+        self.clock.standard += started.elapsed().as_secs_f64();
     }
 
     /// Standard evaluation of the points for which the copies disagree or which have no tape.
@@ -647,6 +784,10 @@ impl Worker<'_> {
 
     fn accept(&mut self, sample: Sampled) {
         self.sums[sample.task].add(sample.weight);
+        if let (Some(histograms), Some(p)) = (&self.job.histograms, self.sampler.fixed_momentum(&sample.k)) {
+            let n = histograms.len();
+            histograms.fill(&mut self.cells[n * sample.task..n * (sample.task + 1)], p, 0.0, sample.weight);
+        }
         if self.job.collect.is_some() {
             self.collected.push(sample);
         }
@@ -696,6 +837,13 @@ pub fn produce(
         sampler.weights.clone_from(weights);
     }
     let sobol = Sobol::new(&std::fs::read_to_string(&job.sobol)?)?;
+    if sampler.has_fixed_line() != LuFlow::get().is_some() {
+        return Err(eyre!("GL_LU_FLOW and the sampler file must have the same path"));
+    }
+    if job.histograms.is_some() && !sampler.has_fixed_line() {
+        return Err(eyre!("histograms need a fixed line"));
+    }
+    let cells = job.histograms.as_ref().map_or(0, |h| h.len());
     let chunks: Vec<(usize, u64, u64)> = job
         .tasks
         .iter()
@@ -728,6 +876,7 @@ pub fn produce(
                     queues: Vec::new(),
                     index: HashMap::new(),
                     pending: Vec::new(),
+                    huge: Vec::new(),
                     sums: vec![Sums::default(); job.tasks.len()],
                     top: Vec::new(),
                     clock: Clock::default(),
@@ -739,6 +888,7 @@ pub fn produce(
                     safe: 0,
                     noise: (0, 0.0, 0.0, 0.0),
                     probed: Vec::new(),
+                    cells: vec![[0.0; 2]; cells * job.tasks.len()],
                     standard,
                 };
                 let mut work = Work::default();
@@ -773,6 +923,7 @@ pub fn produce(
                     worker.replay_precise(position);
                 }
                 worker.finish_pending();
+                worker.finish_huge();
                 worker.shorten();
                 if let Some(path) = &job.probe {
                     // one thread is enough
@@ -782,7 +933,7 @@ pub fn produce(
                     let _ = std::fs::write(path, bytes).and_then(|_| std::fs::write(format!("{path}.width"), width.to_string()));
                 }
                 let structures = work.memory.iter().fold([0; 3], |s, m| [s[0] + m.solved, s[1] + m.direct, s[2] + m.failed]);
-                results.lock().unwrap().push((worker.sums, worker.top, worker.clock, worker.blocks, worker.recorded, structures, worker.refusals, worker.false_values, worker.collected, worker.noise));
+                results.lock().unwrap().push((worker.sums, worker.top, worker.clock, worker.blocks, worker.recorded, structures, worker.refusals, worker.false_values, worker.collected, worker.noise, worker.cells));
             });
         }
     });
@@ -792,7 +943,9 @@ pub fn produce(
     let mut false_values = Vec::new();
     let mut file = job.collect.as_ref().map(std::fs::File::create).transpose()?;
     let mut noise = (0, 0.0, 0.0, 0.0_f64);
-    for (s, t, c, b, r, m, f, v, samples, d) in results.into_inner().unwrap() {
+    let mut histograms = vec![[0.0; 2]; cells * job.tasks.len()];
+    for (s, t, c, b, r, m, f, v, samples, d, h) in results.into_inner().unwrap() {
+        histograms.iter_mut().zip(h).for_each(|(a, b)| *a = [a[0] + b[0], a[1] + b[1]]);
         noise = (noise.0 + d.0, noise.1 + d.1, noise.2 + d.2, noise.3.max(d.3));
         false_values.extend(v);
         if let Some(file) = &mut file {
@@ -822,6 +975,7 @@ pub fn produce(
     let size = |s: &Sampled| -(s.weight * scales[s.task]).abs();
     top.sort_unstable_by(|a, b| size(a).total_cmp(&size(b)));
     let (mut checked, mut corrected) = (0, Vec::new());
+    let (mut work, mut machine, mut other_starts) = (Work::default(), Machine::default(), 0);
     while checked < top.len() && job.top > 0 {
         let batch = checked..(checked + job.top).min(top.len());
         let next = AtomicUsize::new(batch.start);
@@ -844,12 +998,18 @@ pub fn produce(
         });
         let before = corrected.len();
         for (i, w) in batch.clone().zip(values.into_inner().unwrap()) {
-            if w.is_finite() && (w - top[i].weight).abs() > 1e-2 * top[i].weight.abs() {
+            let differs = w.is_finite() && (w - top[i].weight).abs() > 1e-2 * top[i].weight.abs();
+            if differs && has_other_start(&sampler, &tapes, &top[i], w, &mut work, &mut machine) {
+                other_starts += 1;
+            } else if differs {
                 let sums = &mut sums[top[i].task];
                 let old = top[i].weight;
                 sums.sum += w - old;
                 sums.square += w * w - old * old;
                 sums.abs += w.abs() - old.abs();
+                if let (Some(h), Some(p)) = (&job.histograms, sampler.fixed_momentum(&top[i].k)) {
+                    h.fill(&mut histograms[cells * top[i].task..cells * (top[i].task + 1)], p, old, w);
+                }
                 corrected.push((i, old, w));
                 top[i].weight = w;
             }
@@ -860,6 +1020,9 @@ pub fn produce(
         }
     }
     top.truncate(checked.max(30));
+    if let Some(h) = &job.histograms {
+        std::fs::write(&h.output, histograms.iter().flatten().flat_map(|x| x.to_le_bytes()).collect_vec())?;
+    }
     let failures = tapes.failures.into_inner().unwrap();
     let known = tapes.known.into_inner().unwrap();
     Ok(serde_json::json!({
@@ -867,6 +1030,7 @@ pub fn produce(
         "sums": sums.iter().map(|s| (s.points, s.sum, s.square, s.abs, s.largest, s.difference, s.uncertain, s.precise, s.standard, s.lost, s.single)).collect_vec(),
         "top": top.iter().map(|s| (s.task, flat(&s.k), s.factor, s.weight)).collect_vec(),
         "corrected": corrected,
+        "other_starts": other_starts,
         "checked": checked,
         "blocks": blocks,
         "recorded": recorded,

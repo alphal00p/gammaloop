@@ -35,6 +35,7 @@ use crate::integrands::process::{
     graph_to_group_id_for_group_structure, prepare_buffered_event,
 };
 use crate::model::{Model, ParticleIdGammaLoopExt};
+use crate::momentum::flow::LuFlow;
 use crate::momentum::sample::{
     ExternalFourMomenta, ExternalIndex, LoopIndex, LoopMomenta, MomentumSample, Subspace,
     SubspaceData,
@@ -1760,8 +1761,7 @@ impl CrossSectionGraphTerm {
         cut_id: CutId,
         cut: &FinalizedCut,
     ) -> Result<GenericEvent<T>> {
-        let rescaled_momenta =
-            momentum_sample.rescaled_loop_momenta(&t_scaling_solution.solution, Subspace::None);
+        let rescaled_momenta = momentum_sample.at_lu_scale(&t_scaling_solution.solution);
 
         let mut new_event = GenericEvent::<T>::default();
         new_event.cut_info.cut_id = cut_id.0;
@@ -1910,7 +1910,8 @@ impl CrossSectionGraphTerm {
     /// The origin of the generated loop momentum basis. `evaluate` rescales every
     /// sample as k -> t k about it: `Esurface::solve_lu_cut` solves each cut energy
     /// surface along the ray from it, while `rescaled_loop_momenta`, the hyper-dual
-    /// rescaling and `get_radius_guess` assume it.
+    /// rescaling and `get_radius_guess` assume it. `GL_LU_FLOW` replaces it by a point that
+    /// depends on the momentum of one line, see [`LuFlow`].
     fn basis_origin<T: FloatLike>(&self, zero: &F<T>) -> LoopMomenta<F<T>> {
         let origin = ThreeMomentum {
             px: zero.clone(),
@@ -2977,6 +2978,11 @@ impl GraphTerm for CrossSectionGraphTerm {
         let adoption_start = Instant::now();
         let adopted_hosts = (|| {
             let mut adopted = BTreeMap::new();
+            if LuFlow::get().is_some() && !context.prepared_lu_hosts.is_empty() {
+                return Err(eyre!(
+                    "sampling channels that prepare LU cuts scale about zero; they do not work with GL_LU_FLOW"
+                ));
+            }
             for host in context.prepared_lu_hosts {
                 let plan = &host.plan;
                 if host.source.graph_id != context.graph_id
@@ -3399,9 +3405,25 @@ impl GraphTerm for CrossSectionGraphTerm {
                                 &context.settings.lu_h_function,
                             )
                         };
-                        let dual_momenta_for_integrand = momentum_sample
-                            .loop_moms()
-                            .rescale_with_hyper_dual(&dual_t_for_integrand, None);
+                        let (dual_h_function, dual_momenta_for_integrand) = match LuFlow::get() {
+                            Some(flow) => (
+                                dual_h_function
+                                    * flow.measure_dual(
+                                        momentum_sample.loop_moms(),
+                                        &dual_t_for_integrand,
+                                    ),
+                                flow.rescaled_dual(
+                                    momentum_sample.loop_moms(),
+                                    &dual_t_for_integrand,
+                                ),
+                            ),
+                            None => (
+                                dual_h_function,
+                                momentum_sample
+                                    .loop_moms()
+                                    .rescale_with_hyper_dual(&dual_t_for_integrand, None),
+                            ),
+                        };
 
                         let dual_shape_for_esurface =
                             HyperDual::<F<T>>::new(simple_n_deriv_shape(num_esurfaces));
@@ -3434,8 +3456,14 @@ impl GraphTerm for CrossSectionGraphTerm {
                                 &context.settings.lu_h_function,
                             )
                         };
-                        let rescaled_momenta = momentum_sample
-                            .rescaled_loop_momenta(&solution.solution, Subspace::None);
+                        let h_function = match LuFlow::get() {
+                            Some(flow) => {
+                                h_function
+                                    * flow.measure(momentum_sample.loop_moms(), &solution.solution)
+                            }
+                            None => h_function,
+                        };
+                        let rescaled_momenta = momentum_sample.at_lu_scale(&solution.solution);
 
                         (
                             DualOrNot::NonDual(solution.solution.clone()),

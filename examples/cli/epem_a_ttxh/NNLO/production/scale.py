@@ -55,16 +55,17 @@ def gamma(flavours):
     return (202 / 3 - 20 * flavours / 9) / 16
 
 
-def expected(nlo):
+def expected(nlo, lo=LO):
     """{kind: (coefficient of l, coefficient of l^2)} in pb.
 
-    `nlo` is the NLO correction with an on-shell Yukawa coupling.
+    `nlo` is the NLO correction with an on-shell Yukawa coupling, `lo` the LO cross section. Both can be
+    arrays, for the bins of a distribution.
     """
     log = np.log(MU**2 / MT**2)
-    msbar = nlo + 2 * A * LO * (CF + G0 * log)
+    msbar = nlo + 2 * A * lo * (CF + G0 * log)
     factor = 2 * G0 + beta(2)
     total = np.array(
-        [2 * gamma(2) * A**2 * LO + factor * A * msbar, factor * G0 * A**2 * LO]
+        [2 * gamma(2) * A**2 * lo + factor * A * msbar, factor * G0 * A**2 * lo]
     )
 
     def loop(self_energy, single, double):
@@ -75,8 +76,8 @@ def expected(nlo):
         return np.array(
             [
                 -A / 4 * self_energy * nlo
-                + 2 * A**2 * LO * (single + 2 * double * log),
-                2 * A**2 * LO * double,
+                + 2 * A**2 * lo * (single + 2 * double * log),
+                2 * A**2 * lo * double,
             ]
         )
 

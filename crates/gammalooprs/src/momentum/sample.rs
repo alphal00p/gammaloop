@@ -1239,6 +1239,19 @@ impl<T: FloatLike> MomentumSample<T> {
         }
     }
 
+    /// The loop momenta at the scale `t` of a cut, on the path of the Local Unitarity rescaling.
+    pub(crate) fn at_lu_scale(&self, t: &F<T>) -> Self {
+        let mut point = self.rescaled_loop_momenta(t, None);
+        if let Some(flow) = super::flow::LuFlow::get() {
+            assert!(
+                self.sample.dual_loop_moms.is_none(),
+                "the path starts from plain loop momenta"
+            );
+            point.sample.loop_moms = flow.rescaled(&self.sample.loop_moms, t);
+        }
+        point
+    }
+
     #[inline]
     pub(crate) fn lmb_transform(&self, from: &LoopMomentumBasis, to: &LoopMomentumBasis) -> Self {
         Self {

@@ -4356,7 +4356,29 @@ fn gl55_rotation_reference() -> Option<(f64, f64)> {
         .map(|value| (value, 0.0))
 }
 
+#[cfg(test)]
 fn evaluate_all_rotations<T: FloatLike, I: ProcessIntegrandImpl>(
+    integrand: &mut I,
+    target: EvaluationTarget<'_>,
+    gammaloop_sample: &GammaLoopSample<T>,
+    evaluation_metadata: &mut EvaluationMetaData,
+    record_rotated_results: bool,
+    canonical_sample: Option<&GammaLoopSample<ArbPrec>>,
+    representation: RepresentationMode,
+) -> Result<(Vec<GraphEvaluationResult<T>>, usize, Vec<RotatedEvaluation>)> {
+    evaluate_rotations(
+        integrand,
+        target,
+        gammaloop_sample,
+        evaluation_metadata,
+        record_rotated_results,
+        canonical_sample,
+        representation,
+        None,
+    )
+}
+
+fn evaluate_rotations<T: FloatLike, I: ProcessIntegrandImpl>(
     integrand: &mut I,
     target: EvaluationTarget<'_>,
     gammaloop_sample: &GammaLoopSample<T>,
@@ -4583,7 +4605,7 @@ fn evaluate_stability_level_precise<T: FloatLike, I: ProcessIntegrandImpl>(
             let ecm_scale = context.ecm_reference_scale(integrand, &sample)?;
             debug!("{} parameterization succeeded", context.precision_label);
             debug!("jacobian: {:+16e}", sample.get_default_sample().jacobian());
-            let rotations = evaluate_all_rotations(
+            let rotations = evaluate_rotations(
                 integrand,
                 context.target,
                 &sample,
