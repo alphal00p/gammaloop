@@ -2305,7 +2305,7 @@ impl State {
     /// both operations in [Model::with_parameter_display_transaction].
     /// File imports and CLI model imports already provide this scope.
     ///
-    pub fn replace_model(&mut self, model: Model, card: InputParamCard<F<f64>>) -> Result<()> {
+    pub fn replace_model(&mut self, model: Model, mut card: InputParamCard<F<f64>>) -> Result<()> {
         Model::with_parameter_display_transaction(|| {
             let mut candidate = model;
             let checked = self
@@ -2313,6 +2313,8 @@ impl State {
                 .ensure_graphs_bound_to(&candidate)
                 .and_then(|()| {
                     candidate.apply_param_card(&card)?;
+                    // A computed value that is kept would contradict the next change.
+                    card.retain(|name, _| !candidate.computes(name.namespaceless_string()));
                     self.ensure_model_replaceable(&candidate, &card)
                 });
             if let Err(error) = checked {
@@ -4021,14 +4023,15 @@ impl State {
             debug!("Loaded model: {}", model.name());
 
             let input_param_card = if save_path.join("model_parameters.json").exists() {
-                let a = InputParamCard::from_file(save_path.join("model_parameters.json"))?;
+                let mut a = InputParamCard::from_file(save_path.join("model_parameters.json"))?;
 
                 model.apply_param_card(&a).wrap_err_with(|| {
                     format!(
-                        "Saved parameter card {} cannot be applied to the saved model",
+                        "Saved parameter card {} cannot be applied to the loaded model",
                         save_path.join("model_parameters.json").display()
                     )
                 })?;
+                a.retain(|name, _| !model.computes(name.namespaceless_string()));
                 a
             } else {
                 model.default_param_card()
@@ -7021,6 +7024,62 @@ helicities = [0, 0]
     }
 
     #[test]
+    fn computed_card_entries_are_checked_and_not_kept() -> Result<()> {
+        test_initialise()?;
+        let mut state = State::new_test();
+        state.model = load_generic_model("sm");
+        state.model_parameters = state.model.default_param_card();
+        let alpha = UFOSymbol::from("aEW");
+        // Nothing computes `CKM3x3`: it has a value and no expression.
+        state.model_parameters = card_with(&state, "CKM3x3", 0.5);
+        let inputs = card_entries(&state).len();
+
+        let mut card = card_with(&state, "aEWM1", 128.0);
+        card.insert(alpha, Complex::new_re(F(1.0 / 128.0)));
+        state.replace_model(state.model.clone(), card)?;
+        assert_eq!(card_entries(&state).len(), inputs);
+        assert!(!state.model_parameters.contains_key(&alpha));
+        // The next change meets no value of the card before it.
+        state.replace_model(state.model.clone(), card_with(&state, "aEWM1", 64.0))?;
+        assert_eq!(model_value(&state.model, "aEW"), 1.0 / 64.0);
+        assert_eq!(model_value(&state.model, "CKM3x3"), 0.5);
+
+        let model = state.model.fingerprint();
+        let card = card_entries(&state);
+        let error = state
+            .replace_model(state.model.clone(), card_with(&state, "aEW", 0.5))
+            .expect_err("the model computes another value");
+        let error = format!("{error:?}");
+        assert!(
+            error.contains("'aEW'") && error.contains("the state is unchanged"),
+            "{error}"
+        );
+        assert_eq!(state.model.fingerprint(), model);
+        assert_eq!(card_entries(&state), card);
+
+        let temp = tempdir()?;
+        for (name, value) in [("right", 1.0 / 64.0), ("wrong", 0.5)] {
+            let folder = temp.path().join(name);
+            state.save(&folder, true, false)?;
+            card_with(&state, "aEW", value).to_file(folder.join("model_parameters.json"), true)?;
+            match State::load(folder, None, None) {
+                Ok(loaded) => {
+                    assert_eq!(name, "right");
+                    assert_eq!(card_entries(&loaded), card);
+                }
+                Err(error) => {
+                    assert_eq!(name, "wrong", "{error:?}");
+                    let error = format!("{error:#}");
+                    for part in ["'aEW'", "model_parameters.json", "remove this entry"] {
+                        assert!(error.contains(part), "{error}");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn replace_model_applies_the_card_to_the_model_it_stores() -> Result<()> {
         let _guard = crate::LOG_TEST_MUTEX
             .lock()
@@ -7925,7 +7984,7 @@ helicities = [0, 0]
         let error = State::load(folder.clone(), None, None)
             .err()
             .expect("the invalid card must reject this load");
-        assert!(format!("{error:?}").contains("cannot be applied to the saved model"));
+        assert!(format!("{error:?}").contains("cannot be applied to the loaded model"));
         assert_eq!(printed(), previous_display);
 
         state
@@ -7974,7 +8033,7 @@ helicities = [0, 0]
             Err(error) => format!("{error:?}"),
         };
         assert!(
-            error.contains("cannot be applied to the saved model"),
+            error.contains("cannot be applied to the loaded model"),
             "{error}"
         );
         Ok(())

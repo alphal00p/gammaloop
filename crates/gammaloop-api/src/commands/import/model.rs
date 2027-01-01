@@ -896,6 +896,43 @@ mod tests {
     }
 
     #[test]
+    fn restriction_cards_cannot_contradict_computed_parameters() -> Result<()> {
+        test_initialise()?;
+        let assets = test_workspace_root().join("assets/models/json/scalars");
+        let root = tempdir()?;
+        let path = root.path().join("scalars_2p_3p.json");
+        fs::copy(assets.join("scalars_2p_3p.json"), &path)?;
+        let restriction = root.path().join("restrict_default.json");
+        // Both widths are `ZERO` in this model, and its card sets them to zero.
+        let card = fs::read_to_string(assets.join("restrict_default.json"))?;
+        let mut wrong: serde_json::Value = serde_json::from_str(&card)?;
+        assert_eq!(wrong["width_scalar_1"], serde_json::json!([0.0, 0.0]));
+        wrong["width_scalar_1"] = serde_json::json!([0.1, 0.0]);
+        for simplify_model in [false, true] {
+            let mut state = State::new_test();
+            let mut import = |card: &str| -> Result<_> {
+                fs::write(&restriction, card)?;
+                let path = path.clone();
+                let result = ImportModel {
+                    path,
+                    simplify_model,
+                }
+                .run(&mut state);
+                let parameters = serde_json::to_string(&state.model_parameters.to_serializable())?;
+                Ok((result.err(), state.model.fingerprint(), parameters))
+            };
+            let (error, model, parameters) = import(&card)?;
+            assert!(error.is_none(), "{error:?}");
+            assert!(!parameters.contains("width"), "{parameters}");
+            let (error, model_after, parameters_after) = import(&wrong.to_string())?;
+            let error = error.expect("the model computes another width").to_string();
+            assert!(error.contains("'width_scalar_1'"), "{error}");
+            assert_eq!((model_after, parameters_after), (model, parameters));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn rejected_model_import_preserves_committed_parameter_displays() -> Result<()> {
         test_initialise()?;
         let root = tempdir()?;
