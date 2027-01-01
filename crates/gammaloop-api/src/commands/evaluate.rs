@@ -104,9 +104,12 @@ impl Evaluate {
             .true_settings();
         let vakint = vakint()?;
 
-        if let Some(n_terms) = self.number_of_terms_in_epsilon_expansion {
-            true_settings.number_of_terms_in_epsilon_expansion = n_terms as i64;
-        }
+        // With `n` terms, a graph with `l` loops is complete through the power `n - l - 1` of epsilon,
+        // and a sum of graphs through the lowest of these powers.
+        let loops = |graph: &AmplitudeGraph| graph.graph.n_loops(&graph.graph.no_dummy()) as i64;
+        let last_order = self.number_of_terms_in_epsilon_expansion.map_or(0, |n| {
+            n as i64 - 1 - amplitude.graphs.iter().map(loops).max().unwrap_or(0)
+        });
 
         let mut full_evaluation: Option<SymbolicTensor<IndexedStructure>> = None;
 
@@ -132,9 +135,6 @@ impl Evaluate {
             let g = &graph_term.graph;
             // A dummy line carries no momentum: it is no propagator and connects nothing.
             let lines = g.no_dummy();
-            if self.number_of_terms_in_epsilon_expansion.is_none() {
-                true_settings.number_of_terms_in_epsilon_expansion = g.n_loops(&lines) as i64 + 1;
-            }
             let mut complete_evaluation_for_this_graph =
                 SymbolicTensor::infer_indexed(Atom::one())?;
             if !g.internal_crown(&lines).is_empty() {
@@ -158,14 +158,15 @@ impl Evaluate {
                     feynkit_graph::NumeratorInterface::export(num).0
                 );
             }
-            for (i_gc, gc) in connected_components.iter().enumerate() {
+            let mut evaluate = |i_gc: usize, terms: i64| {
                 info!(
                     "Evaluating connected component #{} of graph named: {}",
                     i_gc + 1,
                     graph_term.graph.name.blue()
                 );
-                let component = graph_term.analytical_evaluation(
-                    gc,
+                true_settings.number_of_terms_in_epsilon_expansion = terms;
+                graph_term.analytical_evaluation(
+                    &connected_components[i_gc],
                     AnalyticalEvaluationConfig {
                         model: &model,
                         evaluate_numerically: self.numerical,
@@ -176,13 +177,38 @@ impl Evaluate {
                         // Only include the overall global numerator on the first connected component.
                         include_global_numerator: i_gc == 0,
                     },
-                )?;
+                )
+            };
+            // With `n` terms, a component with `l` loops is complete through the power `n - l - 1`. So `terms`
+            // are enough for the product if each value starts at the power `-l` or later. Every further pole
+            // of a value takes a term from the others. A value without a term so far starts later.
+            let terms = (last_order + g.n_loops(&lines) as i64 + 1).max(1);
+            let mut components = Vec::new();
+            for (i_gc, gc) in connected_components.iter().enumerate() {
+                let component = evaluate(i_gc, terms)?;
+                let loops = g.n_loops(gc) as i64;
+                let complete = terms - loops - 1;
+                let series = (component.expression()).series(GS.dim_epsilon, 0, complete)?;
+                let lowest = (series.terms().next())
+                    .and_then(|(power, _)| power.numerator().to_i64())
+                    .unwrap_or(complete + 1);
+                components.push((component, -lowest - loops));
+            }
+            let poles: i64 = components.iter().map(|(_, poles)| poles).sum();
+            for (i_gc, (mut component, own_poles)) in components.into_iter().enumerate() {
+                if poles > own_poles {
+                    component = evaluate(i_gc, terms + poles - own_poles)?;
+                }
                 complete_evaluation_for_this_graph =
                     complete_evaluation_for_this_graph.try_mul(&component)?;
             }
+            // Beyond its last complete order, the product of the series lacks terms.
+            let product = complete_evaluation_for_this_graph;
+            let series = (product.expression()).series(GS.dim_epsilon, 0, last_order)?;
+            let complete = product.with_checked_expression(series.to_atom())?;
             full_evaluation = Some(match full_evaluation {
-                Some(sum) => sum.try_add(&complete_evaluation_for_this_graph)?,
-                None => complete_evaluation_for_this_graph,
+                Some(sum) => sum.try_add(&complete)?,
+                None => complete,
             });
         }
 
@@ -212,7 +238,7 @@ impl Evaluate {
             let numerical_evaluation_result =
                 AmplitudeGraph::to_numerical(full_evaluation.as_view(), &true_settings)?;
             info!(
-                "Numerical evaluation of the analytical result for process {}:\n{}",
+                "Numerical evaluation of the analytical result for process {} through order {last_order} in epsilon:\n{}",
                 state.process_list.processes[process_id]
                     .definition
                     .folder_name
@@ -221,7 +247,7 @@ impl Evaluate {
             );
         } else {
             info!(
-                "Analytical result for process {}:\n{}",
+                "Analytical result for process {} through order {last_order} in epsilon:\n{}",
                 state.process_list.processes[process_id]
                     .definition
                     .folder_name
@@ -276,8 +302,10 @@ mod tests {
     use gammalooprs::settings::global::MediumMode;
     use gammalooprs::settings::RuntimeSettings;
     use gammalooprs::utils::GS;
+    use std::collections::HashMap;
     use std::path::PathBuf;
     use symbolica::atom::{Atom, AtomCore};
+    use symbolica::domains::float::Complex;
     use symbolica::{parse, symbol};
 
     #[test]
@@ -368,6 +396,23 @@ mod tests {
             closed.is_scalar(),
             "the declared projector must close both ports"
         );
+        // A scalar dimension is expanded with the integral, that of the ports stays as it is.
+        let mut scaled_graph = graph.clone();
+        scaled_graph.graph.global_prefactor.num =
+            source.with_checked_expression(source.expression() * Atom::var(GS.dim))?;
+        let scaled = evaluate(&scaled_graph)?;
+        assert_eq!(
+            scaled.structure().logical_slots(),
+            source.structure().logical_slots()
+        );
+        assert!(only_in_indices(scaled.expression()), "{scaled}");
+        let factor = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
+        let expected = through_finite(component.expression() * factor);
+        let found = through_finite(scaled.expression().clone());
+        assert!(
+            (&found - &expected).expand().is_zero(),
+            "{found}, not {expected}"
+        );
         let mut zero_graph = graph.clone();
         zero_graph.graph.global_prefactor.num = source.with_checked_expression(Atom::Zero)?;
         let zero = evaluate(&zero_graph)?;
@@ -422,16 +467,33 @@ mod tests {
     /// The symbolic value of one vacuum graph of `scalar_1` with unit line and vertex factors where none
     /// are given, at the masses 1 and 2 of `scalar_1` and `scalar_2` and mu_r^2 = 1/2.
     fn vacuum_value(body: &str) -> color_eyre::Result<Atom> {
-        vacuum_result(body, false)
+        vacuum_sum(&[body], None, false)
     }
 
-    /// The same, as a number if `numerical` is set.
-    fn vacuum_result(body: &str, numerical: bool) -> color_eyre::Result<Atom> {
+    /// The same for the sum of several graphs, with this number of terms in the expansion, and as a number
+    /// if `numerical` is set.
+    fn vacuum_sum(
+        bodies: &[&str],
+        terms: Option<usize>,
+        numerical: bool,
+    ) -> color_eyre::Result<Atom> {
+        vacuum_normalized(bodies, terms, numerical, "1")
+    }
+
+    /// The same with this `additional_normalization` of vakint, one factor for each loop.
+    fn vacuum_normalized(
+        bodies: &[&str],
+        terms: Option<usize>,
+        numerical: bool,
+        normalization: &str,
+    ) -> color_eyre::Result<Atom> {
         test_initialise()?;
         let temp = tempfile::tempdir()?;
         let mut state = State::new_test();
         let mut cli_settings = CLISettings::default();
         cli_settings.state.folder = temp.path().join("state");
+        let vakint = &mut cli_settings.global.generation.uv.vakint;
+        vakint.additional_normalization = normalization.to_owned();
         ImportModel {
             path: "scalars-default.json".into(),
             simplify_model: true,
@@ -439,10 +501,16 @@ mod tests {
         .run(&mut state)?;
         Import::Graphs {
             source: None,
-            inline_dot: Some(format!(
-                "digraph vacuum {{ projector=1; overall_factor=1; \
-                 node [num=1]; edge [particle=scalar_1 num=1]; {body} }}"
-            )),
+            inline_dot: Some(
+                (bodies.iter().enumerate())
+                    .map(|(i, body)| {
+                        format!(
+                            "digraph vacuum_{i} {{ projector=1; overall_factor=1; \
+                             node [num=1]; edge [particle=scalar_1 num=1]; {body} }}\n"
+                        )
+                    })
+                    .collect(),
+            ),
             process_spec: None,
             process: None,
             integrand_name: Some("vacuum".to_string()),
@@ -455,7 +523,7 @@ mod tests {
             graphs_group_name: None,
             result_path: None,
             numerical,
-            number_of_terms_in_epsilon_expansion: None,
+            number_of_terms_in_epsilon_expansion: terms,
         }
         .run(&mut state, &cli_settings, &RuntimeSettings::default())?;
         Ok(value
@@ -480,6 +548,32 @@ mod tests {
         parse!(expression)
             .replace(parse!("eps"))
             .with(GS.dim_epsilon)
+    }
+
+    /// The terms of `expression` through epsilon^0.
+    fn through_finite(expression: Atom) -> Atom {
+        let series = expression.series(GS.dim_epsilon, 0, 0).unwrap();
+        series.to_atom()
+    }
+
+    /// Whether the dimension occurs in `expression`, but only as that of an index.
+    fn only_in_indices(expression: &Atom) -> bool {
+        let index = parse!("spenso::mink(gammalooprs::dim,x___)").to_pattern();
+        let rest = expression.replace(index).with(Atom::one());
+        expression.contains_symbol(GS.dim) && !rest.contains_symbol(GS.dim)
+    }
+
+    /// Whether `difference` is zero in each order of epsilon. The zeta values are decimal numbers in the
+    /// result, so this is decided with numbers, after the exact parts have cancelled.
+    fn vanishes(difference: Atom) -> bool {
+        let value = |value| Complex::new(value, 0.);
+        let values = HashMap::from([
+            (parse!("z3"), value(1.2020569031595943)),
+            (parse!("z5"), value(1.03692775514337)),
+        ]);
+        let orders = (difference.expand()).coefficient_list::<i16>(&[Atom::var(GS.dim_epsilon)]);
+        let zero = |rest: Atom| rest.evaluate(&values).unwrap().norm_squared() < 1e-30;
+        orders.into_iter().all(|(_, rest)| zero(rest))
     }
 
     /// `K(k, ...)` is the momentum of the line with `lmb_id=k`. With the logarithm l of m^2/mu_r^2 and
@@ -550,15 +644,15 @@ mod tests {
         // m^2 (2-eps)/(1-eps), by integration by parts.
         let one = series("1i/(16*pi^2)*(1/eps-log(2))");
         let ring = "1i/(16*pi^2)*(1/eps-log(2)+eps*(log(2)^2/2+pi^2/12))";
-        let two = series(&format!("({ring})^2"));
+        let two = through_finite(series(&format!("({ring})^2")));
         let squared = series("1i/(16*pi^2)*(2/eps-2*log(2)+1)");
-        let two_squared = series(&format!(
+        let two_squared = through_finite(series(&format!(
             "{ring}*1i/(16*pi^2)*(2/eps-2*log(2)+1+eps*(log(2)^2-log(2)+1+pi^2/6))"
-        ));
+        )));
         // The same with the mass 2 in the ring c-d, whose momentum is squared.
-        let two_masses = series(&format!(
+        let two_masses = through_finite(series(&format!(
             "{ring}*4i/(16*pi^2)*(2/eps-2*log(8)+1+eps*(log(8)^2-log(8)+1+pi^2/6))"
-        ));
+        )));
 
         let q = |line| squared_momentum("Q", line);
         let on_line = |line: usize, momentum: usize| {
@@ -755,11 +849,13 @@ mod tests {
         // With m = 1 and x = q^2-1, (q^2)^n/x^2 = 1/x^2 + n/x + ..., and the integral of 1/x is that of
         // 1/x^2 divided by 1-eps: the factor q^2 to the power n multiplies the ring by 1 + n/(1-eps).
         let ring = |n: usize| series(&format!("1i/(16*pi^2)*(({n}+1)*(1/eps-log(2))+{n})"));
-        let two_squared = series(
+        let two_squared = through_finite(series(
             "1i/(16*pi^2)*(1/eps-log(2)+eps*(log(2)^2/2+pi^2/12))\
              *1i/(16*pi^2)*(2/eps-2*log(2)+1+eps*(log(2)^2-log(2)+1+pi^2/6))",
-        );
-        let one_squared = series("(1i/(16*pi^2)*(1/eps-log(2)+eps*(log(2)^2/2+pi^2/12)))^2");
+        ));
+        let one_squared = through_finite(series(
+            "(1i/(16*pi^2)*(1/eps-log(2)+eps*(log(2)^2/2+pi^2/12)))^2",
+        ));
         let pole = series("1i/(16*pi^2)*(1/eps^2-log(2)/eps+log(2)^2/2+pi^2/12)");
         let (q, k) = (squared_momentum("Q", 0), squared_momentum("K", 0));
         let vector = "Q(0,spenso::mink(4,11))";
@@ -776,7 +872,8 @@ mod tests {
             gamma(3, 4, 13)
         );
         let close = format!("{}*{vectors}", gamma(4, 1, 12));
-        let wrapped = ring(1) * (Atom::num(2) - Atom::var(GS.dim));
+        // The sum gives the factor 2-d = -2+2*eps.
+        let wrapped = series("1i/(16*pi^2)*(-4/eps+4*log(2)+2)");
         let gamma0 = |a, b| format!("spenso::gamma0(spenso::bis(4,{a}),spenso::bis(4,{b}))");
         for (graph, factor, value) in [
             (
@@ -894,6 +991,236 @@ mod tests {
                 (&found - value * Atom::num(factor)).expand().is_zero(),
                 "{graph}: {found}, not {factor} times {value}"
             );
+        }
+        Ok(())
+    }
+
+    /// With the logarithm l of m^2/mu_r^2 and the zeta value z3, the ring is i/(16 pi^2 eps) times
+    /// exp(-l eps + pi^2/12 eps^2 - z3/3 eps^3 + pi^4/360 eps^4 - z5/5 eps^5 + ...). The coefficients
+    /// below follow by hand.
+    #[test]
+    fn evaluate_gives_all_orders_of_epsilon_that_are_asked_for_and_no_other(
+    ) -> color_eyre::Result<()> {
+        let ring = [
+            "1",
+            "-log(2)",
+            "log(2)^2/2+pi^2/12",
+            "-log(2)^3/6-log(2)*pi^2/12-z3/3",
+        ];
+        let rings = [
+            "1",
+            "-2*log(2)",
+            "2*log(2)^2+pi^2/6",
+            "-4*log(2)^3/3-log(2)*pi^2/3-2*z3/3",
+            "2*log(2)^4/3+log(2)^2*pi^2/3+4*log(2)*z3/3+7*pi^4/360",
+            "-4*log(2)^5/15-2*log(2)^3*pi^2/9-7*log(2)*pi^4/180-4*log(2)^2*z3/3-pi^2*z3/9-2*z5/5",
+        ];
+        let metric =
+            "spenso::g(spenso::mink(gammalooprs::dim,11),spenso::mink(gammalooprs::dim,12))";
+        let gamma = "spenso::gamma(spenso::in,spenso::out,spenso::mink(4,11))";
+        let sum = |factor: &str, lowest: i64, coefficients: &[&str]| {
+            let powers = (lowest..).map(|power| Atom::var(GS.dim_epsilon).pow(Atom::num(power)));
+            let terms = coefficients.iter().zip(powers);
+            let terms = terms.map(|(term, power)| series(term) * power);
+            series(factor) * terms.fold(Atom::Zero, |sum, term| sum + term)
+        };
+        let one = |lowest, coefficients: &[&str]| sum("1i/(16*pi^2)", lowest, coefficients);
+        let two = |lowest, coefficients: &[&str]| sum("-1/(16*pi^2)^2", lowest, coefficients);
+        let with = |body: &str, attributes: &str| {
+            format!("{body} {}", attributes.replace("eps", "gammalooprs::ε"))
+        };
+        let on_line = |num: &str, line| rings_with(&num.replace("eps", "gammalooprs::ε"), line);
+        let on_both = |first: &str, second: &str| {
+            on_line(second, 2).replacen("[id=0 ", &format!("[id=0 num=\"{first}\" "), 1)
+        };
+        // `rings` divided by 1+eps.
+        let divided = (0..6).rev().fold(Atom::Zero, |sum, k| {
+            two(k as i64 - 2, &rings[..6 - k]) - sum
+        });
+        for (graph, terms, expected) in [
+            (RING.to_owned(), None, one(-1, &ring[..2])),
+            (RING.to_owned(), Some(3), one(-1, &ring[..3])),
+            (RINGS.to_owned(), None, two(-2, &rings[..3])),
+            (RINGS.to_owned(), Some(2), two(-2, &rings[..2])),
+            (RINGS.to_owned(), Some(4), two(-2, &rings[..4])),
+            // A pole that multiplies the value.
+            (
+                with(RING, "overall_factor=\"1/eps\";"),
+                None,
+                one(-2, &ring[..3]),
+            ),
+            (
+                with(RING, "projector=\"1/eps\";"),
+                None,
+                one(-2, &ring[..3]),
+            ),
+            (
+                with(RING, "projector=\"1/eps\"; overall_factor=\"1/eps\";"),
+                None,
+                one(-3, &ring),
+            ),
+            (
+                with(RING, "overall_factor=\"1/eps\";"),
+                Some(1),
+                one(-2, &ring[..2]),
+            ),
+            (
+                with(RINGS, "overall_factor=\"1/eps\";"),
+                None,
+                two(-3, &rings[..4]),
+            ),
+            (
+                with(RINGS, "projector=\"1/eps\";"),
+                Some(5),
+                two(-3, &rings),
+            ),
+            // One that only the expansion of the factor shows, or that cancels in it.
+            (
+                with(RING, "overall_factor=\"1/(eps*(1-eps))\";"),
+                None,
+                one(-2, &["1", "1-log(2)", "1-log(2)+log(2)^2/2+pi^2/12"]),
+            ),
+            (
+                with(RING, "projector=\"1/(gammalooprs::dim-4)\";"),
+                None,
+                one(-2, &ring[..3]) / Atom::num(-2),
+            ),
+            (
+                with(RING, "num=\"1/(gammalooprs::dim-4)\";"),
+                None,
+                one(-2, &ring[..3]) / Atom::num(-2),
+            ),
+            // The dimension of an index stays as it is.
+            (
+                with(
+                    RING,
+                    "num=\"spenso::dot(Q(0,spenso::mink(gammalooprs::dim)),\
+                     Q(0,spenso::mink(gammalooprs::dim)))/(gammalooprs::dim-4)\";",
+                ),
+                None,
+                one(-2, &["2", "1-2*log(2)", "log(2)^2-log(2)+1+pi^2/6"]) / Atom::num(-2),
+            ),
+            (
+                with(RING, "overall_factor=\"1/eps-1/(eps*(1+eps))\";"),
+                None,
+                one(-1, &["1", "-log(2)-1"]),
+            ),
+            (
+                with(RING, "overall_factor=\"1-eps\";"),
+                None,
+                one(-1, &["1", "-log(2)-1"]),
+            ),
+            // One in the numerator of a component, which multiplies the other one.
+            (with(RINGS, "num=\"1/eps\";"), None, two(-3, &rings[..4])),
+            (with(RINGS, "num=\"1/eps^2\";"), None, two(-4, &rings[..5])),
+            (on_line("1/eps", 2), None, two(-3, &rings[..4])),
+            (
+                on_line("1/(gammalooprs::dim-4)", 2),
+                None,
+                two(-3, &rings[..4]) / Atom::num(-2),
+            ),
+            // One that only the contraction shows.
+            (
+                with(RINGS, &format!("num=\"1/({metric}^2-4)\";")),
+                None,
+                two(-3, &rings[..4]) / Atom::num(-2),
+            ),
+            // The value of the first component starts only after the orders that are computed at first.
+            (
+                on_both("gammalooprs::ε^3", "1/eps^3"),
+                None,
+                two(-2, &rings[..3]),
+            ),
+            // That of the first component is zero, here also after the integration only.
+            (on_both("0", "1/eps"), Some(5), Atom::Zero),
+            (
+                on_both("Q(0,spenso::mink(4,11))*P(0,spenso::mink(4,11))", "1/eps"),
+                Some(5),
+                Atom::Zero,
+            ),
+            // The pole cancels. Vakint has no seventh term for the other component.
+            (on_line("1/eps-1/(eps*(1+eps))", 2), Some(6), divided),
+            // A regulator inside a tensor function.
+            (
+                with(RING, "num=\"spenso::bracket(1/eps)\";"),
+                None,
+                one(-2, &ring[..3]),
+            ),
+            (
+                with(
+                    RING,
+                    &format!(
+                        "num=\"spenso::trace(spenso::bis(4),spenso::cyclic(eps*{gamma},{gamma}))\";"
+                    ),
+                ),
+                None,
+                one(0, &["16"]),
+            ),
+            (
+                on_both("gammalooprs::ε", "1/eps"),
+                None,
+                two(-2, &rings[..3]),
+            ),
+        ] {
+            let found = vacuum_sum(&[&graph], terms, false)?;
+            assert!(
+                vanishes(&found - &expected),
+                "{graph}, {terms:?} terms: {found} instead of {expected}"
+            );
+        }
+
+        // A sum has the orders that all its graphs have. With three terms, one ring alone has the
+        // next one too, which the product of two rings has not.
+        for (terms, last) in [(None, 3), (Some(3), 3), (Some(2), 2), (Some(1), 1)] {
+            let expected = one(-1, &ring[..last - 1]) + two(-2, &rings[..last]);
+            for graphs in [[RING, RINGS], [RINGS, RING]] {
+                let found = vacuum_sum(&graphs, terms, false)?;
+                assert!(
+                    vanishes(&found - &expected),
+                    "{graphs:?}, {terms:?} terms: {found} instead of {expected}"
+                );
+            }
+        }
+
+        // The normalization of each loop can have a pole too.
+        let found = vacuum_normalized(&[RINGS], None, false, "1/gammalooprs::ε")?;
+        let expected = two(-4, &rings[..5]);
+        assert!(
+            vanishes(&found - &expected),
+            "{found} instead of {expected}"
+        );
+        let found = vacuum_normalized(&[RING], None, false, "gammalooprs::dim-3")?;
+        let expected = one(-1, &["1", "-log(2)-2"]);
+        assert!(
+            vanishes(&found - &expected),
+            "{found} instead of {expected}"
+        );
+
+        // A component of two loops beside one of one loop: the product of their values.
+        let sunrise = "a -> b [id=0 lmb_id=0]; a -> b [id=1 lmb_id=1]; b -> a [id=2];";
+        let pole = "num=\"1/gammalooprs::ε\";";
+        let both = format!("{sunrise} c -> d [id=3 lmb_id=2]; d -> c [id=4]; {pole}");
+        let product = vacuum_sum(&[sunrise], Some(5), false)?
+            * vacuum_sum(&[&format!("{RING} {pole}")], Some(4), false)?;
+        let found = vacuum_value(&both)?;
+        let expected = through_finite(product);
+        assert!(
+            vanishes(&found - &expected),
+            "{found} instead of {expected}"
+        );
+
+        for factor in [
+            "log(eps)",
+            "eps^(1/2)",
+            "unknown(eps)",
+            "log(gammalooprs::dim-4)",
+        ] {
+            let graph = with(RING, &format!("overall_factor=\"{factor}\";"));
+            let error = match vacuum_value(&graph) {
+                Ok(value) => panic!("{factor}: {value} instead of a refusal"),
+                Err(error) => format!("{error:#}"),
+            };
+            assert!(error.contains("Laurent"), "{factor}: {error}");
         }
         Ok(())
     }
@@ -1068,14 +1395,64 @@ mod tests {
         Ok(())
     }
 
-    /// The dimension has no number: an error, and no panic.
+    /// An error, and no panic.
     #[test]
     fn evaluate_gives_an_error_for_a_symbol_without_a_number() {
         for place in ["num", "projector", "overall_factor"] {
-            let graph = format!("{RING} {place}=\"gammalooprs::dim\";");
-            let error = format!("{:#}", vacuum_result(&graph, true).unwrap_err());
-            assert!(error.contains("variable dim is not"), "{graph}: {error}");
+            let graph = format!("{RING} {place}=\"gammalooprs::x\";");
+            let error = format!("{:#}", vacuum_sum(&[&graph], None, true).unwrap_err());
+            assert!(error.contains("variable x is not"), "{graph}: {error}");
         }
+    }
+
+    /// The dimension d = 4 - 2 eps is expanded with the integral, wherever it is written or comes from a
+    /// trace: the ring times d is i/(16 pi^2) (4/eps - 4 l - 2 + ...) with the logarithm l of m^2/mu_r^2.
+    #[test]
+    fn evaluate_expands_the_dimension() -> color_eyre::Result<()> {
+        let dim = "gammalooprs::dim";
+        let metric = format!("spenso::g(spenso::mink({dim},11),spenso::mink({dim},12))");
+        let times_dim = series("1i/(16*pi^2)*(4/eps-4*log(2)-2)");
+        let on_line = RING.replacen("[id=0 ", &format!("[id=0 num=\"{dim}\" "), 1);
+        for (graph, expected) in [
+            (format!("{RING} num=\"{dim}\";"), times_dim.clone()),
+            (format!("{RING} projector=\"{dim}\";"), times_dim.clone()),
+            (
+                format!("{RING} overall_factor=\"{dim}\";"),
+                times_dim.clone(),
+            ),
+            (on_line, times_dim.clone()),
+            (format!("{RING} a [num=\"{dim}\"];"), times_dim.clone()),
+            (format!("{RING} num=\"{metric}^2\";"), times_dim.clone()),
+            // Without a pole, the value has one term.
+            (format!("{RING} num=\"{dim}-4\";"), series("-2i/(16*pi^2)")),
+        ] {
+            let found = vacuum_value(&graph)?;
+            assert!(
+                (&found - &expected).expand().is_zero(),
+                "{graph}: {found} instead of {expected}"
+            );
+        }
+        let found = vacuum_sum(&[&format!("{RING} num=\"{dim}\";")], Some(3), false)?;
+        let next = series("1i/(16*pi^2)*eps*(2*log(2)^2+pi^2/3+2*log(2))");
+        assert!((&found - &times_dim - &next).expand().is_zero(), "{found}");
+        // The dimension of the vectors stays as it is.
+        let square = format!("spenso::dot(P(0,spenso::mink({dim})),P(0,spenso::mink({dim})))");
+        let alone = vacuum_value(&format!("{RING} num=\"{square}\";"))?;
+        let found = vacuum_value(&format!("{RING} num=\"{dim}*{square}\";"))?;
+        let factor = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
+        assert!(
+            (&found - through_finite(alone * factor)).expand().is_zero(),
+            "{found}"
+        );
+        assert!(only_in_indices(&found), "{found}");
+        // With numbers, m = 1 and mu_r = 1000: l = -6 log(10).
+        let found = vacuum_sum(&[&format!("{RING} num=\"{dim}\";")], None, true)?;
+        let expected = series("1i/(16*pi^2)*(4/eps+24*log(10)-2)");
+        assert!(
+            vanishes(&found - &expected),
+            "{found} instead of {expected}"
+        );
+        Ok(())
     }
 
     #[test]

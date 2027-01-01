@@ -1486,7 +1486,7 @@ impl Integrated<'_> {
     /// Continue the scalar dimensions to `d = 4 - 2 epsilon` and the BMHV
     /// evanescent tag `dh = d - 4 = -2 epsilon`. Lorentz representations keep
     /// their symbolic dimension.
-    fn dimensionally_regularized(numerator: &Atom) -> Atom {
+    pub(crate) fn dimensionally_regularized(numerator: &Atom) -> Atom {
         let minkowski = Minkowski {}.to_symbolic([GS.dim]).get_symbol().unwrap();
         let dimension = Atom::var(GS.dim);
         let hat_dimension = Atom::var(GS.dim_hat);

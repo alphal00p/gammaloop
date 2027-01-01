@@ -1601,6 +1601,10 @@ impl AmplitudeGraph {
             config.settings,
             false,
         )?;
+        // Vakint expands in epsilon, and would take `dim` for a constant.
+        for term in &mut vakint_integrand.0 {
+            term.numerator = Integrated::dimensionally_regularized(&term.numerator);
+        }
 
         vakint_integrand.canonicalize(&true_settings, &config.vakint.topologies, false)?;
         // println!("Canonized: {}", vakint_integrand);
