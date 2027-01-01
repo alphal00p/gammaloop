@@ -1805,8 +1805,8 @@ impl Model {
         let mut definitions = (names.zip(parameters.iter().chain(&couplings)))
             .flat_map(|(name, uses)| define(name, false, uses))
             .collect::<Vec<_>>();
-        // A name that is not called is the parameter or the coupling of exactly this name, before a
-        // form factor. A call takes part with the function and with the form factor of its name.
+        // A form factor without a namespace that is not called gives way to a parameter or a
+        // coupling of exactly its name. One with a namespace, and any call, always takes part.
         for form_factor in &self.form_factors {
             let uses = form_factor.value.as_ref().map(uses).unwrap_or_default();
             let name = &form_factor.name;
