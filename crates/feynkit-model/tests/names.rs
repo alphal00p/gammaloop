@@ -357,6 +357,7 @@ fn an_index_with_a_declared_name_is_refused() {
             (PROPAGATOR, "1𝑖*Metric(1,NAME)*Metric(NAME,2)"),
             (PROPAGATOR, "1𝑖*Metric(1,mu(NAME))*Metric(mu(NAME),2)"),
             (STRUCTURE, "Gamma(NAME,1,2)*Metric(NAME,3)"),
+            (STRUCTURE, "Gamma(NAME(1),1,2)*Metric(NAME(1),3)"),
             (COLOR, "Identity(1,NAME)*Identity(NAME,1)"),
         ] {
             let mut definition = with(place, &text.replace("NAME", name));
@@ -370,6 +371,37 @@ fn an_index_with_a_declared_name_is_refused() {
                 entry(&mut definition, "particles", "a")["mass"] = json!(name);
             }
             assert_refused(definition, &[place[1], &format!("'{name}', {reason}")]);
+        }
+    }
+    // These two go when the function is replaced.
+    for name in ["GC", "half"] {
+        let text = format!("Gamma(mu,1,2)*Metric(mu,3+complexconjugate({name})-conj({name}))");
+        assert_refused(with(STRUCTURE, &text), &[&format!("'{name}', {reason}")]);
+    }
+    // Another symbol than the parameter `half`.
+    let other = "Gamma(symbolica::half,1,2)*Metric(symbolica::half,3)";
+    read(&with(STRUCTURE, other)).unwrap();
+}
+
+/// The model keeps `mu(1)`, with or without the function in the file.
+#[test]
+fn an_index_can_have_the_conjugate_of_a_number() {
+    for (place, text) in [
+        (STRUCTURE, "Gamma(mu(CALL),1,2)*Metric(mu(CALL),3)"),
+        (COLOR, "Identity(1,mu(CALL))*Identity(mu(CALL),1)"),
+        (PROPAGATOR, "1𝑖*Metric(1,mu(CALL))*Metric(mu(CALL),2)"),
+    ] {
+        for declared in [false, true] {
+            let file = |number: &str| {
+                let mut definition = with(place, &text.replace("CALL", number));
+                if declared {
+                    let conjugate = function("complexconjugate", "z", None);
+                    push(&mut definition, "functions", conjugate);
+                }
+                read(&definition).unwrap()
+            };
+            let model = file("complexconjugate(1)");
+            assert_eq!(model.fingerprint(), file("1").fingerprint(), "{text}");
         }
     }
 }
@@ -759,6 +791,9 @@ fn a_name_that_vanishes_is_checked() {
     let text = definition().to_string().replace("\"ZERO\"", "\"W0\"");
     let mut definition: Value = serde_json::from_str(&text).unwrap();
     *entry(&mut definition, "parameters", "W0") = zero("W0");
+    let mut reserved = definition.clone();
+    entry(&mut reserved, "couplings", "GC")["expression"] = json!("1𝑖*ZERO(ee)");
+    assert_refused(reserved, &["'ZERO', but this function name is reserved"]);
     let half = entry(&mut definition, "parameters", "half");
     half["expression"] = json!("W0*typo");
     assert_refused(
@@ -799,13 +834,6 @@ fn a_value_is_searched_for_after_the_conjugate_is_replaced() {
                 } else {
                     assert_refused(file(text), &[place[1], built_in]);
                 }
-            }
-            // `mu(1)` is the index that is kept.
-            let index = "Gamma(mu(CALL),1,2)*Metric(mu(CALL),3)";
-            if place == STRUCTURE {
-                let model = read(&file(&index.replace("CALL", "complexconjugate(1)"))).unwrap();
-                let expected = read(&file(&index.replace("CALL", "1"))).unwrap();
-                assert_eq!(model.fingerprint(), expected.fingerprint());
             }
             let model = read(&file("polylog(complexconjugate(2),ee)")).unwrap();
             let expected = read(&file("polylog(2,ee)")).unwrap();
