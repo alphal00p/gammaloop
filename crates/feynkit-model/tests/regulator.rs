@@ -277,6 +277,7 @@ fn a_regularization_that_says_too_little_is_refused() {
         ("dim_hat", graph),
         ("Nc", graph),
         ("mUV", graph),
+        ("ε", graph),
         ("eid", graph),
         ("source", graph),
         ("sink", graph),

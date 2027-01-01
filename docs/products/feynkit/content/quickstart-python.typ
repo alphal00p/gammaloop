@@ -768,12 +768,13 @@ assert rules == ["V_CT", "V_POLE"]
   a structure or a propagator.
 - The name of $epsilon$ is plain, not built in, and not that of a tensor or an index, such as
   `Epsilon` or `d`. It has no other meaning, as `ZERO`, `Slash`, `complex` and `complexconjugate`
-  have, nor in the text of a graph, as `dim`, `dim_hat`, `Nc`, `mUV`, `eid`, `source`, `sink`, `in`
-  and `out`. No parameter, coupling, function or form factor has it, and no argument of a function.
+  have, nor in the text of a graph, as `dim`, `dim_hat`, `Nc`, `mUV`, `ε`, `eid`, `source`, `sink`,
+  `in` and `out`. No parameter, coupling, function or form factor has it, and no argument of a function.
 - A term that expands to zero, with the parameters as independent symbols, a power that stands
   twice, `laurent` without `regularization` or with another `variable`, and a `value` beside a pole
   are errors. The definitions and the values of the parameters are not used, so a term that they
-  make zero is accepted. A restriction that makes every term zero does not remove the rule.
+  make zero is accepted. A rule with poles remains even when a restriction makes every pole
+  coefficient zero.
 - `regularization` can also have a `scheme`: the treatment of $gamma_5$ and of the Lorentz indices
   that the counterterms belong to. The only one that has a name here is `"BMHV"`, the scheme of
   Breitenlohner, Maison, 't Hooft and Veltman. It does not say which finite counterterms were

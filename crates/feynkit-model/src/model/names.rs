@@ -94,10 +94,11 @@ fn read_elsewhere(kind: EntityKind, name: &str) -> Option<&'static str> {
 }
 
 /// The same for the regulator, which is as strict as for a function. Text of a graph would have the
-/// regulator where it means the dimension or the UV mass, and `eid` in the place of the regulator.
+/// regulator where it means the dimension, the UV mass or the regulator of GammaLoop, `ε`, and `eid`
+/// in the place of the regulator.
 pub(super) fn regulator_read_elsewhere(name: &str) -> Option<&'static str> {
     match name {
-        "dim" | "dim_hat" | "Nc" | "mUV" | "eid" | "source" | "sink" | "in" | "out" => {
+        "dim" | "dim_hat" | "Nc" | "mUV" | "ε" | "eid" | "source" | "sink" | "in" | "out" => {
             Some("has a meaning of its own in the text of a graph: choose another one")
         }
         _ => read_elsewhere(EntityKind::ModelFunction, name),
