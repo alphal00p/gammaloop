@@ -1522,7 +1522,7 @@ impl AmplitudeGraph {
             (self.graph.iter_edges_of(&lines)).find(|(_, line, _)| contains(&energies, *line));
         if let Some((_, line, _)) = energy {
             return Err(eyre!(
-                "Graph named: {}: a numerator contains the energy of line {}, which depends on the loop momentum. Analytical evaluation integrates full Lorentz vectors `Q` and `K` only.",
+                "Graph named: {}: a numerator contains the energy of line {}. Analytical evaluation does not support the energies `E` and `OSE` of a line that is not a dummy line.",
                 self.graph.name,
                 line.0
             ));
@@ -1616,16 +1616,13 @@ impl AmplitudeGraph {
         let evaluation = if !config.evaluate_numerically {
             analytical_evaluation
         } else {
-            let (numerical_evaluation, _error) = config
-                .vakint
-                .numerical_evaluation(
-                    &true_settings,
-                    analytical_evaluation.as_view(),
-                    &HashMap::default(),
-                    &complex_params_vakint,
-                    None,
-                )
-                .unwrap();
+            let (numerical_evaluation, _error) = config.vakint.numerical_evaluation(
+                &true_settings,
+                analytical_evaluation.as_view(),
+                &HashMap::default(),
+                &complex_params_vakint,
+                None,
+            )?;
 
             // println!("\nVakint numerical evaluation:\n{:#}", numerical_evaluation);
 

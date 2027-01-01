@@ -21,6 +21,7 @@ use idenso::dirac::GammaSimplifySettings;
 use idenso::tensor::{AlgebraSettings, SymbolicTensor};
 use idenso::{CookMode, CookSettings};
 use linnet::half_edge::subgraph::SubSetLike;
+use spenso::structure::abstract_index::AIND_SYMBOLS;
 use spenso::structure::slot::{SlotMatch, SlotMatcher};
 use spenso::structure::IndexedStructure;
 use symbolica::atom::{Atom, AtomCore, Symbol};
@@ -111,8 +112,8 @@ impl Evaluate {
 
         for source in amplitude.graphs.iter() {
             refuse_fixed_slots(&source.graph)?;
-            // The projector and the overall factor are integrated with the rest of the numerator, in d
-            // dimensions. A constant belongs to no loop and is simplified in its own dimensions.
+            // The projector and the overall factor are integrated with the rest of the numerator. Without
+            // any momentum of a line or a loop, they are simplified in their own dimensions before.
             let mut graph_term = source.clone();
             let num = &source.graph.global_prefactor.num;
             graph_term.graph.global_prefactor.num = SymbolicTensor::infer_indexed(Atom::one())?;
@@ -237,6 +238,7 @@ impl Evaluate {
 fn refuse_fixed_slots(graph: &Graph) -> Result<()> {
     let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let mut slots = SlotMatcher::default();
+    let heads = [AIND_SYMBOLS.cind, AIND_SYMBOLS.find];
     let global = &graph.global_prefactor;
     let (num, projector) = (global.num.expression(), global.projector.expression());
     let edges = (graph.iter_edges()).map(|(_, _, line)| line.data.num.expression());
@@ -246,12 +248,14 @@ fn refuse_fixed_slots(graph: &Graph) -> Result<()> {
         let numerator = cooking.uncook(numerator.as_view());
         let mut fixed = false;
         numerator.visitor(&mut |part| {
-            fixed |= matches!(slots.classify(part), SlotMatch::Explicit(slot) if slot.is_concrete_index());
+            if let SlotMatch::Explicit(slot) = slots.classify(part) {
+                fixed |= heads.iter().any(|&head| slot.index().contains_symbol(head));
+            }
             !fixed
         });
         if fixed {
             return Err(color_eyre::eyre::eyre!(
-                "Graph named: {}: the numerator {numerator} contains a fixed slot such as `mink(4, cind(0))`, which a product would sum over. Write a component of a momentum as `Q(0, cind(0))`.",
+                "Graph named: {}: the numerator {numerator} contains a fixed slot such as `mink(4, cind(0))`, which a product would sum over. A component is written as `Q(0, cind(0))`; one of a loop momentum is not supported in this form either.",
                 graph.name
             ));
         }
@@ -417,6 +421,11 @@ mod tests {
     /// The symbolic value of one vacuum graph of `scalar_1` with unit line and vertex factors where none
     /// are given, at the masses 1 and 2 of `scalar_1` and `scalar_2` and mu_r^2 = 1/2.
     fn vacuum_value(body: &str) -> color_eyre::Result<Atom> {
+        vacuum_result(body, false)
+    }
+
+    /// The same, as a number if `numerical` is set.
+    fn vacuum_result(body: &str, numerical: bool) -> color_eyre::Result<Atom> {
         test_initialise()?;
         let temp = tempfile::tempdir()?;
         let mut state = State::new_test();
@@ -444,7 +453,7 @@ mod tests {
             process: None,
             graphs_group_name: None,
             result_path: None,
-            numerical: false,
+            numerical,
             number_of_terms_in_epsilon_expansion: None,
         }
         .run(&mut state, &cli_settings, &RuntimeSettings::default())?;
@@ -798,7 +807,8 @@ mod tests {
                 1,
                 &ring(3),
             ),
-            // An index shared with the `num` is in d dimensions, one summed inside a factor in four.
+            // An index shared with the `num` is in d dimensions, one summed inside a constant factor in
+            // four.
             (
                 format!("{RING} num=\"{vectors}\"; projector=\"{metric}\";"),
                 1,
@@ -968,6 +978,8 @@ mod tests {
             "Q(0,spenso::mink(4,spenso::cind(0)))",
             "Q(0,spenso::mink(4,spenso::find(0)))",
             "K(0,spenso::mink(4,spenso::cind(3)))",
+            "Q(0,spenso::mink(4,spenso::aind(spenso::cind(0))))",
+            "Q(0,spenso::mink(4,spenso::dind(spenso::find(0))))",
         ] {
             let square = format!("{slot}^2");
             for graph in [
@@ -1052,6 +1064,16 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    /// The dimension has no number: an error, and no panic.
+    #[test]
+    fn evaluate_gives_an_error_for_a_symbol_without_a_number() {
+        for place in ["num", "projector", "overall_factor"] {
+            let graph = format!("{RING} {place}=\"gammalooprs::dim\";");
+            let error = format!("{:#}", vacuum_result(&graph, true).unwrap_err());
+            assert!(error.contains("variable dim is not"), "{graph}: {error}");
+        }
     }
 
     #[test]
