@@ -67,6 +67,33 @@ fn parse_expression(
     })
 }
 
+/// The expression with `conj(x)` in the place of the UFO helper `complexconjugate(x)`, if it has the
+/// helper. A parameter of this name in an earlier model customizes the symbol too. Version 2 does not
+/// depend on that.
+fn lower_conjugate(expression: &Atom, is_first_version: bool) -> Option<Atom> {
+    let helper = Symbol::get_symbol(NamespacedSymbol::parse("UFO::complexconjugate"))?;
+    let is_customized = || {
+        helper.has_attributes()
+            || !helper.get_aliases().is_empty()
+            || !matches!(helper.get_data(), UserData::None)
+            || !helper.is_exportable()
+            // Static displays are process-local customisations that
+            // `is_exportable` deliberately ignores.
+            || helper.get_display().is_some()
+    };
+    if !expression.contains_symbol(helper) || is_first_version && is_customized() {
+        return None;
+    }
+    Some(expression.replace_map_bottom_up(|atom, _, out| {
+        if let AtomView::Fun(function) = atom
+            && function.get_symbol() == helper
+            && function.get_nargs() == 1
+        {
+            **out = Symbol::CONJ.call(function.iter().next().expect("checked conjugation arity"));
+        }
+    }))
+}
+
 /// Export an expression in the UFO interchange syntax.
 ///
 /// Model symbols use Symbolica's `UFO` namespace, which is implicit at the
@@ -1184,63 +1211,37 @@ impl Model {
                 }
             })?;
         }
+        // Match the UFO importer's standard helper lowering. In version 1, explicit model functions
+        // and customized symbol definitions keep their own semantics, and only scalar data are
+        // lowered. In version 2, a function of this name is always the helper, in every expression.
+        let is_first_version = definition.schema_version == FIRST_VERSION;
+        let declared_conjugate = definition.functions.iter().any(|function| {
+            matches!(
+                function.name.as_str(),
+                "complexconjugate" | "UFO::complexconjugate"
+            )
+        });
         // The names of a file of version 2 are checked as they were parsed: at a parameter that is
         // zero, `1+M*typo` loses one.
-        let is_first_version = definition.schema_version == FIRST_VERSION;
         let parsed = RefCell::new(Vec::new());
         let parse = |kind, name: &str, field: &'static str, source: &str| {
-            let expression = parse_expression(kind, name, field, source)?;
-            if !is_first_version {
-                let mut parsed = parsed.borrow_mut();
-                parsed.push((kind, name.to_owned(), field, expression.clone()));
+            let read = parse_expression(kind, name, field, source)?;
+            let is_scalar = matches!(kind, EntityKind::Parameter | EntityKind::Coupling);
+            if is_first_version && (declared_conjugate || !is_scalar) {
+                return Ok::<_, ModelError>(read);
             }
-            Ok::<_, ModelError>(expression)
+            let lowered = lower_conjugate(&read, is_first_version);
+            if !is_first_version {
+                parsed.borrow_mut().push(names::Parsed {
+                    kind,
+                    name: name.to_owned(),
+                    field,
+                    lowered: lowered.clone(),
+                    read: read.clone(),
+                });
+            }
+            Ok(lowered.unwrap_or(read))
         };
-        // Match the UFO importer's standard helper lowering for scalar data.
-        // In version 1, explicit model functions and customized symbol definitions
-        // keep their own semantics. In version 2, a function of this name is always
-        // the helper. Tensor/form-factor expressions are outside this boundary.
-        let declared_conjugate = is_first_version
-            && definition.functions.iter().any(|function| {
-                matches!(
-                    function.name.as_str(),
-                    "complexconjugate" | "UFO::complexconjugate"
-                )
-            });
-        let parse_scalar =
-            |kind, name: &str, field: &'static str, source: &str| -> Result<Atom, ModelError> {
-                let expression = parse(kind, name, field, source)?;
-                if declared_conjugate {
-                    return Ok(expression);
-                }
-                let Some(helper) =
-                    Symbol::get_symbol(NamespacedSymbol::parse("UFO::complexconjugate"))
-                else {
-                    return Ok(expression);
-                };
-                // A parameter of this name in an earlier model customizes the symbol too. Version 2
-                // does not depend on that.
-                if is_first_version
-                    && (helper.has_attributes()
-                        || !helper.get_aliases().is_empty()
-                        || !matches!(helper.get_data(), UserData::None)
-                        || !helper.is_exportable()
-                        // Static displays are process-local customisations that
-                        // `is_exportable` deliberately ignores.
-                        || helper.get_display().is_some())
-                {
-                    return Ok(expression);
-                }
-                Ok(expression.replace_map_bottom_up(|atom, _, out| {
-                    if let AtomView::Fun(function) = atom
-                        && function.get_symbol() == helper
-                        && function.get_nargs() == 1
-                    {
-                        **out = Symbol::CONJ
-                            .call(function.iter().next().expect("checked conjugation arity"));
-                    }
-                }))
-            };
         let orders = definition
             .orders
             .into_iter()
@@ -1270,7 +1271,7 @@ impl Model {
                         .expression
                         .as_deref()
                         .map(|expression| {
-                            parse_scalar(
+                            parse(
                                 EntityKind::Parameter,
                                 &parameter.name,
                                 "expression",
@@ -1436,7 +1437,7 @@ impl Model {
             .map(|coupling| {
                 Ok(Coupling {
                     name: coupling.name.clone(),
-                    expression: parse_scalar(
+                    expression: parse(
                         EntityKind::Coupling,
                         &coupling.name,
                         "expression",
@@ -1727,7 +1728,8 @@ impl Model {
 
     /// Load a validated native model, lowering the standard unary
     /// `UFO::complexconjugate` helper in parameter and coupling expressions to
-    /// builtin conjugation. In version 1, declared functions and customized symbols are retained.
+    /// builtin conjugation. In version 1, declared functions and customized symbols are retained. In
+    /// version 2, the helper is lowered in every expression, declared or not.
     ///
     /// The file may name the version of its format with `"schema_version"`. Versions 1 and 2 are
     /// read, and a file without the key has version 1. The model keeps its version, and
