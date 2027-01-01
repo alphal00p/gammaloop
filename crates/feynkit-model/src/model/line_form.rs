@@ -9,7 +9,7 @@ use symbolica::{
     symbol,
 };
 
-use super::{Model, Parameter, Particle, Propagator, export_expression, standard_denominator};
+use super::{Model, Particle, Propagator, export_expression, standard_denominator};
 use crate::ModelError;
 
 /// The form of the denominator that a model file gives the line of a particle, see [`Model::line_form`].
@@ -37,9 +37,9 @@ use crate::ModelError;
 pub enum LineForm {
     /// `P^2 - M^2` with the mass of the particle, [`Particle::symbolic_mass`].
     Mass,
-    /// `P^2 - M^2 + i*M*Gamma` with the mass and the width of the particle. Only a width that is exactly zero
-    /// ([`Parameter::is_zero`]) gives [`LineForm::Mass`]. One whose value is zero counts here, also if its definition
-    /// makes it zero, as `2*ZERO` does: a parameter card can give it another value.
+    /// `P^2 - M^2 + i*M*Gamma` with the mass and the width of the particle. The width term vanishes if the mass
+    /// or the width is exactly zero ([`crate::Parameter::is_zero`]). A width that can be changed counts, even if its
+    /// definition gives zero.
     MassAndWidth {
         /// The name of the propagator.
         propagator: String,
@@ -107,28 +107,25 @@ impl Model {
     ) -> Result<LineForm, ModelError> {
         let mass = particle.symbolic_mass(self);
         let width = particle.symbolic_width(self);
-        let own = propagator
-            .denominator
-            .replace_map(|part, _, out| match part {
-                // exactly zero, as in `mass` and `width`
-                AtomView::Var(name)
-                    if (name.get_symbol().get_name().strip_prefix("UFO::"))
-                        .is_some_and(|name| self.parameter(name).is_ok_and(Parameter::is_zero)) =>
-                {
-                    **out = Atom::Zero;
+        let mut own = propagator.denominator.replace_map(|part, _, out| {
+            if let AtomView::Fun(function) = part
+                && function.get_nargs() == 1
+                && is_own_line(function.get(0))
+            {
+                // By name: a symbol made here would keep a later parameter of this name from its label.
+                match function.get_symbol().get_name() {
+                    "UFO::Mass" if !self.declares_function("Mass") => **out = mass.clone(),
+                    "UFO::Width" if !self.declares_function("Width") => **out = width.clone(),
+                    _ => {}
                 }
-                AtomView::Fun(function)
-                    if function.get_nargs() == 1 && is_own_line(function.get(0)) =>
-                {
-                    // By name: a symbol made here would keep a later parameter of this name from its label.
-                    match function.get_symbol().get_name() {
-                        "UFO::Mass" if !self.declares_function("Mass") => **out = mass.clone(),
-                        "UFO::Width" if !self.declares_function("Width") => **out = width.clone(),
-                        _ => {}
-                    }
-                }
-                _ => {}
-            });
+            }
+        });
+        // The name of a mass that is exactly zero is gone from the denominators of the model.
+        if self.parameter_by_id(particle.width)?.is_zero() {
+            own = own
+                .replace(self.parameter_symbol(particle.width)?)
+                .with(Atom::Zero);
+        }
         let squared_mass = mass.pow(2);
         let has = |squared: &Atom| same_denominator(&own, &standard_denominator(squared));
         if has(&squared_mass) {

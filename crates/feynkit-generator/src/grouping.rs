@@ -11536,6 +11536,7 @@ mod tests {
             let mut changed = model.clone();
             let card = ParameterCard::from_json(r#"{"Z": [1.0, 0.0]}"#).unwrap();
             changed.apply_parameter_card(&card).unwrap();
+            assert_eq!(changed.parameter("Z").unwrap().value.unwrap().re, 1.0);
             for model in [model, changed].map(Arc::new) {
                 for order in [[25, 35], [35, 25]] {
                     let diagrams = order.map(|pdg| {

@@ -341,12 +341,12 @@ fn a_width_counts_unless_it_is_exactly_zero() {
     }
 }
 
-/// Any parameter that is exactly zero can stand in a denominator.
+/// Another parameter in a denominator is compared by its name, also if it is exactly zero.
 #[test]
-fn another_parameter_counts_unless_it_is_exactly_zero() {
-    for (value, is_mass) in [("0", true), ("2*ZERO", false)] {
+fn another_parameter_in_a_denominator_counts() {
+    for value in ["0", "2*ZERO"] {
         let model = phi4(|file| define(file, &[("x", value)], "P(1)^2-mass^2-x*mass^2"));
-        assert_eq!(form(&model) == LineForm::Mass, is_mass, "{value}");
+        assert!(matches!(form(&model), LineForm::Other { .. }), "{value}");
     }
 }
 
@@ -401,6 +401,7 @@ fn a_definition_does_not_make_a_mass_or_a_width_exactly_zero() {
             );
             let card = ParameterCard::from_json(r#"{"w": [1.0, 0.0]}"#).unwrap();
             model.apply_parameter_card(&card).unwrap();
+            assert_eq!(model.parameter("w").unwrap().value.unwrap().re, 1.0);
             assert_eq!(form(&model), found, "{definition}, {denominator}");
         }
     }
