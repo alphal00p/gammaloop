@@ -1969,8 +1969,8 @@ pub trait FeynmanDiagramRulesExt {
 
     /// The numerator fragments and the projector that [`Self::apply_feynman_rules`] would
     /// not rebuild: those that differ from the model's rules, the fragments of vertices
-    /// without an interaction and of edges whose mass override the model's propagator
-    /// refuses, which no rule fills. These are the factors a short export,
+    /// without an interaction and of edges whose mass override or propagator numerator is
+    /// refused, which no rule fills. These are the factors a short export,
     /// [`FeynmanDiagram::to_compact_dot_graph`], must write. The explicit edges whose
     /// numerator reading would complete with the colour identity state their interface.
     ///

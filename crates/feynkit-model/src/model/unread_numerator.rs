@@ -19,13 +19,14 @@ pub struct UnreadNumerator {
 impl Model {
     /// A part of the numerator of the line of `particle` that is not read, if there is one:
     ///
-    /// - `Mass(id)`, `Width(id)` and `OverMass2(id)`, unless the model file declares a function with this name: nothing
-    ///   puts in the mass or the width of the particle, so they would stay as functions, with one name for all
-    ///   particles. Write the name of the parameter.
+    /// - `Mass`, `Width` and `OverMass2` with any argument, such as `Mass(id)`: nothing puts in the mass or the width of
+    ///   the particle, so they would stay as functions, with one name for all particles. Write the name of the
+    ///   parameter. If the model file declares a function or a form factor with this name, such a call is admitted and
+    ///   stays symbolic.
     /// - `P(mu,k)` and `PSlash(i,j,k)`: `k` is the leg of a vertex, and a propagator has none. Write `P(mu)` and
     ///   `PSlash(i,j)` for the momentum of the line.
-    /// - `P` without an index, as in `P^2` or `Slash(P)`: nothing puts in the momentum, and a parameter cannot be meant
-    ///   by this name in a propagator. Write `P(mu)*P(mu)` and `PSlash(i,j)`.
+    /// - `P` without an index, as in `P^2` or `Slash(P)`: it is not the momentum with an index that the program needs,
+    ///   and a parameter cannot be meant by this name in a propagator. Write `P(mu)*P(mu)` and `PSlash(i,j)`.
     ///
     /// The line has the propagator of `particle` or the one of its antiparticle ([`Model::particle_propagator`]). A
     /// model with such a propagator can be loaded; the diagram generator refuses to write the numerator of the line.

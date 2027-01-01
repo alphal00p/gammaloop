@@ -83,7 +83,8 @@ fn a_numerator_with_the_momentum_and_the_parameters_is_read() {
     assert_eq!(unread(&Model::from_json(&bare.to_string()).unwrap()), None);
 }
 
-/// A function or a form factor of the model file is calculated, also if it has a name that UFO gives to the line.
+/// A call of a function or a form factor that the model file declares is admitted and stays symbolic, also if it has a
+/// name that UFO gives to the line.
 #[test]
 fn a_declared_function_is_read_in_the_numerator_of_a_propagator() {
     let numerator = "PSlash(2,1)+(Mass(Me)+Width(Me)+OverMass2(Me))*Identity(2,1)";
