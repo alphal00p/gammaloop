@@ -244,6 +244,21 @@ pub(crate) fn extract_t_derivatives_complex<T: FloatLike>(
     result
 }
 
+/// The dual number `f(t)` times `(t - t_0)^power`, for duals in `t` alone around `t_0`.
+pub(crate) fn times_power_of_t<T: FloatLike>(
+    dual: &HyperDual<Complex<F<T>>>,
+    power: usize,
+) -> HyperDual<Complex<F<T>>> {
+    let zero = Complex::new_re(dual.values[0].re.zero());
+    let mut result = dual.clone();
+    for (order, value) in result.values.iter_mut().enumerate() {
+        *value = order
+            .checked_sub(power)
+            .map_or_else(|| zero.clone(), |lower| dual.values[lower].clone());
+    }
+    result
+}
+
 // this function assumes that the HyperDual has the correct shape for t-derivatives
 pub(crate) fn extract_t_derivatives<T: FloatLike>(dual: HyperDual<F<T>>) -> Vec<F<T>> {
     let mut result = Vec::with_capacity(dual.values.len());

@@ -66,6 +66,8 @@ pub(crate) struct Compiled {
     inputs: Vec<(u32, u32)>,
     checks: Vec<Check>,
     out: u32,
+    /// slots of further results
+    parts: Vec<u32>,
     pub(crate) input_count: usize,
     roots: usize,
     pub(crate) origins: Vec<String>,
@@ -123,7 +125,8 @@ pub(crate) fn dependencies(tape: &Tape, mut stack: Vec<u32>) -> (Vec<bool>, Vec<
 }
 
 impl Compiled {
-    pub(crate) fn new(tape: &Tape, out: u32) -> Self {
+    /// Program for the node `out` and the nodes `parts`, see [`Machine::parts`].
+    pub(crate) fn new(tape: &Tape, out: u32, parts: &[u32]) -> Self {
         let n = tape.nodes.len();
         let is_zero = |i: u32| {
             let node = tape.nodes[i as usize];
@@ -131,7 +134,8 @@ impl Compiled {
         };
         // Everything the result or a comparison depends on.
         let guarded = tape.guards.iter().flat_map(|g| [g.a, g.b]);
-        let (needed, _) = dependencies(tape, std::iter::once(out).chain(guarded).collect());
+        let results = || std::iter::once(out).chain(parts.iter().copied());
+        let (needed, _) = dependencies(tape, results().chain(guarded).collect());
         // Order of execution. The body of a root search is kept together at the place of its solution.
         let mut body_of = vec![u32::MAX; n];
         for (k, r) in tape.roots.iter().enumerate() {
@@ -192,7 +196,7 @@ impl Compiled {
                 }
             }
         }
-        last[out as usize] = FOREVER;
+        results().for_each(|i| last[i as usize] = FOREVER);
         for g in &tape.guards {
             last[g.a as usize] = FOREVER;
             last[g.b as usize] = FOREVER;
@@ -315,6 +319,7 @@ impl Compiled {
             inputs,
             checks,
             out: slot[out as usize],
+            parts: parts.iter().map(|i| slot[*i as usize]).collect(),
             input_count: tape.input_count,
             roots,
             origins: tape.guard_origins.clone(),
@@ -392,6 +397,15 @@ unsafe fn run_code(cells: *mut Cell, code: &[Ins]) {
 }
 
 impl Machine {
+    /// The further results of the last binary64 run for one point.
+    pub(crate) fn parts<'a>(&'a self, program: &'a Compiled, lane: usize) -> impl Iterator<Item = f64> + 'a {
+        program.parts.iter().map(move |slot| self.cells[*slot as usize].0[lane])
+    }
+    /// The further results of the last double-double run for one point.
+    pub(crate) fn precise_parts<'a>(&'a self, program: &'a Compiled, lane: usize) -> impl Iterator<Item = Dd> + 'a {
+        program.parts.iter().map(move |slot| self.wide[*slot as usize].lane(lane))
+    }
+
     /// Largest root residual that is accepted, relative to nothing: the energies are in GeV.
     const RESIDUAL: f64 = 1.0e-11;
 

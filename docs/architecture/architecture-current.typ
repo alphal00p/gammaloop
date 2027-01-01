@@ -1851,6 +1851,7 @@ identifiers such as:
 - `ThresholdCounterterm { subset_index }`
 - `AmplitudeThresholdCounterterm { esurface_id, overlap_group }`
 - `AmplitudeThresholdCountertermVariant { variant_id, esurface_id, overlap_group }`
+- `ObservableDerivative { order }`
 
 Counterterm weights are stored with the sign with which they contribute
 to the final event weight. Cross-section events use
@@ -1860,8 +1861,18 @@ therefore reconstructed as:
 
 `(Original + sum(the event's counterterm entries)) * FullMultiplicativeFactor`.
 
-This is populated only when
+Apart from `ObservableDerivative`, this is populated only when
 `settings.general.store_additional_weights_in_event = true`.
+
+In a cut with a repeated propagator, the local-unitarity residue is a derivative
+in the scale `t` of the loop momenta, and it also acts on the observable. Every
+generated event of such a cut therefore carries `ObservableDerivative { order }`
+for `order = 1, 2, ...`: the same residue with the additional factor
+`((t - t*) / t*)^order`, including threshold counterterms and all normalization
+factors. A smooth observable contributes its value times the event weight plus,
+for every order, this weight times its Taylor coefficient under a common scaling
+of all outgoing spatial momenta. These entries are not part of the event weight,
+and the standard histograms do not use them.
 
 Sample evaluation leaves the outer sampler weight unapplied. Explicit observable
 accumulation receives it as a coefficient; native integration event-list export

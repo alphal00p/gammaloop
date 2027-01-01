@@ -1276,6 +1276,9 @@ fn additional_weight_key_label(key: AdditionalWeightKey) -> Option<String> {
     match key {
         AdditionalWeightKey::FullMultiplicativeFactor => None,
         AdditionalWeightKey::Original => Some("original".to_string()),
+        AdditionalWeightKey::ObservableDerivative { order } => {
+            Some(format!("observable_derivative_{order}"))
+        }
         AdditionalWeightKey::ThresholdCounterterm { subset_index } => {
             Some(format!("threshold_counterterm_{subset_index}"))
         }

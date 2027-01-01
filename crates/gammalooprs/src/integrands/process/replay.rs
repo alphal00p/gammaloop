@@ -5,6 +5,7 @@
 //! the same outcome.
 pub(crate) mod center;
 pub(crate) mod machine;
+pub mod observables;
 pub mod production;
 pub mod sampler;
 
@@ -104,7 +105,7 @@ pub fn evaluate(
                     counters.recorded += 1;
                     let reason = match record(integrand, model, &input) {
                         Ok(tape) if tape.signature == signature => {
-                            compiled = Some(Arc::new(Compiled::new(&tape.tape, tape.re)));
+                            compiled = Some(Arc::new(Compiled::new(&tape.tape, tape.re, &[])));
                             break;
                         }
                         Ok(_) => "the signature changed".to_string(),

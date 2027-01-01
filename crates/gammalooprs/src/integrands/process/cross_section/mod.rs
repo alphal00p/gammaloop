@@ -59,11 +59,11 @@ use crate::subtraction::generate_rstar_t_dependence_evaluator;
 use crate::subtraction::lu_counterterm::{
     CanonicalOverlaps, CanonicalPrecision, LUCTKinematicPoint, LUCounterTerm,
     LUCounterTermEvaluators, LUCountertermEvaluation, LUThresholdHelperEvaluators,
-    LUVariantSubspaces, ProductMode, product_mode,
+    LUVariantSubspaces, ProductMode, observable_derivatives_are_needed, product_mode,
 };
 use crate::utils::hyperdual_utils::{
     DualOrNot, extract_t_derivatives, extract_t_derivatives_complex, shape_from_cut_cff_index,
-    simple_n_deriv_shape,
+    simple_n_deriv_shape, times_power_of_t,
 };
 use crate::utils::newton_solver::{NewtonIterationResult, RadialRootIdentity};
 use crate::utils::serde_utils::SmartSerde;
@@ -811,6 +811,10 @@ struct DeferredCutEvaluation<T: FloatLike> {
     cut_group_id: CutGroupId,
     kinematic_point: LUCTKinematicPoint<T>,
     bare_cut_total: Complex<F<T>>,
+    /// see [`observable_derivatives_are_needed`]
+    derivatives: Vec<Complex<F<T>>>,
+    /// scale `t*` of the cut
+    scale: F<T>,
     threshold_counterterm_weights: Vec<Complex<F<T>>>,
     accepted_event: Option<GenericEvent<T>>,
 }
@@ -3374,8 +3378,29 @@ impl GraphTerm for CrossSectionGraphTerm {
                 continue;
             }
 
-            let accepted_event = prepared_event.buffered_event;
+            let accepted_event = if T::RECORDING {
+                // The recording keeps the events of all cuts, for any observable.
+                let context = CutEventGenerationContext {
+                    model: context.model,
+                    channel_id: None,
+                };
+                let cut = self.cut_group_data.cut_groups[cut_group_id].cuts[0];
+                Some(self.generate_event_for_cut::<T>(
+                    context,
+                    &solution,
+                    momentum_sample,
+                    cut,
+                    &self.cuts[cut],
+                )?)
+            } else {
+                prepared_event.buffered_event
+            };
             let mut bare_cut_total = Complex::new_re(momentum_sample.zero());
+            let mut derivatives = if observable_derivatives_are_needed::<T>(context.settings) {
+                vec![Complex::new_re(momentum_sample.zero()); max_occurrence - 1]
+            } else {
+                Vec::new()
+            };
             let threshold_counterterm_weights = Vec::with_capacity(max_occurrence);
             let mut kinematic_point = LUCTKinematicPoint::new(momentum_sample.clone());
             // The sampling partition multiplies the fully subtracted graph
@@ -3540,6 +3565,12 @@ impl GraphTerm for CrossSectionGraphTerm {
 
                 debug!("pass 1 result {}", result);
 
+                let powers = match &result {
+                    DualOrNot::Dual(dual) => (1..num_esurfaces.min(derivatives.len() + 1))
+                        .map(|power| extract_t_derivatives_complex(times_power_of_t(dual, power)))
+                        .collect_vec(),
+                    DualOrNot::NonDual(_) => Vec::new(),
+                };
                 let mut params_for_pass_two = vec![];
                 match result {
                     DualOrNot::Dual(dual_result) => {
@@ -3572,6 +3603,18 @@ impl GraphTerm for CrossSectionGraphTerm {
                     &params_for_pass_two,
                     context.evaluation_metadata,
                 );
+                for (derivative, coefficients) in derivatives.iter_mut().zip(powers) {
+                    let coefficients = coefficients
+                        .iter()
+                        .chain(&params_for_pass_two[num_esurfaces..])
+                        .cloned()
+                        .collect_vec();
+                    *derivative += evaluate_evaluator_single(
+                        &mut self.cut_group_data.pass_two_evaluators[num_esurfaces - 1],
+                        &coefficients,
+                        context.evaluation_metadata,
+                    );
+                }
 
                 debug!("pass_two_result: {:+16e}", pass_two_result);
                 //debug!("param builder for cut {}: \n{}", cut, self.param_builder);
@@ -3585,6 +3628,8 @@ impl GraphTerm for CrossSectionGraphTerm {
                 cut_group_id,
                 kinematic_point,
                 bare_cut_total,
+                derivatives,
+                scale: solution.solution.clone(),
                 threshold_counterterm_weights,
                 accepted_event,
             });
@@ -3621,6 +3666,7 @@ impl GraphTerm for CrossSectionGraphTerm {
             )?
         };
 
+        let mut observable_derivatives = Vec::new();
         for deferred in deferred_cut_evaluations {
             let cut_group_id = deferred.cut_group_id;
             let record_threshold_decomposition = deferred.accepted_event.is_some()
@@ -3630,6 +3676,7 @@ impl GraphTerm for CrossSectionGraphTerm {
                 if context.settings.subtraction.disable_threshold_subtraction {
                     LUCountertermEvaluation {
                         total: Complex::new_re(momentum_sample.zero()),
+                        derivatives: Vec::new(),
                         components: record_threshold_decomposition.then(Vec::new),
                     }
                 } else {
@@ -3649,6 +3696,13 @@ impl GraphTerm for CrossSectionGraphTerm {
                         shared_overlaps[cut_group_id].as_ref(),
                     )?
                 };
+            let mut derivatives = deferred.derivatives;
+            for (derivative, counterterm) in derivatives
+                .iter_mut()
+                .zip(&counterterm_evaluation.derivatives)
+            {
+                *derivative += counterterm;
+            }
             let threshold_decomposition = counterterm_evaluation.components.map(|components| {
                 let mut decomposition = GenericThresholdCountertermEventInfo {
                     original: Complex::new_re(momentum_sample.zero()),
@@ -3677,6 +3731,13 @@ impl GraphTerm for CrossSectionGraphTerm {
                         acc + value.clone()
                     });
                 event.weight = deferred.bare_cut_total.clone() + threshold_counterterm_total;
+                // Derivatives with respect to `t / t*`: a common scaling of all outgoing momenta of the event.
+                let mut power = momentum_sample.one();
+                for derivative in &mut derivatives {
+                    power *= &deferred.scale;
+                    *derivative *= Complex::new_re(power.inv());
+                }
+                observable_derivatives.push(derivatives);
 
                 if context.settings.general.store_additional_weights_in_event {
                     event
@@ -3783,9 +3844,10 @@ impl GraphTerm for CrossSectionGraphTerm {
 
         let final_result = all_cut_result * flux_factor.clone();
 
-        if context.settings.should_buffer_generated_events() {
+        if context.settings.should_buffer_generated_events() || T::RECORDING {
             let flux_factor = Complex::new_re(flux_factor);
-            for event in accepted_event_group.iter_mut() {
+            for (event, derivatives) in accepted_event_group.iter_mut().zip(observable_derivatives)
+            {
                 event.apply_multiplicative_factor(&flux_factor);
                 if !event.additional_weights.weights.is_empty() {
                     event.additional_weights.weights.insert(
@@ -3793,6 +3855,14 @@ impl GraphTerm for CrossSectionGraphTerm {
                         flux_factor.clone(),
                     );
                 }
+                for (order, derivative) in (1..).zip(derivatives) {
+                    let key = AdditionalWeightKey::ObservableDerivative { order };
+                    event
+                        .additional_weights
+                        .weights
+                        .insert(key, derivative * &flux_factor);
+                }
+                T::record_event(event);
             }
 
             if !accepted_event_group.is_empty() {

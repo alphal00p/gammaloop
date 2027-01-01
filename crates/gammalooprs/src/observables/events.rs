@@ -35,6 +35,12 @@ pub type EventGroupList = GenericEventGroupList<f64>;
 pub enum AdditionalWeightKey {
     FullMultiplicativeFactor,
     Original,
+    /// Weight of the `order`-th Taylor coefficient of an observable under a common scaling of all outgoing momenta:
+    /// the cut has a repeated propagator, and its residue is a derivative of the integrand with the observable. Like the
+    /// weight of the event it contains all factors.
+    ObservableDerivative {
+        order: usize,
+    },
     ThresholdCounterterm {
         subset_index: usize,
     },
@@ -429,6 +435,11 @@ impl<T: FloatLike> GenericEvent<T> {
     /// boundary. The detailed path is made authoritative so its sum equals the stored event.
     pub(crate) fn apply_multiplicative_factor(&mut self, factor: &Complex<F<T>>) {
         self.weight *= factor;
+        for (key, weight) in &mut self.additional_weights.weights {
+            if matches!(key, AdditionalWeightKey::ObservableDerivative { .. }) {
+                *weight *= factor;
+            }
+        }
         if let Some(decomposition) = &mut self.additional_weights.threshold_counterterms {
             decomposition.apply_multiplicative_factor(factor);
             self.weight = decomposition.total();
@@ -776,6 +787,9 @@ impl fmt::Display for AdditionalWeightKey {
                 write!(f, "full multiplicative factor")
             }
             AdditionalWeightKey::Original => write!(f, "original"),
+            AdditionalWeightKey::ObservableDerivative { order } => {
+                write!(f, "observable_derivative:{order}")
+            }
             AdditionalWeightKey::ThresholdCounterterm { subset_index } => {
                 write!(f, "threshold_counterterm:{subset_index}")
             }

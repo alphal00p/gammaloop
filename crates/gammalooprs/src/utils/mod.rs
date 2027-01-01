@@ -2875,6 +2875,9 @@ pub trait FloatLike:
         f()
     }
 
+    /// Hook of the recording number type `utils::rec::Rec`: keep the event of a cut with its weights as a result.
+    fn record_event(_event: &crate::observables::GenericEvent<Self>) {}
+
     /// Hook of the recording number type `utils::rec::Rec`: store a radial root search as one operation. `None` for
     /// every other type, which then runs its own search. The inner `None` is a failed search; otherwise solution,
     /// value and slope there.

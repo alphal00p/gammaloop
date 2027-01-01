@@ -9,7 +9,8 @@ This is the sum of runs 1 to 4, +3.266e-6 +- 0.027e-6 pb, minus a bias of +0.250
 threshold counterterms cause in 12 graphs, see "Products of counterterms". The value quoted before, +3.229e-6 +- 0.034e-6 pb from
 runs 1 to 3 and the first three graphs of run 4 (GL286, GL302, GL638), still contains the bias.
 
-The distribution in the Higgs momentum is described in `HIGGS.md`.
+Distributions of the Higgs boson: `distributions.typ` describes the general method, with the usual scaling of the loop momenta, and
+`higgs.typ` a second one with a special scaling. The two test each other.
 
 ## Contents
 
@@ -27,8 +28,11 @@ The distribution in the Higgs momentum is described in `HIGGS.md`.
 | `data/graph_kinds.json` | loop in a gluon line and kind of two-loop UV counterterm of every graph |
 | `data/channel_lists.tar.xz` | channels before any fit |
 | `reference.json` | value, error and the 8 independent estimates of every graph |
-| `HIGGS.md`, `higgs*.py`, `plan_higgs.py`, `plans/higgs_*.json` | distributions in the Higgs momentum |
-| `data/higgs*.npz`, `data/higgs_lo_nlo.json`, `data/analysis_HwU_tth.f` | their results, the LO and NLO distributions and the MadGraph analysis for them |
+| `distributions.typ`, `distribution*.py`, `observables.py`, `observables.json`, `event_histograms.py`, `plans/distribution_*.json` | distributions with the usual scaling |
+| `data/distributions.npz`, `data/lo_nlo.json` | their results, and the LO and NLO distributions |
+| `check_edges.py`, `check_derivatives.py`, `check_top_pairs.py` | tests of these distributions |
+| `higgs.typ`, `higgs*.py`, `plan_higgs.py`, `plans/higgs_*.json` | distributions in the Higgs momentum with a special scaling |
+| `data/higgs*.npz`, `data/higgs_lo_nlo.json`, `data/analysis_HwU_tth.f` | their results, the LO and NLO distributions, and the MadGraph analysis for both methods |
 | `first_sampler.patch` | turns the sampler of this branch into its first version, which computed about 70 % of the points |
 | `sampler_tool/` | fit, pruning and normalisation test of the sampler files (Rust) |
 
@@ -149,8 +153,8 @@ largest single difference 1.2e-4, in a small channel of GL448).
 - The channel lists come from a Python prototype that reads the thresholds of a generated state. It is not included, so
   the sampler files of another process cannot be made with this folder.
 - The switches `GL55_*`, `GL66_REST` and `GL_LU_SCALE_EXACT` are environment variables of a prototype; `common.py` sets
-  them. Apart from `momentum/flow.rs`, the new code has no unit tests and was not formatted or checked with Clippy as
-  CONTRIBUTING.typ asks. The existing unit tests of `gammalooprs` pass as far as they run without a Symbolica licence.
+  them. Only `momentum/flow.rs` and `replay/observables.rs` have unit tests. The older files of the new code
+  are not formatted, and nothing was checked with Clippy as CONTRIBUTING.typ asks. The existing unit tests of `gammalooprs` pass as far as they run without a Symbolica licence.
 - Next to a gluon of about 1e-6 GeV even double-double values can be wrong by many orders of magnitude. Since January such points are
   recognised by their binary64 value (more than 1e8 times the mean) and evaluated in arbitrary precision at once. The stored runs were
   made before, when only the largest samples were repeated in arbitrary precision. `common.py` refuses a run whose list of largest samples ends before the wrong values do. This happened in run 4 for

@@ -10,6 +10,7 @@
 use super::*;
 use crate::integrands::process::GenericEvaluator;
 use crate::integrands::process::evaluators::block::BlockProgram;
+use crate::observables::AdditionalWeightKey;
 use std::cell::Cell;
 use std::sync::Arc;
 use symbolica::evaluate::ExpressionEvaluator;
@@ -96,6 +97,17 @@ pub(crate) struct Guard {
     pub(crate) ordering: Option<Ordering>,
 }
 
+/// The event of one cut: every operand is a node of the tape.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EventRecord {
+    pub(crate) cut: usize,
+    pub(crate) pdgs: Vec<isize>,
+    /// energy and spatial momentum of every outgoing particle
+    pub(crate) momenta: Vec<[u32; 4]>,
+    /// weight of the event, then those of `AdditionalWeightKey::ObservableDerivative`
+    pub(crate) weights: Vec<u32>,
+}
+
 #[derive(Default, Clone)]
 pub(crate) struct Tape {
     pub(crate) nodes: Vec<Node>,
@@ -107,6 +119,8 @@ pub(crate) struct Tape {
     /// `[condition, value, other]`: `value` where the condition is positive
     pub(crate) selects: Vec<[u32; 3]>,
     pub(crate) input_count: usize,
+    /// events of all cuts of the point
+    pub(crate) events: Vec<EventRecord>,
     seen: ahash::HashMap<Node, u32>,
     constant_nodes: ahash::HashMap<u64, u32>,
     call_nodes: ahash::HashMap<(usize, Vec<(u32, u32)>), usize>,
@@ -762,6 +776,21 @@ impl FloatLike for Rec {
             tape.push(Node { op: Op::Select, a: index as u32, b: 0 }, v)
         });
         F(Self { v, id: id.unwrap_or(CONST) })
+    }
+    fn record_event(event: &crate::observables::GenericEvent<Self>) {
+        with_tape(|tape| {
+            let outgoing = &event.kinematic_configuration.1;
+            let momenta = outgoing
+                .iter()
+                .map(|p| [&p.temporal.value, &p.spatial.px, &p.spatial.py, &p.spatial.pz].map(|x| tape.operand(x.0)))
+                .collect();
+            let derivatives = event.additional_weights.weights.iter().filter_map(|(key, weight)| {
+                matches!(key, AdditionalWeightKey::ObservableDerivative { .. }).then_some(weight)
+            });
+            let weights = std::iter::once(&event.weight).chain(derivatives).map(|w| tape.operand(w.re.0)).collect();
+            let pdgs = event.cut_info.particle_pdgs.1.to_vec();
+            tape.events.push(EventRecord { cut: event.cut_info.cut_id, pdgs, momenta, weights });
+        });
     }
     fn record_root(
         guess: &F<Self>,

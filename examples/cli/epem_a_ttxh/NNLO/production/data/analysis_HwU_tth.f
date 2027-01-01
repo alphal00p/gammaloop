@@ -50,6 +50,17 @@ c part, size with the weight P2 of cos theta, and cos theta
       call HwU_book(8,'H p P2 Born     ',72,0d0,180d0)
       call HwU_book(9,'H cos           ',40,-1d0,1d0)
       call HwU_book(10,'H cos Born      ',40,-1d0,1d0)
+c the same for the top, and the masses of the pairs t tbar and t H
+      call HwU_book(11,'t p             ',76,0d0,190d0)
+      call HwU_book(12,'t p Born        ',76,0d0,190d0)
+      call HwU_book(13,'t pt            ',76,0d0,190d0)
+      call HwU_book(14,'t pt Born       ',76,0d0,190d0)
+      call HwU_book(15,'t cos           ',40,-1d0,1d0)
+      call HwU_book(16,'t cos Born      ',40,-1d0,1d0)
+      call HwU_book(17,'m ttx           ',52,345d0,475d0)
+      call HwU_book(18,'m ttx Born      ',52,345d0,475d0)
+      call HwU_book(19,'m tH            ',54,295d0,430d0)
+      call HwU_book(20,'m tH Born       ',54,295d0,430d0)
       return
       end
 
@@ -113,8 +124,8 @@ c them separately might lead to larger than expected statistical
 c fluctuations).
       integer ibody
 c local variable
-      double precision var,ph,pt,co,wp(1000)
-      integer i,j
+      double precision var,ph,pt,co,wp(1000),pair(0:3,2),v(5)
+      integer i,j,k
 c
 c Fill the histograms here using a call to the HwU_fill()
 c subroutine. The first argument is the histogram label, the second is
@@ -146,6 +157,33 @@ c only fill the total rate for the Born when ibody=3
             call HwU_fill(10,co,wgts)
           endif
         endif
+      enddo
+c top, t tbar and t H
+      do k=1,2
+        do j=0,3
+          pair(j,k)=0d0
+        enddo
+      enddo
+      do i=1,nexternal
+        if (istatus(i).eq.1) then
+          do j=0,3
+            if (iabs(ipdg(i)).eq.6) pair(j,1)=pair(j,1)+p(j,i)
+            if (ipdg(i).eq.6.or.ipdg(i).eq.25) pair(j,2)=pair(j,2)+p(j,i)
+          enddo
+          if (ipdg(i).eq.6) then
+            v(2)=dsqrt(p(1,i)**2+p(2,i)**2)
+            v(1)=dsqrt(v(2)**2+p(3,i)**2)
+            v(3)=p(3,i)/v(1)
+          endif
+        endif
+      enddo
+      do k=1,2
+        v(3+k)=dsqrt(max(0d0,pair(0,k)**2-pair(1,k)**2-pair(2,k)**2
+     &        -pair(3,k)**2))
+      enddo
+      do k=1,5
+        call HwU_fill(9+2*k,v(k),wgts)
+        if (ibody.eq.3) call HwU_fill(10+2*k,v(k),wgts)
       enddo
       return
       end

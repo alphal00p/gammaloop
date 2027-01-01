@@ -1,9 +1,10 @@
 """Plan the continuation of finished runs to a smaller error of the sum.
 
-plan_next.py ERROR OUT.json RUN ... [--higgs SEED]
+plan_next.py ERROR OUT.json RUN ... [--restart SEED | --higgs SEED]
 
-With --higgs the plan is for new runs with a fixed Higgs momentum (higgs_path.py). The numbers of points
-come from the spreads in the given runs, and graph number i gets the seed SEED + i.
+With --restart the plan is for new runs with other points. The numbers of points come from the spreads in the
+given runs, and graph number i gets the seed SEED + i. With --higgs these runs keep the Higgs momentum
+fixed (higgs_path.py).
 
 The numbers of points follow from the measured spreads and times of all channels, so that the
 error of the sum is smallest for the CPU time. Where a graph has several independent runs, the one
@@ -91,8 +92,11 @@ def main():
     parser.add_argument("error", type=float, help="wanted error of the sum in pb")
     parser.add_argument("out", type=Path)
     parser.add_argument("runs", nargs="+")
-    parser.add_argument("--higgs", type=int, metavar="SEED")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--restart", type=int, metavar="SEED")
+    group.add_argument("--higgs", type=int, metavar="SEED")
     arguments = parser.parse_args()
+    seed = arguments.restart if arguments.higgs is None else arguments.higgs
     chosen = {
         graph: best(runs.values()) for graph, runs in read_runs(arguments.runs).items()
     }
@@ -101,7 +105,7 @@ def main():
             graph: estimate for graph, estimate in chosen.items() if with_path(estimate)
         }
     costs = {graph: Costs(estimate) for graph, estimate in chosen.items()}
-    if arguments.higgs is not None:
+    if seed is not None:
         for item in costs.values():
             item.have[:] = 0
     total = sum(item.share() for item in costs.values())
@@ -147,13 +151,11 @@ def main():
                 "sizes": [int(size) for size in plan[graph] - present[graph]],
                 "first": [int(size) for size in present[graph]],
             }
-    if arguments.higgs is not None:
+    if seed is not None:
         for number, graph in enumerate(sorted(graphs)):
-            graphs[graph].update(
-                sampler=f"{graphs[graph]['sampler']}_higgs{LIMIT:g}",
-                program="second",
-                seed=arguments.higgs + number,
-            )
+            graphs[graph].update(program="second", seed=seed + number)
+            if arguments.higgs is not None:
+                graphs[graph]["sampler"] += f"_higgs{LIMIT:g}"
             del graphs[graph]["first"]
     arguments.out.write_text(json.dumps({"graphs": graphs}) + "\n")
 

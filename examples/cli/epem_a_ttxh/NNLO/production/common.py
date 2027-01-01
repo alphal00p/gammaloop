@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from higgs_path import AXES, FIRST, fixed_higgs, split_name, switch
+from observables import for_program
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[4]
@@ -186,7 +187,19 @@ def scratch():
     return tempfile.TemporaryDirectory(dir=folder)
 
 
-def run(graph, sampler, version, tasks, seed, threads, top=100, settings=(), **options):
+def run(
+    graph,
+    sampler,
+    version,
+    tasks,
+    seed,
+    threads,
+    top=100,
+    settings=(),
+    observables=None,
+    switches=None,
+    **options,
+):
     """Integrate with recorded evaluations. `settings` are changes to the run card.
 
     `tasks` are lists [channel, scrambling, first point, number of points]. The result holds for
@@ -194,15 +207,21 @@ def run(graph, sampler, version, tasks, seed, threads, top=100, settings=(), **o
     difference of the two copies, undecided start points, double-double evaluations, ordinary
     evaluations, points without value, points with a single evaluation. With a fixed Higgs momentum
     there are also `cells`, the sums of the weights and of their squares in the cells of
-    higgs_path.AXES, as an array [task, cell, 2].
+    higgs_path.AXES, as an array [task, cell, 2]. With `observables` (definitions as in
+    observables.json) the array `histograms` [task, number] holds the numbers of all of them, see
+    observables.py. `switches` are further environment variables of the program.
     """
     path = sampler_file(sampler, graph)
     data = json.loads(path.read_text())
     with scratch() as folder:
         job, output = Path(folder, "job.json"), Path(folder, "out.json")
         cells = Path(folder, "cells.bin")
+        histograms = Path(folder, "histograms.bin")
         if "flow" in data:
             options["histograms"] = {"output": str(cells), "axes": AXES}
+        if observables:
+            options["observables"] = for_program(observables)
+            options["observables_output"] = str(histograms)
         job.write_text(
             json.dumps(
                 {
@@ -225,6 +244,7 @@ def run(graph, sampler, version, tasks, seed, threads, top=100, settings=(), **o
         }
         if "flow" in data:
             environment["GL_LU_FLOW"] = switch(data)
+        environment.update(switches or {})
         point = " ".join(["0.5"] * 12)
         code, log = call(
             version,
@@ -240,6 +260,11 @@ def run(graph, sampler, version, tasks, seed, threads, top=100, settings=(), **o
         if "flow" in data:
             result["cells"] = np.fromfile(cells, "<f8").reshape(
                 len(tasks), FIRST[-1], 2
+            )
+        if observables:
+            result["observables"] = observables
+            result["histograms"] = np.fromfile(histograms, "<f8").reshape(
+                len(tasks), -1
             )
     # The largest samples are repeated in arbitrary precision, in batches of `top`, until a batch
     # needs no correction. If the list ends before that, the sums still contain false values.

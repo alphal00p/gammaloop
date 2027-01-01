@@ -2944,6 +2944,9 @@ fn additional_weight_key_to_string(key: AdditionalWeightKey) -> String {
     match key {
         AdditionalWeightKey::FullMultiplicativeFactor => "full_multiplicative_factor".to_string(),
         AdditionalWeightKey::Original => "original".to_string(),
+        AdditionalWeightKey::ObservableDerivative { order } => {
+            format!("observable_derivative:{order}")
+        }
         AdditionalWeightKey::ThresholdCounterterm { subset_index } => {
             format!("threshold_counterterm:{subset_index}")
         }
@@ -3043,6 +3046,12 @@ fn event_from_py_event(event: &PyEvent) -> Event {
             let key = match weight.key.as_str() {
                 "original" => AdditionalWeightKey::Original,
                 "full_multiplicative_factor" => AdditionalWeightKey::FullMultiplicativeFactor,
+                key if key.starts_with("observable_derivative:") => {
+                    let order = key.trim_start_matches("observable_derivative:");
+                    AdditionalWeightKey::ObservableDerivative {
+                        order: order.parse().unwrap_or_default(),
+                    }
+                }
                 _ if weight.key.starts_with("threshold_counterterm_variant:") => {
                     let mut indices = weight
                         .key

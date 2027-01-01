@@ -148,6 +148,8 @@ impl Inspect {
     /// `GL_BATCH_CUTS` cut ids. `GL_BATCH_KINDS` maps component ids to 3 (local), 4 (local x local),
     /// 5 (integrated x integrated) or 9 (imaginary parts only, not recorded). With `GL_BATCH_PDG` the last four
     /// numbers of a cut are the momentum `E, px, py, pz` of the first outgoing particle with this PDG number.
+    /// `GL_BATCH_EVENTS=file` also writes the events of all points: lines of JSON with the number of the point, the
+    /// particles and weights of its cuts, and the momenta and weights, see `replay::observables::Events`.
     /// Integrals from recorded evaluations (`GL55_PRODUCE=job.json`), see `replay::production`.
     fn run_production(
         &self,
@@ -157,11 +159,12 @@ impl Inspect {
         job: PathBuf,
     ) -> Result<(Option<f64>, Complex<f64>)> {
         use crate::commands::evaluate_samples::with_warmed_integrand;
-        use gammalooprs::integrands::process::{ProcessIntegrand, replay::production};
+        use gammalooprs::integrands::process::{ProcessIntegrand, replay::{observables::Events, production}};
         let threads: usize = std::env::var("GL_BATCH_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
         let job: production::Job = serde_json::from_slice(&fs::read(&job)?)?;
         let name = integrand_name.to_string();
-        let evaluate = |worker: &mut ProcessIntegrand, model: &gammalooprs::model::Model, points: &[f64], arb: bool| -> Result<Vec<f64>> {
+        let events = job.needs_events();
+        let evaluate = |worker: &mut ProcessIntegrand, model: &gammalooprs::model::Model, points: &[f64], arb: bool| -> Result<Vec<(f64, Events)>> {
             let rows = points.len() / 12;
             let view = Array2::from_shape_vec((rows, 12), points.to_vec())?;
             let choice = Array2::<usize>::zeros((rows, 0));
@@ -170,7 +173,7 @@ impl Inspect {
                 integrand_name: Some(name.clone()),
                 use_arb_prec: arb,
                 minimal_output: false,
-                return_generated_events: Some(false),
+                return_generated_events: Some(events),
                 momentum_space: true,
                 points: view.view(),
                 integrator_weights: None,
@@ -179,15 +182,19 @@ impl Inspect {
                 orientations: None,
             }
             .run_warmed(worker, model)?;
-            Ok(result.samples.iter().map(|s| s.evaluation.integrand_result.re.0).collect())
+            let numbers = |s: &gammalooprs::integrands::evaluation::EvaluationResultOutput| {
+                (s.integrand_result.re.0, Events::of_groups(&s.event_groups))
+            };
+            Ok(result.samples.iter().map(|s| numbers(&s.evaluation)).collect())
         };
         // All points at once, one by one if one of them fails.
-        let standard = |worker: &mut ProcessIntegrand, model: &gammalooprs::model::Model, points: &[f64], arb: bool| -> Vec<f64> {
+        let standard = |worker: &mut ProcessIntegrand, model: &gammalooprs::model::Model, points: &[f64], arb: bool| -> Vec<(f64, Events)> {
             evaluate(worker, model, points, arb).unwrap_or_else(|_| {
-                points.chunks_exact(12).map(|k| evaluate(worker, model, k, arb).map_or(f64::NAN, |v| v[0])).collect()
+                let single = |k| evaluate(worker, model, k, arb).map_or((f64::NAN, Events::default()), |mut v| v.swap_remove(0));
+                points.chunks_exact(12).map(single).collect()
             })
         };
-        let result = with_warmed_integrand(state, process_id, integrand_name, Some(false), |integrand, model| {
+        let result = with_warmed_integrand(state, process_id, integrand_name, Some(events), |integrand, model| {
             production::produce(integrand, model, &job, threads, &standard)
         })?;
         fs::write(&job.output, serde_json::to_string(&result)?)?;
@@ -313,7 +320,9 @@ impl Inspect {
         let next = std::sync::atomic::AtomicUsize::new(0);
         let chunk = (rows / (4 * threads.max(1))).clamp(1, 512);
         let results = std::sync::Mutex::new(vec![0.0f64; rows * width]);
-        let events = n_cuts > 0;
+        let event_file = std::env::var_os("GL_BATCH_EVENTS").map(fs::File::create).transpose()?;
+        let event_file = event_file.map(std::io::BufWriter::new).map(std::sync::Mutex::new);
+        let events = n_cuts > 0 || event_file.is_some();
         let name = integrand_name.to_string();
         let use_arb_prec = self.use_arb_prec;
         with_warmed_integrand(state, process_id, integrand_name, Some(events), |integrand, model| {
@@ -322,6 +331,7 @@ impl Inspect {
                 for _ in 0..threads {
                     let mut worker = gammalooprs::integrands::process::evaluators::evaluation_copy(integrand);
                     let (points, selections, next, results, name, kinds) = (&points, &selections, &next, &results, &name, &kinds);
+                    let event_file = event_file.as_ref();
                     let weights = weights.as_deref();
                     handles.push(scope.spawn(move || -> Result<()> {
                         loop {
@@ -331,6 +341,7 @@ impl Inspect {
                             }
                             let end = (start + chunk).min(rows);
                             let mut local = vec![0.0f64; (end - start) * width];
+                            let mut lines = String::new();
                             // Whole chunk at once (block evaluation); single rows only if one of them fails.
                             let evaluate = |worker: &mut _, from: usize, to: usize| -> Result<_> {
                                 let view = Array2::from_shape_vec((to - from, dims), points[from * dims..to * dims].to_vec())?;
@@ -377,6 +388,10 @@ impl Inspect {
                                     record[4] = meta.total_timing.as_secs_f64();
                                     record[5] = meta.evaluator_evaluation_time.as_secs_f64();
                                     record[6] = meta.parameterization_time.as_secs_f64();
+                                }
+                                if event_file.is_some() {
+                                    let events = gammalooprs::integrands::process::replay::observables::Events::of_groups(&evaluation.event_groups);
+                                    lines += &format!("[{row},{}]\n", events.to_json());
                                 }
                                 let mut count = 0.0;
                                 for group in evaluation.event_groups.iter() {
@@ -425,6 +440,9 @@ impl Inspect {
                                 record[7] = count;
                             }
                             results.lock().unwrap()[start * width..end * width].copy_from_slice(&local);
+                            if let Some(file) = event_file {
+                                std::io::Write::write_all(&mut *file.lock().unwrap(), lines.as_bytes())?;
+                            }
                         }
                     }));
                 }

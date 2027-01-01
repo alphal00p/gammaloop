@@ -5,6 +5,7 @@
 //! range of points of one channel in one independent scrambling, so tasks can be added, repeated and extended freely.
 use super::center::MOST;
 use super::machine::{Compiled, Machine};
+use super::observables::{EventLayout, Events, Observable, Scratch};
 use super::sampler::{Sampler, V3, Work};
 use super::*;
 use crate::integrands::process::evaluators::block::LANES;
@@ -99,12 +100,32 @@ pub struct Job {
     /// difference of the copies over the reference, and the arguments (diagnostics)
     #[serde(default)]
     pub probe: Option<String>,
+    /// Evaluate all points in GammaLoop's ordinary way instead of with recordings, also with `GL_PRODUCT`.
+    #[serde(default)]
+    pub ordinary: bool,
+    /// The rows of `collect` also contain the events of all cuts in double-double precision: energy and momentum of every
+    /// particle, then the weights, see `EventRecord`.
+    #[serde(default)]
+    pub collect_events: bool,
     /// compare every accepted point with double-double arithmetic and list the differences
     #[serde(default)]
     pub verify: bool,
     /// distributions in the momentum of the fixed line, see `momentum::flow`
     #[serde(default)]
     pub histograms: Option<Histograms>,
+    /// histograms in observables of all outgoing particles with the usual scaling, see `replay::observables`
+    #[serde(default)]
+    pub observables: Vec<Observable>,
+    /// file for these histograms: for every task and every observable its sums over the points, then the sum and the sum of
+    /// squares of every bin, as binary64 numbers
+    #[serde(default)]
+    pub observables_output: String,
+}
+impl Job {
+    /// Whether the weights of the single cuts are needed.
+    pub fn needs_events(&self) -> bool {
+        self.collect_events || !self.observables.is_empty()
+    }
 }
 
 /// Quantities of the momentum `p` of the fixed line; the beams are along the z axis.
@@ -233,6 +254,8 @@ pub struct Sampled {
 type Layout = Vec<(usize, Vec<usize>, Vec<Option<usize>>)>;
 struct Entry {
     compiled: Compiled,
+    /// where the events of the cuts are in the further results of the program
+    events: Arc<Vec<EventLayout>>,
     externals: Vec<f64>,
     layout: Layout,
     /// typical denominators of the programs and the limits below which a point needs its second copy
@@ -254,13 +277,22 @@ struct Attempts {
 }
 const ATTEMPTS: usize = 12;
 
+/// A point whose second copy has to be evaluated.
+struct Doubtful {
+    sample: Sampled,
+    inputs: Vec<f64>,
+    moved: Vec<f64>,
+    events: Events,
+    /// only a spot check
+    safe: bool,
+}
+
 struct Queue {
     key: Vec<u32>,
     entry: Option<Arc<Entry>>,
     refused: bool,
     waiting: Vec<(Sampled, Vec<f64>, Vec<f64>)>,
-    /// points whose second copy has to be evaluated; the last entry marks spot checks
-    doubtful: Vec<(Sampled, Vec<f64>, Vec<f64>, bool)>,
+    doubtful: Vec<Doubtful>,
     /// points for double-double arithmetic, with the accepted binary64 weight if this is only a comparison
     precise: Vec<(Sampled, Vec<f64>, Option<f64>)>,
 }
@@ -291,7 +323,8 @@ struct Worker<'a> {
     /// points for arbitrary precision, see [`HUGE`]
     huge: Vec<Sampled>,
     sums: Vec<Sums>,
-    top: Vec<Sampled>,
+    /// largest samples, with their events
+    top: Vec<(Sampled, Events)>,
     clock: Clock,
     blocks: usize,
     recorded: usize,
@@ -300,6 +333,8 @@ struct Worker<'a> {
     /// accepted points which double-double arithmetic does not confirm
     false_values: Vec<(Sampled, f64)>,
     collected: Vec<Sampled>,
+    /// events of the collected points
+    collected_events: Vec<Vec<f64>>,
     /// points accepted with one evaluation, and for the spot checks: number, sum, sum of absolute values and largest
     /// difference of the two copies in units of the mean |weight|
     safe: usize,
@@ -307,8 +342,13 @@ struct Worker<'a> {
     probed: Vec<(usize, Vec<f32>)>,
     /// sums and sums of squares of the histograms, one task after the other
     cells: Vec<[f64; 2]>,
-    standard: &'a (dyn Fn(&mut ProcessIntegrand, &Model, &[f64], bool) -> Vec<f64> + Sync),
+    /// the numbers of the observables, one task after the other
+    observed: Vec<f64>,
+    scratch: Scratch,
+    standard: &'a Standard<'a>,
 }
+/// Usual evaluation of points (12 numbers each), in arbitrary precision if the last argument is true: weights and events.
+pub type Standard<'a> = dyn Fn(&mut ProcessIntegrand, &Model, &[f64], bool) -> Vec<(f64, Events)> + Sync + 'a;
 
 fn signature(sampler: &Sampler, work: &Work) -> Vec<u32> {
     // The path of the scaling is different above its limit.
@@ -349,15 +389,15 @@ fn moved(inputs: &[f64]) -> Vec<f64> {
 /// the other point would bias the integral. Such a weight has the usual size, and double-double arithmetic gives it
 /// also for a slightly moved copy and with start points that differ in the last digits. False values come from very soft
 /// gluons, where the right value is smaller by many orders of magnitude; some of them pass the other tests.
+///
+/// The result contains the events of the point if its weight is right.
 fn has_other_start(
     sampler: &Sampler, tapes: &Tapes, sample: &Sampled, other: f64, work: &mut Work, machine: &mut Machine,
-) -> bool {
+) -> Option<Events> {
     if other.abs() < 1e-3 * sample.weight.abs() || sampler.density(&sample.k, work).is_none() {
-        return false;
+        return None;
     }
-    let Some(Some(entry)) = tapes.known.read().unwrap().get(&signature(sampler, work)).cloned() else {
-        return false;
-    };
+    let entry = tapes.known.read().unwrap().get(&signature(sampler, work)).cloned()??;
     let inputs = entry.inputs(&sampler.routed(&sample.k), work);
     let mut starts = inputs.clone();
     for (i, x) in starts[12 + entry.externals.len()..].iter_mut().enumerate() {
@@ -365,7 +405,7 @@ fn has_other_start(
     }
     let values = machine.run_precise(&entry.compiled, &[&inputs, &moved(&inputs), &starts]);
     let same = |x: &f64| (x * sample.factor - sample.weight).abs() <= 1e-3 * sample.weight.abs();
-    values[..3].iter().all(same)
+    values[..3].iter().all(same).then(|| entry.precise_events(machine, 0))
 }
 
 impl Entry {
@@ -389,6 +429,15 @@ impl Entry {
             let _ = self.limits.set(Arc::new(limits.collect()));
             *seen = Vec::new();
         }
+    }
+
+    /// Events of a point after the binary64 run.
+    fn events(&self, machine: &Machine, lane: usize) -> Events {
+        Events { layout: self.events.clone(), numbers: machine.parts(&self.compiled, lane).collect() }
+    }
+    /// Events of a point after the double-double run.
+    fn precise_events(&self, machine: &Machine, lane: usize) -> Events {
+        Events { layout: self.events.clone(), numbers: machine.precise_parts(&self.compiled, lane).map(|x| x.0).collect() }
     }
 
     fn inputs(&self, k: &[V3; 4], work: &Work) -> Vec<f64> {
@@ -499,7 +548,10 @@ impl Worker<'_> {
                 }
             }
         }
-        let entry = Entry { compiled: Compiled::new(&recorded.tape, recorded.re), externals: recorded.externals, layout, seen: Default::default(), limits: Default::default() };
+        let (parts, events) =
+            if self.job.needs_events() { observables::recorded_events(&recorded.tape.events)? } else { Default::default() };
+        let compiled = Compiled::new(&recorded.tape, recorded.re, &parts);
+        let entry = Entry { compiled, events: Arc::new(events), externals: recorded.externals, layout, seen: Default::default(), limits: Default::default() };
         // The recorded point itself must come out the same, with the centers of the recording.
         let inputs = entry.inputs(k, work);
         let theirs = recorded.tape.input_values();
@@ -518,6 +570,13 @@ impl Worker<'_> {
 
     /// Add a point with its density to the queue of its tape.
     fn add(&mut self, sample: Sampled, work: &Work) {
+        if self.job.ordinary {
+            self.pending.push(sample);
+            if self.pending.len() >= 256 {
+                self.finish_pending();
+            }
+            return;
+        }
         let key = signature(self.sampler, work);
         let position = match self.index.get(&key) {
             Some(position) => *position,
@@ -625,27 +684,28 @@ impl Worker<'_> {
         for (l, (mut sample, inputs, moved)) in waiting.into_iter().enumerate() {
             sample.weight = first[l] * sample.factor;
             let large = !(sample.weight.abs() <= self.job.suspicious * self.reference);
+            let events = entry.events(&self.machine, l);
             if large && self.job.probe.is_none() {
                 // needs double-double arithmetic in any case
                 self.sums[sample.task].precise += 1;
                 self.queues[position].precise.push((sample, inputs, None));
             } else if small[l] || !self.sampler.is_moderate(&sample.k) {
-                both.push((sample, inputs, moved, false));
+                both.push(Doubtful { sample, inputs, moved, events, safe: false });
             } else {
                 // Every 32nd of the others is checked as well, for the record.
                 self.safe += 1;
                 if self.safe % 32 == 0 {
-                    both.push((sample, inputs, moved, true));
+                    both.push(Doubtful { sample, inputs, moved, events, safe: true });
                 } else {
                     self.sums[sample.task].single += 1;
-                    self.accept(sample);
+                    self.accept(sample, events);
                     if self.job.verify {
                         self.queues[position].precise.push((sample, inputs, Some(sample.weight)));
                     }
                 }
             }
             if let (Watch::Record(seen), true) = (&watch, self.job.probe.is_some()) {
-                let (sample, _, moved, _) = both.last().unwrap();
+                let Doubtful { sample, moved, .. } = both.last().unwrap();
                 let b = self.machine.run(&entry.compiled, &[moved.as_slice()], true)[0] * sample.factor;
                 let (hardest, softest) = self.sampler.momentum_range(&sample.k);
                 let row = [sample.weight / self.reference, (sample.weight - b) / self.reference, hardest, softest];
@@ -673,19 +733,22 @@ impl Worker<'_> {
         let doubtful = std::mem::take(&mut self.queues[position].doubtful);
         let full = if doubtful.len() >= LANES { doubtful.len() / LANES * LANES } else { doubtful.len() };
         for block in doubtful[..full].chunks(LANES) {
-            let second = self.machine.run(&entry.compiled, &block.iter().map(|x| x.2.as_slice()).collect_vec(), true);
+            let second = self.machine.run(&entry.compiled, &block.iter().map(|x| x.moved.as_slice()).collect_vec(), true);
             self.blocks += 1;
-            for (l, (sample, inputs, _, safe)) in block.iter().enumerate() {
+            for (l, Doubtful { sample, inputs, events, safe, .. }) in block.iter().enumerate() {
                 let (a, b) = (sample.weight, second[l] * sample.factor);
+                let other = entry.events(&self.machine, l);
                 if *safe {
                     let noise = ((a - b) / self.reference).abs();
                     let noise = if noise.is_finite() { noise } else { 1e9 };
                     self.noise = (self.noise.0 + 1, self.noise.1 + (a - b) / self.reference, self.noise.2 + noise, self.noise.3.max(noise));
                 }
                 let allowed = (self.job.tolerance.0 * self.reference).max(self.job.tolerance.1 * a.abs());
-                if (a - b).abs() <= allowed {
+                let moments = |events| observables::first_moments(&self.job.observables, events, sample.factor);
+                let same_moments = moments(events).zip(moments(&other)).all(|(x, y)| (x - y).abs() <= allowed);
+                if (a - b).abs() <= allowed && same_moments {
                     self.sums[sample.task].difference += a - b;
-                    self.accept(*sample);
+                    self.accept(*sample, events.clone());
                     if self.job.verify {
                         self.queues[position].precise.push((*sample, inputs.clone(), Some(a)));
                     }
@@ -707,7 +770,7 @@ impl Worker<'_> {
         let waiting = std::mem::take(&mut queue.precise);
         for block in waiting.chunks(LANES) {
             let values = self.machine.run_precise(&entry.compiled, &block.iter().map(|x| x.1.as_slice()).collect_vec());
-            for ((sample, inputs, accepted), value) in block.iter().zip(values) {
+            for (lane, ((sample, inputs, accepted), value)) in block.iter().zip(values).enumerate() {
                 let mut sample = *sample;
                 let lost = sample.weight.abs() > LOST * self.reference;
                 sample.weight = value * sample.factor;
@@ -722,7 +785,7 @@ impl Worker<'_> {
                     continue;
                 }
                 if sample.weight.abs() <= HUGE * self.reference && !lost {
-                    self.accept(sample);
+                    self.accept(sample, entry.precise_events(&self.machine, lane));
                 } else if sample.weight.is_finite() {
                     self.huge.push(sample);
                 } else {
@@ -742,16 +805,18 @@ impl Worker<'_> {
         let mut work = Work::default();
         for mut sample in std::mem::take(&mut self.huge) {
             let point = flat(&self.sampler.routed(&sample.k));
-            let weight = (self.standard)(&mut self.integrand, self.model, &point, true)[0] * sample.factor;
+            let (value, mut events) = (self.standard)(&mut self.integrand, self.model, &point, true).swap_remove(0);
+            let weight = value * sample.factor;
             self.sums[sample.task].standard += 1;
             if !weight.is_finite() {
                 self.sums[sample.task].lost += 1;
                 continue;
             }
-            if !has_other_start(self.sampler, self.tapes, &sample, weight, &mut work, &mut self.machine) {
-                sample.weight = weight;
+            match has_other_start(self.sampler, self.tapes, &sample, weight, &mut work, &mut self.machine) {
+                Some(own) => events = own,
+                None => sample.weight = weight,
             }
-            self.accept(sample);
+            self.accept(sample, events);
         }
         self.clock.standard += started.elapsed().as_secs_f64();
     }
@@ -765,16 +830,15 @@ impl Worker<'_> {
         let pending = std::mem::take(&mut self.pending);
         let points = pending.iter().flat_map(|s| flat(&self.sampler.routed(&s.k))).collect_vec();
         let values = (self.standard)(&mut self.integrand, self.model, &points, false);
-        for (i, mut sample) in pending.into_iter().enumerate() {
-            let mut value = values[i];
+        for (i, (mut sample, (mut value, mut events))) in pending.into_iter().zip(values).enumerate() {
             if !value.is_finite() {
-                value = (self.standard)(&mut self.integrand, self.model, &points[12 * i..12 * (i + 1)], true)[0];
+                (value, events) = (self.standard)(&mut self.integrand, self.model, &points[12 * i..12 * (i + 1)], true).swap_remove(0);
             }
             let sums = &mut self.sums[sample.task];
             sums.standard += 1;
             if value.is_finite() {
                 sample.weight = value * sample.factor;
-                self.accept(sample);
+                self.accept(sample, events);
             } else {
                 sums.lost += 1;
             }
@@ -782,24 +846,55 @@ impl Worker<'_> {
         self.clock.standard += started.elapsed().as_secs_f64();
     }
 
-    fn accept(&mut self, sample: Sampled) {
+    /// Add a point with its events to all sums.
+    fn accept(&mut self, sample: Sampled, events: Events) {
         self.sums[sample.task].add(sample.weight);
         if let (Some(histograms), Some(p)) = (&self.job.histograms, self.sampler.fixed_momentum(&sample.k)) {
             let n = histograms.len();
             histograms.fill(&mut self.cells[n * sample.task..n * (sample.task + 1)], p, 0.0, sample.weight);
         }
+        if !self.job.observables.is_empty() {
+            let n = self.observed.len() / self.sums.len();
+            let sums = &mut self.observed[n * sample.task..n * (sample.task + 1)];
+            observables::fill(&self.job.observables, &events, sample.factor, 1.0, sums, &mut self.scratch);
+        }
         if self.job.collect.is_some() {
             self.collected.push(sample);
         }
-        self.top.push(sample);
+        self.top.push((sample, events));
         if self.top.len() >= 8 * self.job.top.max(64) {
             self.shorten();
         }
     }
+    /// Evaluate the events of the collected points.
+    fn collect_events(&mut self, work: &mut Work) {
+        let mut groups = HashMap::<Vec<u32>, Vec<(usize, Vec<f64>)>>::new();
+        for (i, sample) in self.collected.iter().enumerate() {
+            if self.sampler.density(&sample.k, work).is_none() {
+                continue;
+            }
+            let key = signature(self.sampler, work);
+            if let Some(Some(entry)) = self.tapes.known.read().unwrap().get(&key) {
+                let inputs = entry.inputs(&self.sampler.routed(&sample.k), work);
+                groups.entry(key).or_default().push((i, inputs));
+            }
+        }
+        self.collected_events = vec![Vec::new(); self.collected.len()];
+        for (key, points) in groups {
+            let Some(Some(entry)) = self.tapes.known.read().unwrap().get(&key).cloned() else { continue };
+            for block in points.chunks(LANES) {
+                self.machine.run_precise(&entry.compiled, &block.iter().map(|x| x.1.as_slice()).collect_vec());
+                for (lane, (i, _)) in block.iter().enumerate() {
+                    self.collected_events[*i] = self.machine.precise_parts(&entry.compiled, lane).map(|x| x.0).collect();
+                }
+            }
+        }
+    }
+
     /// Keep the samples with the largest contributions.
     fn shorten(&mut self) {
         let scales = self.scales;
-        let size = |s: &Sampled| -(s.weight * scales[s.task]).abs();
+        let size = |s: &(Sampled, Events)| -(s.0.weight * scales[s.0.task]).abs();
         let keep = (4 * self.job.top.max(1)).min(self.top.len());
         self.top.sort_unstable_by(|a, b| size(a).total_cmp(&size(b)));
         self.top.truncate(keep);
@@ -820,7 +915,7 @@ pub fn produce(
     model: &Model,
     job: &Job,
     threads: usize,
-    standard: &(dyn Fn(&mut ProcessIntegrand, &Model, &[f64], bool) -> Vec<f64> + Sync),
+    standard: &Standard,
 ) -> Result<serde_json::Value> {
     const CHUNK: u64 = 1024;
     let started = Instant::now();
@@ -828,7 +923,7 @@ pub fn produce(
         return Err(eyre!("only cross sections can be recorded"));
     };
     // The inputs of a recorded evaluation contain the centers of complete solve groups only.
-    if product_mode() != ProductMode::Shared {
+    if product_mode() != ProductMode::Shared && !job.ordinary {
         return Err(eyre!("GL_PRODUCT does not work with recorded evaluations"));
     }
     let energy = cross_section.get_settings().kinematics.e_cm;
@@ -843,6 +938,11 @@ pub fn produce(
     if job.histograms.is_some() && !sampler.has_fixed_line() {
         return Err(eyre!("histograms need a fixed line"));
     }
+    if !job.observables.is_empty() && sampler.has_fixed_line() {
+        return Err(eyre!("observables need the usual scaling"));
+    }
+    job.observables.iter().try_for_each(Observable::validate)?;
+    let observed = job.observables.iter().map(Observable::size).sum::<usize>();
     let cells = job.histograms.as_ref().map_or(0, |h| h.len());
     let chunks: Vec<(usize, u64, u64)> = job
         .tasks
@@ -885,10 +985,13 @@ pub fn produce(
                     refusals: HashMap::new(),
                     false_values: Vec::new(),
                     collected: Vec::new(),
+                    collected_events: Vec::new(),
                     safe: 0,
                     noise: (0, 0.0, 0.0, 0.0),
                     probed: Vec::new(),
                     cells: vec![[0.0; 2]; cells * job.tasks.len()],
+                    observed: vec![0.0; observed * job.tasks.len()],
+                    scratch: Scratch::default(),
                     standard,
                 };
                 let mut work = Work::default();
@@ -925,6 +1028,9 @@ pub fn produce(
                 worker.finish_pending();
                 worker.finish_huge();
                 worker.shorten();
+                if job.collect_events {
+                    worker.collect_events(&mut work);
+                }
                 if let Some(path) = &job.probe {
                     // one thread is enough
                     let width = worker.probed.iter().map(|x| x.1.len()).max().unwrap_or(0);
@@ -933,7 +1039,7 @@ pub fn produce(
                     let _ = std::fs::write(path, bytes).and_then(|_| std::fs::write(format!("{path}.width"), width.to_string()));
                 }
                 let structures = work.memory.iter().fold([0; 3], |s, m| [s[0] + m.solved, s[1] + m.direct, s[2] + m.failed]);
-                results.lock().unwrap().push((worker.sums, worker.top, worker.clock, worker.blocks, worker.recorded, structures, worker.refusals, worker.false_values, worker.collected, worker.noise, worker.cells));
+                results.lock().unwrap().push((worker.sums, worker.top, worker.clock, worker.blocks, worker.recorded, structures, worker.refusals, worker.false_values, (worker.collected, worker.collected_events), worker.noise, (worker.cells, worker.observed)));
             });
         }
     });
@@ -944,14 +1050,20 @@ pub fn produce(
     let mut file = job.collect.as_ref().map(std::fs::File::create).transpose()?;
     let mut noise = (0, 0.0, 0.0, 0.0_f64);
     let mut histograms = vec![[0.0; 2]; cells * job.tasks.len()];
-    for (s, t, c, b, r, m, f, v, samples, d, h) in results.into_inner().unwrap() {
-        histograms.iter_mut().zip(h).for_each(|(a, b)| *a = [a[0] + b[0], a[1] + b[1]]);
+    let mut observables = vec![0.0; observed * job.tasks.len()];
+    for (s, t, c, b, r, m, f, v, (samples, events), d, h) in results.into_inner().unwrap() {
+        histograms.iter_mut().zip(h.0).for_each(|(a, b)| *a = [a[0] + b[0], a[1] + b[1]]);
+        observables.iter_mut().zip(h.1).for_each(|(a, b)| *a += b);
         noise = (noise.0 + d.0, noise.1 + d.1, noise.2 + d.2, noise.3.max(d.3));
         false_values.extend(v);
         if let Some(file) = &mut file {
             let mut bytes = Vec::with_capacity(samples.len() * 120);
-            for s in &samples {
+            let width = events.iter().map(Vec::len).max().unwrap_or(0);
+            for (i, s) in samples.iter().enumerate() {
+                let parts = events.get(i).into_iter().flatten().copied();
+                let missing = width - events.get(i).map_or(0, Vec::len);
                 let row = std::iter::once(s.task as f64).chain(flat(&s.k)).chain([s.factor, s.weight]);
+                let row = row.chain(parts).chain(std::iter::repeat_n(f64::NAN, missing));
                 row.for_each(|x| bytes.extend(x.to_le_bytes()));
             }
             std::io::Write::write_all(file, &bytes)?;
@@ -972,14 +1084,15 @@ pub fn produce(
     }
     // The largest samples again in arbitrary precision; further down the list as long as one of them changes.
     let arb = Instant::now();
-    let size = |s: &Sampled| -(s.weight * scales[s.task]).abs();
+    let size = |s: &(Sampled, Events)| -(s.0.weight * scales[s.0.task]).abs();
     top.sort_unstable_by(|a, b| size(a).total_cmp(&size(b)));
     let (mut checked, mut corrected) = (0, Vec::new());
+    let mut scratch = Scratch::default();
     let (mut work, mut machine, mut other_starts) = (Work::default(), Machine::default(), 0);
     while checked < top.len() && job.top > 0 {
         let batch = checked..(checked + job.top).min(top.len());
         let next = AtomicUsize::new(batch.start);
-        let values = std::sync::Mutex::new(vec![f64::NAN; batch.len()]);
+        let values = std::sync::Mutex::new(vec![(f64::NAN, Events::default()); batch.len()]);
         std::thread::scope(|scope| {
             for _ in 0..threads.min(batch.len()) {
                 let mut copy = evaluators::evaluation_copy(integrand);
@@ -990,28 +1103,37 @@ pub fn produce(
                         if i >= batch.end {
                             break;
                         }
-                        let value = standard(&mut copy, model, &flat(&sampler.routed(&top[i].k)), true)[0];
-                        values.lock().unwrap()[i - batch.start] = value * top[i].factor;
+                        let sample = &top[i].0;
+                        let (value, events) = standard(&mut copy, model, &flat(&sampler.routed(&sample.k)), true).swap_remove(0);
+                        values.lock().unwrap()[i - batch.start] = (value * sample.factor, events);
                     }
                 });
             }
         });
         let before = corrected.len();
-        for (i, w) in batch.clone().zip(values.into_inner().unwrap()) {
-            let differs = w.is_finite() && (w - top[i].weight).abs() > 1e-2 * top[i].weight.abs();
-            if differs && has_other_start(&sampler, &tapes, &top[i], w, &mut work, &mut machine) {
+        for (i, (w, right)) in batch.clone().zip(values.into_inner().unwrap()) {
+            let (sample, events) = &mut top[i];
+            let differs = w.is_finite() && (w - sample.weight).abs() > 1e-2 * sample.weight.abs();
+            if differs && has_other_start(&sampler, &tapes, sample, w, &mut work, &mut machine).is_some() {
                 other_starts += 1;
             } else if differs {
-                let sums = &mut sums[top[i].task];
-                let old = top[i].weight;
+                let sums = &mut sums[sample.task];
+                let old = sample.weight;
                 sums.sum += w - old;
                 sums.square += w * w - old * old;
                 sums.abs += w.abs() - old.abs();
-                if let (Some(h), Some(p)) = (&job.histograms, sampler.fixed_momentum(&top[i].k)) {
-                    h.fill(&mut histograms[cells * top[i].task..cells * (top[i].task + 1)], p, old, w);
+                if let (Some(h), Some(p)) = (&job.histograms, sampler.fixed_momentum(&sample.k)) {
+                    h.fill(&mut histograms[cells * sample.task..cells * (sample.task + 1)], p, old, w);
+                }
+                if observed > 0 {
+                    let sums = &mut observables[observed * sample.task..observed * (sample.task + 1)];
+                    for (events, sign) in [(&*events, -1.0), (&right, 1.0)] {
+                        observables::fill(&job.observables, events, sample.factor, sign, sums, &mut scratch);
+                    }
+                    *events = right;
                 }
                 corrected.push((i, old, w));
-                top[i].weight = w;
+                sample.weight = w;
             }
         }
         checked = batch.end;
@@ -1023,12 +1145,15 @@ pub fn produce(
     if let Some(h) = &job.histograms {
         std::fs::write(&h.output, histograms.iter().flatten().flat_map(|x| x.to_le_bytes()).collect_vec())?;
     }
+    if observed > 0 {
+        std::fs::write(&job.observables_output, observables.iter().flat_map(|x| x.to_le_bytes()).collect_vec())?;
+    }
     let failures = tapes.failures.into_inner().unwrap();
     let known = tapes.known.into_inner().unwrap();
     Ok(serde_json::json!({
         "tasks": job.tasks,
         "sums": sums.iter().map(|s| (s.points, s.sum, s.square, s.abs, s.largest, s.difference, s.uncertain, s.precise, s.standard, s.lost, s.single)).collect_vec(),
-        "top": top.iter().map(|s| (s.task, flat(&s.k), s.factor, s.weight)).collect_vec(),
+        "top": top.iter().map(|(s, _)| (s.task, flat(&s.k), s.factor, s.weight)).collect_vec(),
         "corrected": corrected,
         "other_starts": other_starts,
         "checked": checked,
@@ -1039,6 +1164,7 @@ pub fn produce(
         "refusals": refusals.iter().map(|(k, n)| (n, k.0, &k.1)).sorted_by_key(|x| std::cmp::Reverse(*x.0)).take(12).collect_vec(),
         "false_values": false_values.iter().map(|(s, w)| (s.task, flat(&s.k), s.factor, w, s.weight)).collect_vec(),
         "failures": failures.values().filter(|x| x.failed > 0).map(|x| (x.failed, &x.reason)).collect_vec(),
+        "events": known.values().flatten().next().map(|e| &*e.events),
         "largest_tape": known.values().flatten().map(|e| e.compiled.describe()).max_by_key(|x| x.len()),
         "spot_checks": noise,
         "start_points": structures,

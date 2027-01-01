@@ -1,0 +1,5 @@
+{
+  "higgs_momentum": {"particles": [[25]], "variable": "momentum", "cells": {"low": 0, "high": 180, "intervals": 144}, "splines": {"low": 0, "high": 172.78241, "intervals": 36}, "distance": 10.0, "bins": {"edges": [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 180], "units": 18}, "fit": {"window": 60, "ends": [2, 1], "threshold": true}},
+  "higgs_transverse": {"particles": [[25]], "variable": "transverse", "cells": {"low": 0, "high": 180, "intervals": 72}, "splines": {"low": 0, "high": 172.78241, "intervals": 36}, "distance": 10.0, "bins": {"edges": [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 180], "units": 18}, "fit": {"window": 60, "ends": [1, 2], "threshold": true}},
+  "higgs_cosine": {"particles": [[25]], "variable": "cosine", "cells": {"low": -1, "high": 1, "intervals": 40}, "splines": {"low": -1, "high": 1, "intervals": 12}, "distance": 0.1, "bins": {"edges": [-1.0, -0.8, -0.6, -0.4, -0.2, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0], "units": 6}, "fit": {"window": 2, "ends": [0, 0]}}
+}

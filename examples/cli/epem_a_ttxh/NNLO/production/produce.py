@@ -1,10 +1,11 @@
 """Run a plan: one JSON file per graph in OUT; finished graphs are skipped.
 
 With a fixed Higgs momentum (samplers `first_higgs` and `second_higgs`) there is also a file GLxxx.npz with the
-cells of the distributions, see higgs.py.
+cells of the distributions, see higgs.py. With --observables observables.json this file contains the histograms of
+all observables defined there, see distribution.py.
 
 produce.py plans/run1.json OUT [--graphs GL134,GL638] [--workers 3] [--threads 15]
-           [--setting general.m_uv=100.0]
+           [--setting general.m_uv=100.0] [--observables observables.json]
 
 --setting changes a setting of the run card and can be repeated. The points stay the same, so runs of
 one plan with different settings can be compared point by point, see uv_mass.py and scale.py.
@@ -36,19 +37,22 @@ def tasks_of(entry):
     ]
 
 
-def save_cells(path, tasks, cells):
-    """Sums [task, cell] and sums of squares [channel, cell] in single precision."""
-    channels = np.array(tasks)[:, 0]
-    squares = np.zeros((channels.max() + 1, cells.shape[1]))
-    np.add.at(squares, channels, cells[:, :, 1])
+def save(path, **arrays):
+    """Write arrays in single precision."""
     partial = path.with_suffix(".partial.npz")
-    np.savez_compressed(
-        partial, sums=cells[:, :, 0].astype("<f4"), squares=squares.astype("<f4")
-    )
+    np.savez_compressed(partial, **{k: v.astype("<f4") for k, v in arrays.items()})
     os.replace(partial, path)
 
 
-def produce(graph, entry, out, threads, settings=()):
+def save_cells(path, tasks, cells):
+    """Sums [task, cell] and sums of squares [channel, cell]."""
+    channels = np.array(tasks)[:, 0]
+    squares = np.zeros((channels.max() + 1, cells.shape[1]))
+    np.add.at(squares, channels, cells[:, :, 1])
+    save(path, sums=cells[:, :, 0], squares=squares)
+
+
+def produce(graph, entry, out, threads, settings=(), observables=None):
     result = run(
         graph,
         entry["sampler"],
@@ -57,12 +61,15 @@ def produce(graph, entry, out, threads, settings=()):
         entry["seed"],
         threads,
         settings=settings,
+        observables=observables,
     )
     result["corrected"] = [
         [result["top"][index][0], old, new] for index, old, new in result["corrected"]
     ]
     if "cells" in result:
         save_cells(out / f"{graph}.npz", result["tasks"], result.pop("cells"))
+    if "histograms" in result:
+        save(out / f"{graph}.npz", observables=result.pop("histograms"))
     partial = out / f"{graph}.json.partial"
     partial.write_text(json.dumps(result))
     os.replace(partial, out / f"{graph}.json")
@@ -84,8 +91,12 @@ def main():
     parser.add_argument(
         "--setting", action="append", default=[], help="key=value, for all graphs"
     )
+    parser.add_argument("--observables", type=Path, help="definitions of histograms")
     arguments = parser.parse_args()
     plan = json.loads(arguments.plan.read_text())["graphs"]
+    observables = None
+    if arguments.observables:
+        observables = json.loads(arguments.observables.read_text())
     arguments.out.mkdir(parents=True, exist_ok=True)
     waiting, lock = queue.Queue(), threading.Lock()
     for graph in arguments.graphs.split(",") if arguments.graphs else plan:
@@ -105,6 +116,7 @@ def main():
                     arguments.out,
                     arguments.threads,
                     arguments.setting,
+                    observables,
                 )
             except Exception:  # noqa: BLE001 -- the other graphs go on
                 line = f"{graph} FAILED {traceback.format_exc()[-1500:]}"

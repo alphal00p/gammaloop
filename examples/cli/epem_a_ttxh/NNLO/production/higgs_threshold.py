@@ -37,6 +37,22 @@ def velocity(momentum):
     return np.sqrt(np.maximum(1 - 4 * TOP**2 / mass2, 0))
 
 
+def known_terms(b, constant):
+    """The terms of the NNLO correction divided by LO, with the constant k of the NLO correction."""
+    log = np.log(2 * b)
+    bracket = (
+        constant
+        + CA * (31 / 36 - 11 / 6 * log)
+        + TF * (-5 / 9 + 2 / 3 * log)
+        - beta(2) * LOG
+    )
+    return (
+        A**2 * CF**2 * np.pi**4 / (12 * b**2),
+        A**2 * CF * np.pi**2 / (2 * b) * bracket,
+        -(A**2) * np.pi**2 * np.log(b) * (CF * CA + 2 / 3 * CF**2),
+    )
+
+
 def singular(low, high, reference, order=40):
     """LO, mean velocity and the known terms in pb for one bin."""
     nodes, measure = np.polynomial.legendre.leggauss(order)
@@ -52,19 +68,8 @@ def singular(low, high, reference, order=40):
     nlo = np.array(reference["momentum"]["nlo_on_shell_yukawa"])[bins].sum() / lo
     nlo += 2 * A * (CF - LOG)  # MS-bar Yukawa coupling
     constant = nlo / A - CF * np.pi**2 / 2 * (weight / b).sum() / lo
-    log = np.log(2 * b)
-    bracket = (
-        constant
-        + CA * (31 / 36 - 11 / 6 * log)
-        + TF * (-5 / 9 + 2 / 3 * log)
-        - beta(2) * LOG
-    )
-    terms = (
-        CF**2 * np.pi**4 / (12 * b**2),
-        CF * np.pi**2 / (2 * b) * bracket,
-        -(np.pi**2) * np.log(b) * (CF * CA + 2 / 3 * CF**2),
-    )
-    return lo, lo / (weight / b).sum(), [A**2 * (weight * term).sum() for term in terms]
+    terms = [(weight * term).sum() for term in known_terms(b, constant)]
+    return lo, lo / (weight / b).sum(), terms
 
 
 def main():

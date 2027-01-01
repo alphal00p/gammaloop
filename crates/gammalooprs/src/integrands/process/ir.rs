@@ -793,6 +793,9 @@ fn build_display_only_limit_reports(
 fn display_only_limit_label(key: AdditionalWeightKey) -> String {
     match key {
         AdditionalWeightKey::Original => "original".to_string(),
+        AdditionalWeightKey::ObservableDerivative { order } => {
+            format!("observable_derivative_{order}")
+        }
         AdditionalWeightKey::AmplitudeThresholdCounterterm {
             esurface_id,
             overlap_group,

@@ -81,7 +81,8 @@ use crate::{
         hyperdual_utils::{
             DualOrNot, dualize_dual_t_to_dual_r_t, extract_coefficient_t_duals,
             extract_t_derivatives, extract_t_derivatives_complex, new_constant,
-            shape_from_cut_cff_index, simple_n_deriv_shape, variable_indices_from_cut_cff_index,
+            shape_from_cut_cff_index, simple_n_deriv_shape, times_power_of_t,
+            variable_indices_from_cut_cff_index,
         },
         newton_solver::{NewtonIterationResult, RadialRootIdentity},
     },
@@ -1707,7 +1708,19 @@ type ThresholdMembers<'a, T> = BTreeMap<usize, Vec<(&'a PlannedThreshold, Moment
 
 pub(crate) struct LUCountertermEvaluation<T: FloatLike> {
     pub total: Complex<F<T>>,
+    /// The same sum with a factor `(t - t*)`, `(t - t*)^2`, ... in every residue of a repeated cut, see
+    /// [`observable_derivatives_are_needed`].
+    pub derivatives: Vec<Complex<F<T>>>,
     pub components: Option<Vec<GenericThresholdCountertermComponentWeight<T>>>,
+}
+
+/// Whether the residues of repeated cuts are also needed with powers of `t - t*`.
+///
+/// The residue of a repeated cut is a derivative in the scale `t` of the loop momenta, and an observable `O(t)` inside it is
+/// differentiated as well: the cut contributes `w_0 O(t*) + w_1 O'(t*) + w_2 O''(t*) / 2 + ...`. The coefficient `w_r` is
+/// the residue with the additional factor `(t - t*)^r`. Total cross sections need `w_0` only.
+pub(crate) fn observable_derivatives_are_needed<T: FloatLike>(settings: &RuntimeSettings) -> bool {
+    T::RECORDING || settings.should_buffer_generated_events()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3088,6 +3101,7 @@ impl LUCounterTerm {
         if left_thresholds.is_empty() && right_thresholds.is_empty() {
             return Ok(LUCountertermEvaluation {
                 total: Complex::new_re(kinematic_point.representative_sample().zero()),
+                derivatives: Vec::new(),
                 components: record_components.then(Vec::new),
             });
         }
@@ -3144,6 +3158,7 @@ impl LUCounterTerm {
         let Some(shared) = shared_overlaps else {
             return Ok(LUCountertermEvaluation {
                 total: Complex::new_re(kinematic_point.representative_sample().zero()),
+                derivatives: Vec::new(),
                 components: record_components.then(Vec::new),
             });
         };
@@ -3164,6 +3179,7 @@ impl LUCounterTerm {
         if only_bias && !has_own_centers {
             return Ok(LUCountertermEvaluation {
                 total: Complex::new_re(kinematic_point.representative_sample().zero()),
+                derivatives: Vec::new(),
                 components: record_components.then(Vec::new),
             });
         }
@@ -3301,12 +3317,19 @@ impl LUCounterTerm {
         if radial_root_failed {
             return Ok(LUCountertermEvaluation {
                 total: Complex::new_re(F::from_f64(f64::NAN)),
+                derivatives: Vec::new(),
                 components: None,
             });
         }
 
         let zero = kinematic_point.representative_sample().zero();
         let mut total_result = Complex::new_re(zero.clone());
+        let orders = kinematic_point.lu_cut_parameter_cache.len();
+        let mut derivatives = if observable_derivatives_are_needed::<T>(settings) {
+            vec![Complex::new_re(zero.clone()); orders.saturating_sub(1)]
+        } else {
+            Vec::new()
+        };
         let mut completed_components = record_components.then(Vec::new);
         let threshold_multipliers = self.evaluators[cut_group_id].threshold_multipliers.as_ref();
         if threshold_multipliers.is_some() && variant_subspaces.is_none() {
@@ -3329,11 +3352,13 @@ impl LUCounterTerm {
                 ));
                 return Ok(LUCountertermEvaluation {
                     total: Complex::new_re(F::from_f64(f64::NAN)),
+                    derivatives: Vec::new(),
                     components: None,
                 });
             }
             return Ok(LUCountertermEvaluation {
                 total: total_result,
+                derivatives: Vec::new(),
                 components: completed_components,
             });
         }
@@ -4355,6 +4380,20 @@ impl LUCounterTerm {
                     .as_mut()
                     .expect("detailed pending components require completed storage");
                 for component in pending_components {
+                    if let Some(DualOrNot::Dual(pass_one)) = &component.pass_one {
+                        let multiplier = Complex::new_re(component.effective_multiplier.clone());
+                        for power in 1..=order.min(derivatives.len()) {
+                            let residue = self.evaluators[cut_group_id]
+                                .evaluate_residue_from_esurface(
+                                    cut_group_id,
+                                    order,
+                                    DualOrNot::Dual(times_power_of_t(pass_one, power)),
+                                    cut_esurface,
+                                    evaluation_meta_data,
+                                );
+                            derivatives[power - 1] += residue * &multiplier;
+                        }
+                    }
                     let (weighted, completed) = component.finish(&zero, |pass_one| {
                         self.evaluators[cut_group_id].evaluate_residue_from_esurface(
                             cut_group_id,
@@ -4372,6 +4411,18 @@ impl LUCounterTerm {
                 pass_one_result += right_evaluations;
                 pass_one_result += negate_dual_or_not_complex(cartesian_product_result);
                 let pass_one_result = negate_dual_or_not_complex(pass_one_result);
+                if let DualOrNot::Dual(pass_one) = &pass_one_result {
+                    for power in 1..=order.min(derivatives.len()) {
+                        derivatives[power - 1] += self.evaluators[cut_group_id]
+                            .evaluate_residue_from_esurface(
+                                cut_group_id,
+                                order,
+                                DualOrNot::Dual(times_power_of_t(pass_one, power)),
+                                cut_esurface,
+                                evaluation_meta_data,
+                            );
+                    }
+                }
                 total_result += self.evaluators[cut_group_id].evaluate_residue_from_esurface(
                     cut_group_id,
                     order,
@@ -4384,6 +4435,7 @@ impl LUCounterTerm {
 
         Ok(LUCountertermEvaluation {
             total: total_result,
+            derivatives,
             components: completed_components,
         })
     }
