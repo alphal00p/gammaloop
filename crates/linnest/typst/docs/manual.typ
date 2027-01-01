@@ -139,9 +139,19 @@
   For a single graph, `.first()` extracts the graph object. Separating
   `layout` from `draw` allows several figures to reuse the same positions.
 
-  The Fletcher-inspired `build` syntax accepts Typst content directly,
-  including mathematical labels. An edge with both `source` and `sink`
-  connects two vertices. Omitting one endpoint creates an external half-edge.
+  #_note("Linnest and Fletcher", [
+    #link("https://typst.app/universe/package/fletcher")[Fletcher] lets you set
+    grid coordinates and arrow bends for commutative diagrams and flowcharts.
+    Linnest borrows Fletcher's `node` and `edge` syntax for `graph.build`.
+    You declare the vertices and half-edges, and the Rust plugin computes
+    positions from their connections. Both packages render through
+    #link("https://typst.app/universe/package/cetz")[CeTZ], so you can use
+    them together in one document.
+  ])
+
+  `build` accepts Typst content, including mathematical labels. An edge with
+  both `source` and `sink` connects two vertices. Omitting one endpoint creates
+  an external half-edge.
 
   #example(```typ
   #let g = build({
@@ -2821,23 +2831,11 @@
   v(1fr)
   stack(
     dir: ttb, spacing: 16pt,
-    text(font: art.title-font, size: 72pt, weight: "bold", tracking: -.03em)[Linnest],
+    art.wordmark(art.light, 72pt),
     text(font: art.title-font, size: 22pt, fill: art.slate, art.subtitle),
   )
-  v(1.2fr)
-  align(center, scale(220%, reflow: true, art.network-light))
-  v(.75fr)
-  {
-    set text(size: 11pt, fill: art.slate)
-    grid(
-      columns: (auto,) * 10, column-gutter: (5pt, 1fr) * 5, align: horizon,
-      art.selection, [Subgraph],
-      art.crossing, [Crossing gap],
-      art.parallel, [Parallel edges],
-      art.hull, [Vertex hull],
-      art.open-port-on(white), [External half-edge],
-    )
-  }
+  v(1fr)
+  art.cloud(cover: true)
   v(1fr)
   text(size: 13.5pt)[
     Linnest renders half-edge graphs from DOT or Typst with CeTZ.

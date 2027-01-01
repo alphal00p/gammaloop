@@ -4,7 +4,21 @@ Linnest builds, lays out, and draws half-edge graphs in Typst. It accepts DOT
 or native Typst input and renders diagrams with CeTZ. The bundled WebAssembly
 plugin runs the Rust library [`linnet`](https://crates.io/crates/linnet) inside Typst.
 
-![Linnest graph layout, diagrams, and overlays](docs/showcase.png)
+![Automatic layouts of an expression tree, a build pipeline, a half-edge nest with two eggs and a perched bird, a state machine, and a Feynman diagram](docs/showcase.png)
+
+## Linnest, Fletcher, and CeTZ
+
+[Fletcher](https://typst.app/universe/package/fletcher) lets you place nodes
+on a grid and specify arrow bends directly in commutative diagrams and
+flowcharts. Linnest borrows Fletcher's declarative `node` and `edge` syntax
+for `graph.build`. You describe the topology in Typst or import Graphviz DOT
+with `graph.parse`. The Rust plugin computes the layout.
+
+You can query cycles and spanning forests, select subgraphs, and cut edges
+before drawing. Linnest renders parallel curves, geometric gaps at crossings,
+overlays, and Kurvst patterns. Linnest and Fletcher both draw through
+[CeTZ](https://typst.app/universe/package/cetz), so you can use them together
+in one document.
 
 ## Quickstart
 
@@ -77,6 +91,9 @@ The `layout-algo` argument to `layout` selects the placement algorithm.
 | `"tree"` | Trees and selected spanning forests |
 | `"dot"` | Directed acyclic graphs in ranked layers |
 | `"stable-layered"` | Flowcharts whose input order matters |
+
+For periodic graphs, `overlays.to-annulus` can map a laid-out strip
+conformally onto an annulus.
 
 ## Documentation and examples
 
