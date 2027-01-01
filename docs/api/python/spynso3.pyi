@@ -5645,13 +5645,12 @@ class TensorExpression(Expression):
             is not linear and has no known limit, even if another factor vanishes, for
             a hatted object in a sum that is not expanded, and for another slice of
             the full space than the barred and the hatted one and those within the
-            barred one. Such a place is the base of a power whose exponent is no
-            positive integer, an exponent, or all arguments of one call that are not
-            linear, taken together. It passes only without a Lorentz object, with only
-            scalar products of two full vectors, or with only barred and native
-            objects that have indices in at most one of these two spaces. Reduce
-            chains and traces first. Also raised for dimensions that are not two
-            different single symbols.
+            barred one. A place that is not linear is a power whose exponent is no
+            positive integer, base and exponent together, or all the arguments of one
+            call that are not linear, together. It passes only without a Lorentz object,
+            with only scalar products of two full vectors, or with only barred and
+            native objects that have indices in at most one of these two spaces. Also
+            raised for dimensions that are not two different single symbols.
         """
     def wrap_indices(self, header: Expression, *, dummies_only: builtins.bool = False) -> TensorExpression:
         r"""

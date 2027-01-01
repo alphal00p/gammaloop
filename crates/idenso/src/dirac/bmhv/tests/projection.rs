@@ -682,6 +682,10 @@ fn the_physical_projection_admits_places_with_a_known_limit_only() {
     let letter = |name, space| gamma!(vector(name, space));
     let trace = closed(vec![letter("q", Full), letter("q", Full)]);
     let pair = |left, right, space| component(left, space, "x") * component(right, space, "x");
+    let named = |left, right, space: Representation<Minkowski>| {
+        let port = space.to_symbolic([Atom::var(spaces.full())]);
+        function!(vector_symbol(left), &port) * function!(vector_symbol(right), &port)
+    };
     let (one, n, other) = (Atom::one(), index("n"), component("k", full, "nu"));
     let call = symbol!("bmhv_test::form_factor");
     let tensor = tensor_symbol!("bmhv_test::unresolved");
@@ -713,6 +717,10 @@ fn the_physical_projection_admits_places_with_a_known_limit_only() {
             projector(true),
         ]),
         function!(tensor, vector("q", Full)),
+        ETS.metric_literal(&trace * vector("k", Full), vector("p", Full)),
+        // The same with the name of the full dimension.
+        named("k", "p", four()) * named("k", "p", bar)
+            - named("k", "k", four()) * named("p", "p", bar),
         // These two do not vanish. Their refusal is the price of the rule.
         &q + square("p", Bar),
         trace.clone(),
@@ -747,10 +755,10 @@ fn the_physical_projection_admits_places_with_a_known_limit_only() {
         }
     }
     let squares = |space| function!(call, square("q", space), square("p", space));
-    // A multiple of a vector is a vector.
+    // A multiple of a vector is a vector, also with a scalar product in the factor.
     let multiple = |space| {
-        let product = ETS.metric_literal(vector("k", space) * &n, vector("p", space));
-        function!(call, product)
+        let product = vector("k", space) * &n * square("q", space);
+        function!(call, ETS.metric_literal(product, vector("p", space)))
     };
     for space in [Full, Bar] {
         assert_same(&project(&squares(space)), &native(&squares(Bar)));
@@ -767,6 +775,7 @@ fn the_physical_projection_admits_places_with_a_known_limit_only() {
     let [d, dh] = [spaces.full(), spaces.hat()].map(Atom::var);
     let (mass, scale) = (index("m").pow(2), index("scale").pow(2));
     let momentum = |left, right| ETS.metric_literal(vector(left, Bar), vector(right, Bar));
+    let spelled = |space| function!(SPENSO_TAG.dot, vector("q", space), vector("p", space));
     let numbers = [
         &n + 1,
         &d - 4,
@@ -783,6 +792,7 @@ fn the_physical_projection_admits_places_with_a_known_limit_only() {
             dot("p", "p") + dot("p", "k") * 2 + dot("k", "k") - &mass,
         ),
         (&q - square("p", Full), &native_square - dot("p", "p")),
+        (spelled(Full) - &mass, native(&spelled(Bar)) - &mass),
         (&barred + &native_square * 2, &native_square * 3),
         (
             closed(vec![letter("q", Bar), letter("p", Bar)]),
@@ -823,7 +833,9 @@ fn the_physical_projection_refuses_sums_over_ports_without_a_name() {
     let named = |head, space| function!(head, slot(space, "a"));
     let spin = |name: &str| bis!(4, index(name));
     let matrix = |left, right, space| gamma!(spin(left), spin(right), port(space));
-    let hatted = ETS.metric_literal(vector("q", Hat), vector("q", Hat));
+    let slash = |argument: Atom| function!(AGS.gamma, spin("i"), spin("j"), argument);
+    let square = |space| ETS.metric_literal(vector("q", space), vector("q", space));
+    let hatted = square(Hat);
     let scalar = |left, right| function!(SPENSO_TAG.dot, left, right);
     for sum in [
         ETS.metric_literal(first(Hat), second(Hat)),
@@ -840,6 +852,15 @@ fn the_physical_projection_refuses_sums_over_ports_without_a_name() {
             projection(slot(Full, "mu"), port(Hat)),
             projection(slot(Full, "mu"), port(Hat)),
         ),
+        slash(first(Full)),
+        slash(first(Hat)),
+        // A coordinate vector at a hatted port can meet another one, here itself.
+        ETS.metric_literal(
+            projection(slot(Full, "mu"), port(Hat)),
+            compact_basis(0, Hat),
+        )
+        .pow(2),
+        ETS.metric_literal(basis(0, slot(Hat, "a")), compact_basis(0, Hat)),
     ] {
         let error = spaces()
             .physical_projection(&SymbolicTensor::infer(sum.clone()).unwrap())
@@ -865,6 +886,8 @@ fn the_physical_projection_refuses_sums_over_ports_without_a_name() {
                 &native(&pair(first(Bar), vector("q", Bar))),
             );
         }
+        let product = |space| slash(square(space) * vector("p", space));
+        assert_same(&project(&product(space)), &native(&product(Bar)));
         assert_same(
             &project(&(first(space) * second(space))),
             &native(&(first(Bar) * second(Bar))),
@@ -924,10 +947,17 @@ fn the_physical_projection_refuses_other_slices_of_the_full_space() {
         &project(&(&one + square(slice(0, 3)) + &momentum).pow(-1)),
         &(&one + square(native(0, 3)) + super::native(&momentum)).pow(-1),
     );
-    // The full dimension as the label of a native vector.
+    // The full dimension as the label and as the index of a native vector.
     let labelled = function!(k, Atom::var(spaces.full()), port(Dimension::Concrete(4)));
     let inverse = (&one + ETS.metric_literal(&labelled, &labelled)).pow(-1);
     assert_same(&project(&inverse), &inverse);
+    let named = function!(k, four().to_symbolic([Atom::var(spaces.full())]));
+    let other = component("k", four(), "x");
+    let momentum = function!(k, port(Dimension::Concrete(4)));
+    assert_same(
+        &project(&(&one + named.pow(2) + other.pow(2)).pow(-1)),
+        &(&one + ETS.metric_literal(&momentum, &momentum) * 2).pow(-1),
+    );
     // Indices of a slice of the barred space and of the same native slice could meet.
     let pair = |space| component("k", space, "x") * component("p", space, "x");
     let [barred, same] = [slice(1, 3), native(1, 3)].map(|space| pair(Minkowski {}.new_rep(space)));

@@ -235,8 +235,8 @@ returns the four-dimensional limit of a reduced result: hatted external objects 
 barred `Π` identifies a full index with its barred part, and full and barred slots become the
 native `mink(4)`. A surviving term with an unresolved full or hatted contraction is refused, and so
 is another slice of the full space than the barred and the hatted one and those within the barred
-one. A place that is not linear is the base of a power whose exponent is no positive integer, an
-exponent, or all arguments of one call that are not linear, taken together. It passes only without a
+one. A place that is not linear is a power whose exponent is no positive integer, base and exponent
+together, or all the arguments of one call that are not linear, together. It passes only without a
 Lorentz object, with only scalar products of two full vectors, or with only barred and native objects
 that have indices in at most one of these two spaces. It is refused with anything else in it, such as
 `khat^2` or `q^2 - qbar^2`, even if another factor vanishes. Reduce chains and traces first.

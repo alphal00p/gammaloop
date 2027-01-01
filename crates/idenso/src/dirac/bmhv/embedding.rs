@@ -24,7 +24,7 @@ pub(super) enum LinearPort {
 }
 
 impl LinearPort {
-    fn at(head: Symbol, position: usize) -> Option<Self> {
+    pub(super) fn at(head: Symbol, position: usize) -> Option<Self> {
         if head == *EPSILON_SYMBOL
             || [ETS.proj, ETS.metric, SPENSO_TAG.dot].contains(&head)
             || (position == 2 && [AGS.gamma, AGS.gammaconj, AGS.gammaadj].contains(&head))
@@ -49,9 +49,7 @@ impl LinearPort {
         position: usize,
         argument: AtomView<'_>,
     ) -> bool {
-        let port = spaces.slot_parts(argument).is_some()
-            || spaces.compact_space(argument).is_some()
-            || spaces.compact_vector_space(argument).is_some();
+        let port = spaces.argument_space(argument).is_some();
         Self::at(head, position).is_some()
             || head == SPENSO_TAG.bracket
             || port && InterfaceInference::structural_port_position(head, position)
