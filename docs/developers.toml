@@ -2461,7 +2461,10 @@ end_anchor = "#[cfg(test)]"
 # inside products without obstructing contractions through closed native coefficients.
 # Reviewed 2026-10-20: Native incidence uses only complete Minkowski slots or
 # declared projector markers; equal scalar payloads and vector IDs are not ports.
-digest = "8375e68bc00affeb538695d1c5f460271cf2d4f6"
+# Reviewed 2027-01-01: A vector multiplied into an opaque product is contracted first
+# with the factor that shares its index. The open and closed slots of the product are
+# the same.
+digest = "db36ef34b42f006699421bd6de1799fef3bd5df9"
 
 [[section.note.scope]]
 path = "crates/vakint/src/projection.rs"
