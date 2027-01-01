@@ -6,8 +6,9 @@ Cargo embeds the source commit (`.cargo_vcs_info.json`) and a freshly resolved
 registry overlay, and a later single-crate `cargo publish`, which resolves them
 from crates.io. The release jobs therefore compare the parsed, normalized
 `Cargo.toml` and every other file byte for byte, as well as the type of every
-entry, the targets of symlinks and the permissions of files and directories. A crate
-is accepted exactly when its published sources are unchanged.
+entry, the targets of symlinks and the permissions of files and directories. The
+directory entry of the archive root is optional. A crate is accepted exactly when its
+published sources are unchanged.
 
 Usage: compare_crate_archives.py EXPECTED ACTUAL
 """
@@ -27,6 +28,8 @@ from pathlib import Path, PurePosixPath
 # Cargo regenerates these on every packaging run; the manifest is compared parsed.
 GENERATED = {".cargo_vcs_info.json", "Cargo.lock"}
 MANIFEST = "Cargo.toml"
+# The path of the archive root relative to itself. Archives need no entry for it.
+ARCHIVE_ROOT = "."
 
 
 class EntryType(Enum):
@@ -91,7 +94,9 @@ def check_parents(archive: Path, entries: Mapping[str, Entry]) -> None:
 
 
 def read_archive(path: Path) -> tuple[str, dict[str, Entry]]:
-    """Return a source archive's root directory and its entries below it."""
+    """Return the name of a source archive's root directory and the entries by their path
+    relative to it. An entry of the root itself is `ARCHIVE_ROOT`.
+    """
 
     entries: dict[str, Entry] = {}
     roots = set()
@@ -99,9 +104,7 @@ def read_archive(path: Path) -> tuple[str, dict[str, Entry]]:
         for member in archive:
             name = entry_path(path, member.name)
             roots.add(name.parts[0])
-            if len(name.parts) < 2:
-                if member.isdir():
-                    continue
+            if len(name.parts) < 2 and not member.isdir():
                 raise ValueError(f"{path}: {member.name!r} is outside the archive root")
             if member.isdir():
                 permissions = permission_bits(path, member.name, member.mode)
@@ -143,12 +146,13 @@ def entry_differences(
     """Describe how the entries of two archives differ.
 
     The contents of regenerated files can differ, and either archive can lack them. An
-    entry of another type is never a regenerated file.
+    entry of another type is never a regenerated file. Either archive can also lack the
+    entry of its root directory.
     """
 
     expected_names = expected_entries.keys()
     actual_names = actual_entries.keys()
-    optional = {
+    optional = {ARCHIVE_ROOT} | {
         name
         for entries in (expected_entries, actual_entries)
         for name, entry in entries.items()
@@ -172,7 +176,8 @@ def entry_differences(
                 f"({expected_entry.type.value} != {actual_entry.type.value})"
             )
             continue
-        if name not in regenerated and expected_entry.content != actual_entry.content:
+        is_regenerated = name in regenerated and expected_entry.type == EntryType.FILE
+        if not is_regenerated and expected_entry.content != actual_entry.content:
             found.append(f"contents differ: {name}")
         if expected_entry.permissions != actual_entry.permissions:
             found.append(

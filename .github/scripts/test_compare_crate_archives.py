@@ -141,6 +141,17 @@ class CompareCrateArchivesTests(unittest.TestCase):
             compare_crate_archives.differences(reference, self.expected), []
         )
 
+    def test_compares_the_targets_of_lock_file_symlinks(self):
+        for name in ("Cargo.lock", ".cargo_vcs_info.json"):
+            with self.subTest(name=name):
+                link = sources(**{name: "src/lib.rs"})
+                self.expected = crate(self.directory, "expected.crate", link)
+                self.assertEqual(self.differences(link), [])
+                self.assertEqual(
+                    self.differences(sources(**{name: "/etc/passwd"})),
+                    [f"contents differ: {name}"],
+                )
+
     def test_reports_changed_permissions(self):
         for name in ("src/lib.rs", "Cargo.toml", "Cargo.lock"):
             for mode in (0o755, 0o600, 0o044):
@@ -161,6 +172,23 @@ class CompareCrateArchivesTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "special permission bits"):
             self.differences(sources(), {f"{ROOT}/src/lib.rs": 0o4755})
+
+    def test_compares_the_permissions_of_the_root_directory(self):
+        entries = {ROOT: None, **sources()}
+        without_root = self.expected
+        self.expected = crate(self.directory, "root.crate", entries, {ROOT: 0o755})
+        self.assertEqual(self.differences(entries, {ROOT: 0o755}), [])
+        self.assertEqual(
+            self.differences(entries, {ROOT: 0o655}),
+            ["permissions differ: . (0755 != 0655)"],
+        )
+        with self.assertRaisesRegex(ValueError, "special permission bits"):
+            self.differences(entries, {ROOT: 0o1755})
+        # Either archive can lack this entry.
+        self.assertEqual(self.differences(sources()), [])
+        self.assertEqual(
+            compare_crate_archives.differences(without_root, self.expected), []
+        )
 
     def test_reports_added_directories(self):
         entries = {ROOT: None, **sources(examples=None)}

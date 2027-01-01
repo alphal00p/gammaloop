@@ -209,6 +209,7 @@ BLOCK_SCALAR = re.compile(r"[|>][-+1-9]*(?=[ \t]*(?:[ \t]#.*)?$)", re.MULTILINE)
 # Anchors and tags before a node.
 NODE_PROPERTIES = re.compile(r"(?:[&!][^\s,\[\]{}]*(?:[ \t]+|$))+", re.MULTILINE)
 LIST_ITEM = re.compile(r"-(?=\s|$)", re.MULTILINE)
+DOCUMENT_MARKER = re.compile(r"^(?:---|\.\.\.)(?=\s|$)", re.MULTILINE)
 EXPLICIT_KEY = re.compile(r"\?(?=\s|$)", re.MULTILINE)
 COLON = re.compile(r"\s*:")
 BLANKS = re.compile(r"[ \t]*")
@@ -251,6 +252,9 @@ class WorkflowScanner:
     def continuation(self) -> str:
         """Consume the other lines of a block or plain scalar in a block collection."""
 
+        if self.parent_column < 0:
+            # This would skip the rest of the workflow, which is a mapping.
+            raise self.error("unsupported scalar outside of a collection")
         start = self.text.find("\n", self.position)
         self.position = len(self.text) if start < 0 else start + 1
         lines = []
@@ -315,7 +319,11 @@ class WorkflowScanner:
                 break
             if character in ("", "\n"):
                 continue
-            if character in "[{":
+            if self.take(DOCUMENT_MARKER):
+                if self.flow_depth:
+                    raise self.error("unterminated flow collection")
+                self.parent_column = -1
+            elif character in "[{":
                 self.flow_depth += 1
                 self.position += 1
             elif self.flow_depth and character in "]}":
@@ -335,6 +343,9 @@ class WorkflowScanner:
                     raise self.error(f"unexpected {character!r}")
                 if is_action:
                     self.references.append(properties + value)
+                if is_key and character == "*":
+                    # It can stand for `uses`. Other aliases repeat a scanned node.
+                    raise self.error(f"unsupported alias {value!r} as a mapping key")
                 is_action = is_key and value == "uses"
                 if is_key and not self.flow_depth:
                     self.parent_column = column
@@ -411,6 +422,12 @@ class PinnedActionTests(unittest.TestCase):
             f'- {{if: "${{{{ a }}}}", uses: {self.PIN}}}',
             f"steps: &steps\n  - &step\n    uses: {self.PIN}",
             f"- &step uses: {self.PIN}",
+            f"---\n- uses: {self.PIN}",
+            f"--- # uses: comment\nsteps:\n  - uses: {self.PIN}\n...",
+            f"name: a\n...\n---\n- uses: {self.PIN}",
+            f"- run: |\n    ---\n    uses: script\n  uses: {self.PIN}",
+            f"- run: ---\n  uses: {self.PIN}",
+            f"- &step\n  uses: {self.PIN}\n- *step",
         ):
             with self.subTest(step=step):
                 self.assertEqual(action_references(f"{step}\n"), [self.PIN])
@@ -437,6 +454,8 @@ class PinnedActionTests(unittest.TestCase):
             f"- uses: *checkout # {self.PIN}",
             f"- uses: # {self.PIN}",
             "- uses:",
+            "---\n- uses: actions/checkout@v4",
+            "- uses:\n---\n- name: Check out",
         ):
             with self.subTest(step=step):
                 (action,) = action_references(f"{step}\n")
@@ -451,6 +470,15 @@ class PinnedActionTests(unittest.TestCase):
                 "line 2: unsupported explicit mapping key",
             ),
             ("- {uses: a/b@v4", "unterminated flow collection"),
+            ("- {uses: a/b@v4,\n---\n}", "line 2: unterminated flow collection"),
+            ("%YAML 1.2\n---\n- uses: a/b@v4", "line 1: unsupported scalar"),
+            ("--- |\n  text\n---\n- uses: a/b@v4", "line 1: unsupported scalar"),
+            (
+                f"- &act uses: {self.PIN}\n- *act : actions/checkout@v4",
+                "line 2: unsupported alias '\\*act' as a mapping key",
+            ),
+            ("- *act: a/b@v4", "line 1: unsupported alias"),
+            ("- {name: a, *act : a/b@v4}", "line 1: unsupported alias"),
         ):
             with self.subTest(step=step), self.assertRaisesRegex(ValueError, message):
                 action_references(f"{step}\n")

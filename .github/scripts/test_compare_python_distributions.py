@@ -57,9 +57,13 @@ def sdist(
     mtime: int = 0,
     modes: dict[str, int] | None = None,
 ) -> None:
+    """Write a source distribution. Names with a trailing slash become directories."""
+
     with tarfile.open(path, "w:gz") as archive:
         for name, data in files.items():
             info = tarfile.TarInfo(name)
+            if name.endswith("/"):
+                info.type = tarfile.DIRTYPE
             info.mode = (modes or {}).get(name, 0o644)
             info.size = len(data)
             info.mtime = mtime
@@ -234,6 +238,19 @@ class ComparePythonDistributionsTests(DistributionTestCase):
                 f"{WHEELS[0]}: permissions differ: {extension} (0644 != 0755)",
                 f"{SDIST}: permissions differ: src/lib.rs (0644 != 0755)",
             ],
+        )
+
+    def test_compares_the_permissions_of_the_sdist_root_directory(self):
+        root = "gammaloop-1.0.0/"
+        files = {root: b"", **SDIST_FILES}
+        sdist(self.expected / SDIST, files, modes={root: 0o755})
+        # Either archive can lack this entry.
+        self.assertEqual(self.differences(), [])
+        sdist(self.actual / SDIST, files, modes={root: 0o755})
+        self.assertEqual(self.differences(), [])
+        sdist(self.actual / SDIST, files, modes={root: 0o655})
+        self.assertEqual(
+            self.differences(), [f"{SDIST}: permissions differ: . (0755 != 0655)"]
         )
 
     def test_reports_a_wheel_file_that_became_a_symlink(self):
