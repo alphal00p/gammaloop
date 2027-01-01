@@ -1227,6 +1227,21 @@ impl<T: FloatLike> MomentumSample<T> {
             sample: self.sample.lmb_transform(from, to),
         }
     }
+
+    /// The external momentum of every defining edge of `to` in the routing of `from`: the image of
+    /// vanishing loop momenta under [`Self::lmb_transform`].
+    pub(crate) fn external_shift(
+        &self,
+        from: &LoopMomentumBasis,
+        to: &LoopMomentumBasis,
+    ) -> LoopMomenta<F<T>> {
+        let origin = LoopMomenta::from_iter(
+            self.loop_moms()
+                .iter()
+                .map(|_| ThreeMomentum::new(self.zero(), self.zero(), self.zero())),
+        );
+        origin.lmb_transform(from, to, &extract_external_spatial(self.external_moms()))
+    }
 }
 
 #[cfg(test)]
