@@ -237,7 +237,10 @@ fn names_in(expression: AtomView, tensors: fn(&str) -> bool) -> BTreeSet<(String
             let below = tensor.iter().flat_map(|index| names_in(index, no_tensor));
             names.extend(below.map(|(name, form)| match form {
                 Form::Prefixed | Form::Hidden | Form::Undefined => (name, form),
-                _ => (name, Form::Index),
+                _ => (
+                    name.trim_start_matches("symbolica::").to_owned(),
+                    Form::Index,
+                ),
             }));
             return false;
         }
@@ -414,10 +417,11 @@ impl Model {
     ///
     /// A file of version 2 declares every name, each for one entry, and uses it as it is declared. No
     /// expression has a coupling: a counterterm could stand where the orders of the rule do not show
-    /// it. The other names in propagators and in the values of form factors stay free, and so do those
-    /// of indices. No name is hidden in a number, and none gets another meaning when the model is
-    /// written. A propagator can have a number without a value, because a mass in the denominator of
-    /// its numerator can become zero.
+    /// it. An index has no declared name, because a mass that is zero would be replaced in it. The other
+    /// names in propagators and in the values of form factors stay free, and so do those of indices. No
+    /// name is hidden in a number, and none gets another meaning when the model is written. A propagator
+    /// can have a number without a value, because a mass in the denominator of its numerator can become
+    /// zero.
     ///
     /// `parsed` has the expressions of a file of version 2 as they were parsed. They can lose a name
     /// later: a parameter that is zero takes a term away. What needs a value is searched for where
@@ -501,8 +505,8 @@ impl Model {
                     Form::Undefined => "a number needs a value, unlike `1/0` and `0/0`",
                     Form::Hidden => "a number hides the names in it: write it without `coeff`",
                     Form::Prefixed => "this name is built in: write it without `UFO::`",
-                    Form::Index if declared_kind == Some(Coupling) => {
-                        "an index cannot have the name of a coupling: rename it"
+                    Form::Index if declared_kind.is_some() => {
+                        "an index cannot have a name that the file declares: rename one of them"
                     }
                     _ if declared_kind == Some(Coupling) => {
                         "no expression can have a coupling, because nothing would see its orders \

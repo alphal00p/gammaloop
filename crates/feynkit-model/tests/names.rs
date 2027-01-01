@@ -261,7 +261,7 @@ fn a_coupling_in_an_expression_is_refused() {
             let mut definition = with(place, &text.replace("GC_2", coupling));
             push(&mut definition, "couplings", other.clone());
             let reason = if text.contains("(GC_2,4)") || text.contains("mu(GC_2)") {
-                "an index cannot have the name of a coupling"
+                "an index cannot have a name that the file declares"
             } else {
                 "no expression can have a coupling"
             };
@@ -328,6 +328,33 @@ fn a_built_in_name_with_a_prefix_is_refused() {
             definition,
             &[place[1], "this name is built in: write it without `UFO::`"],
         );
+    }
+}
+
+/// A mass that is zero is replaced in the whole propagator, also in an index. A name of the file is
+/// no name of an index in any expression.
+#[test]
+fn an_index_with_a_declared_name_is_refused() {
+    let reason = "but an index cannot have a name that the file declares: rename one of them";
+    for name in ["MV", "P", "dummy", "half", "double", "FF", "sec"] {
+        for (place, text) in [
+            (PROPAGATOR, "1𝑖*Metric(1,NAME)*Metric(NAME,2)"),
+            (PROPAGATOR, "1𝑖*Metric(1,mu(NAME))*Metric(mu(NAME),2)"),
+            (STRUCTURE, "Gamma(NAME,1,2)*Metric(NAME,3)"),
+            (COLOR, "Identity(1,NAME)*Identity(NAME,1)"),
+        ] {
+            let mut definition = with(place, &text.replace("NAME", name));
+            if name == "sec" {
+                push(&mut definition, "functions", function(name, "x", None));
+            }
+            if ["MV", "P", "dummy"].contains(&name) {
+                // Without the parameter, it is the name of an index.
+                read(&definition).unwrap();
+                push(&mut definition, "parameters", external(name, 1.0));
+                entry(&mut definition, "particles", "a")["mass"] = json!(name);
+            }
+            assert_refused(definition, &[place[1], &format!("'{name}', {reason}")]);
+        }
     }
 }
 

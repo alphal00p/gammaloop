@@ -1753,9 +1753,10 @@ impl Model {
     /// functions with their arguments and the form factors, and in a function its own arguments.
     /// The other factors of a structure are the tensors of [`LORENTZ_TENSORS`] and the momentum `P`,
     /// or those of [`COLOR_TENSORS`] in a color structure. A built-in name such as `pi` or `sqrt`
-    /// needs no declaration, if it has a value there. The names of indices are free, and so are those
-    /// in propagators and form factors. The names are those that Symbolica leaves: while it reads
-    /// an expression, it removes a term such as `0*typo`, and `cos(arg(x))` becomes `cos(x)`.
+    /// needs no declaration, if it has a value there. An index can have every name that the file does
+    /// not declare, and the names in propagators and form factors are free. The names are those that
+    /// Symbolica leaves: while it reads an expression, it removes a term such as `0*typo`, and
+    /// `cos(arg(x))` becomes `cos(x)`.
     ///
     /// No expression has the name of a coupling, hides a name in a number, as `coeff(1/x)` does, or
     /// has a built-in name behind `UFO::`. Only a propagator can have a number without a value, such
