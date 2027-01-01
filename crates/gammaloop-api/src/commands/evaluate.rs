@@ -724,6 +724,7 @@ mod tests {
             format!("spenso::gamma(spenso::bis(4,{a}),spenso::bis(4,{b}),spenso::mink(4,{index}))")
         };
         let trace = |index| format!("{}*{}", gamma(1, 2, 11), gamma(2, 1, index));
+        let gamma0 = |a, b| format!("spenso::gamma0(spenso::bis(4,{a}),spenso::bis(4,{b}))");
         for (graph, factor, value) in [
             (
                 format!("{RING} projector=3; overall_factor=5;"),
@@ -803,6 +804,23 @@ mod tests {
                 15,
                 &one_squared,
             ),
+            // Two `gamma0` are one.
+            (
+                format!("{RING} num=\"{q}*{}*{}\";", gamma0(1, 2), gamma0(2, 1)),
+                4,
+                &ring(1),
+            ),
+            // A component of a momentum that is zero, or that cancels.
+            (
+                format!("{RING} a -> b [id=2 is_dummy=true num=\"1+Q(2,spenso::cind(0))^2\"];"),
+                1,
+                &ring(0),
+            ),
+            (
+                format!("{RING} num=\"1+Q(0,spenso::cind(0))-Q(1,spenso::cind(0))\";"),
+                1,
+                &ring(0),
+            ),
         ] {
             let found = vacuum_value(&graph)?;
             assert!(
@@ -820,13 +838,50 @@ mod tests {
             format!("spenso::dot({a}(0,spenso::mink(4)),{b}(0,spenso::mink(4)))")
         };
         let on_line = |num: &str| RING.replacen("[id=0 ", &format!("[id=0 num=\"{num}\" "), 1);
-        let spatial = "a spatial momentum `Q3` or a single component of a momentum";
+        let spatial = "a spatial momentum `Q3` or a fixed component of a loop momentum";
+        let slot = |head| format!("Q(0,spenso::mink(4,spenso::{head}(0)))");
+        let time = |index| format!("spenso::δ(spenso::cind(0),spenso::mink(4{index}))");
+        // The square of the trace of `matrix` and a loop momentum.
+        let traces = |matrix: &str| {
+            let trace = |[a, b, mu, nu]: [usize; 4]| {
+                let (a, b) = (format!("spenso::bis(4,{a})"), format!("spenso::bis(4,{b})"));
+                let (mu, nu) = (
+                    format!("spenso::mink(4,{mu})"),
+                    format!("spenso::mink(4,{nu})"),
+                );
+                let matrix = matrix.replace("bb", &format!("{b},{a}")).replace("nu", &nu);
+                format!("spenso::gamma({a},{b},{mu})*Q(0,{mu})*{matrix}")
+            };
+            format!("{}*{}", trace([1, 2, 11, 12]), trace([3, 4, 13, 14]))
+        };
+        let space = "spenso::gamma(bb,nu)*spenso::δ(spenso::cind(1),nu)";
         for (graph, message) in [
             (on_line(&dot("Q3", "Q3")), spatial),
             (on_line(&dot("Q3", "Q")), spatial),
             (on_line("Q(0,spenso::cind(0))^2"), spatial),
             (on_line("K(0,spenso::cind(3))^2"), spatial),
             (on_line("Q3(0,spenso::cind(1))^2"), spatial),
+            (on_line("Q(0,spenso::find(0))^2"), spatial),
+            (
+                format!("{RING} projector=\"K(0,spenso::find(3))^2\";"),
+                spatial,
+            ),
+            (on_line(&format!("{}^2", slot("cind"))), spatial),
+            (on_line(&format!("{}^2", slot("find"))), spatial),
+            (
+                on_line(&format!("spenso::dot({},Q(0,spenso::mink(4)))^2", time(""))),
+                spatial,
+            ),
+            (
+                on_line(&format!(
+                    "{}*Q(0,spenso::mink(4,11))*{}*Q(0,spenso::mink(4,12))",
+                    time(",11"),
+                    time(",12")
+                )),
+                spatial,
+            ),
+            (on_line(&traces("spenso::gamma0(bb)")), spatial),
+            (on_line(&traces(space)), spatial),
             (format!("{RING} num=\"{}\";", dot("Q3", "Q")), spatial),
             (
                 format!("{RING} projector=\"{}\";", dot("Q3", "Q3")),
@@ -847,6 +902,39 @@ mod tests {
             };
             assert!(error.contains(message), "{graph}: {error}");
         }
+    }
+
+    /// The energy of a line depends on the spatial loop momentum, and stayed in the result.
+    #[test]
+    fn evaluate_refuses_the_energies_of_the_loop() -> color_eyre::Result<()> {
+        for head in ["OSE(#)", "E(#)", "OnShellEnergy(#,gammalooprs::x)"] {
+            let energy =
+                |line: usize| format!("gammalooprs::{head}^2").replace('#', &line.to_string());
+            for (graph, line) in [
+                (
+                    RING.replacen("[id=0 ", &format!("[id=0 num=\"{}\" ", energy(0)), 1),
+                    0,
+                ),
+                (format!("{RING} num=\"{}\";", energy(1)), 1),
+                (format!("{RING} projector=\"{}\";", energy(0)), 0),
+                (format!("{RING} overall_factor=\"{}\";", energy(1)), 1),
+                (rings_with(&energy(2), 2), 2),
+                (format!("{RINGS} projector=\"{}\";", energy(3)), 3),
+            ] {
+                let error = match vacuum_value(&graph) {
+                    Ok(value) => panic!("{graph}: {value} instead of a refusal"),
+                    Err(error) => format!("{error:#}"),
+                };
+                let message = format!("contains the energy of line {line}");
+                assert!(error.contains(&message), "{graph}: {error}");
+            }
+            // A dummy line has no loop momentum.
+            let graph = format!("{RING} a -> b [id=2 is_dummy=true num=\"{}\"];", energy(2));
+            let found = vacuum_value(&graph)?;
+            let value = vacuum_value(RING)? * parse!(energy(2));
+            assert!((&found - &value).expand().is_zero(), "{graph}: {found}");
+        }
+        Ok(())
     }
 
     #[test]

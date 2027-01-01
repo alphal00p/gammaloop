@@ -15,7 +15,7 @@ use color_eyre::Result;
 use momtrop::SampleGenerator;
 
 use crate::cff::EsurfaceID;
-use idenso::dirac::GammaSimplifySettings;
+use idenso::dirac::{AGS, GammaSimplifySettings};
 use idenso::tensor::SymbolicTensor;
 use idenso::{CookMode, CookSettings};
 use rayon::ThreadPool;
@@ -23,6 +23,7 @@ use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelI
 use spenso::algebra::complex::Complex;
 use spenso::structure::IndexedStructure;
 use spenso::structure::abstract_index::AIND_SYMBOLS;
+use spenso::structure::representation::{LibraryRep, Minkowski};
 use tracing::{info_span, instrument};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 use tracing_indicatif::style::ProgressStyle;
@@ -1469,15 +1470,17 @@ impl AmplitudeGraph {
         // `K(k, ...)` is the momentum of the line with `lmb_id=k`. Below, `K` stands for the loop
         // momenta of this component, in an order of its own.
         let loop_edges = &self.graph.loop_momentum_basis.loop_edges;
-        let loop_momenta = loop_edges.iter().enumerate().map(|(k, line)| {
-            Replacement::new(
-                function!(GS.loop_mom, k, W_.x___).to_pattern(),
-                function!(GS.emr_mom, line.0, W_.x___).to_pattern(),
-            )
-        });
+        let loop_momenta = (loop_edges.iter().enumerate())
+            .map(|(k, line)| {
+                Replacement::new(
+                    function!(GS.loop_mom, k, W_.x___).to_pattern(),
+                    function!(GS.emr_mom, line.0, W_.x___).to_pattern(),
+                )
+            })
+            .collect_vec();
         let integrand = four_dimensional_integrand
             .expression()
-            .replace_multiple(loop_momenta.collect_vec());
+            .replace_multiple(&loop_momenta);
         if integrand.contains_symbol(GS.loop_mom) {
             return Err(eyre!(
                 "Graph named: {}: a numerator contains a loop momentum `K` other than the {} of the graph, which are counted from 0.",
@@ -1499,12 +1502,17 @@ impl AmplitudeGraph {
         // This sets the momentum of every other line to zero, which is right for a dummy line only.
         let integrand = four_dimensional_integrand.expression();
         let others = lines.subtract(component);
-        let foreign = self.graph.iter_edges_of(&others).find(|(_, line, _)| {
-            [GS.emr_mom, GS.emr_vec].iter().any(|&head| {
-                let q = function!(head, line.0, W_.x___).to_pattern();
-                integrand.pattern_match(&q, None, None).next().is_some()
+        let contains = |heads: &[Symbol], line: EdgeIndex| {
+            heads.iter().any(|&head| {
+                let of_line = function!(head, line.0, W_.x___).to_pattern();
+                integrand
+                    .pattern_match(&of_line, None, None)
+                    .next()
+                    .is_some()
             })
-        });
+        };
+        let foreign = (self.graph.iter_edges_of(&others))
+            .find(|(_, line, _)| contains(&[GS.emr_mom, GS.emr_vec], *line));
         if let Some((_, line, _)) = foreign {
             return Err(eyre!(
                 "Graph named: {}: the numerator of one connected component contains the momentum of line {}, which belongs to another one. Move separable factors to their own components, or split the expression into separate graphs.",
@@ -1512,15 +1520,14 @@ impl AmplitudeGraph {
                 line.0
             ));
         }
-        // The integration knows no direction of time: these would stay in the result, or vanish.
-        let one_component =
-            function!(GS.emr_mom, W_.x_, function!(AIND_SYMBOLS.cind, W_.y_)).to_pattern();
-        if integrand.contains_symbol(GS.emr_vec)
-            || (integrand.pattern_match(&one_component, None, None).next()).is_some()
-        {
+        let energies = [GS.ose, GS.energy, GS.on_shell_energy];
+        let energy =
+            (self.graph.iter_edges_of(&lines)).find(|(_, line, _)| contains(&energies, *line));
+        if let Some((_, line, _)) = energy {
             return Err(eyre!(
-                "Graph named: {}: a numerator contains a spatial momentum `Q3` or a single component of a momentum. Analytical evaluation integrates scalar products of `Q` and `K` only.",
-                self.graph.name
+                "Graph named: {}: a numerator contains the energy of line {}, which depends on the loop momentum. Analytical evaluation integrates full Lorentz vectors `Q` and `K` only.",
+                self.graph.name,
+                line.0
             ));
         }
         // A vertex without any line is in the numerator of every component.
@@ -1548,6 +1555,37 @@ impl AmplitudeGraph {
                 .expression()
                 .replace_multiple(&mom_reps),
         )?;
+        // The integration knows no direction of time: a fixed component of a loop momentum would stay in
+        // the result, or vanish. A fixed vector selects one too, and so do `gamma0` in a trace and a fixed
+        // slot, which the simplification above sums over when it occurs twice.
+        let indices = [AIND_SYMBOLS.cind, AIND_SYMBOLS.find];
+        let selects = |part: AtomView| {
+            part.contains_symbol(AGS.gamma0)
+                || indices.iter().any(|&head| part.contains_symbol(head))
+        };
+        let integrand = four_dimensional_integrand.expression();
+        let mut fixed = integrand.contains_symbol(GS.emr_vec);
+        if selects(before_gamma.as_view()) || selects(integrand.as_view()) {
+            let minkowski = LibraryRep::from(Minkowski {}).symbol();
+            let source = (before_gamma.replace_multiple(&loop_momenta)).replace_multiple(&mom_reps);
+            fixed |= source.contains_symbol(GS.emr_mom)
+                && indices.iter().any(|&head| {
+                    let slot = function!(minkowski, W_.x_, function!(head, W_.y_)).to_pattern();
+                    source.pattern_match(&slot, None, None).next().is_some()
+                });
+            integrand.visitor(&mut |part| {
+                fixed |= matches!(part, AtomView::Fun(_))
+                    && part.contains_symbol(GS.emr_mom)
+                    && selects(part);
+                !fixed
+            });
+        }
+        if fixed {
+            return Err(eyre!(
+                "Graph named: {}: a numerator contains a spatial momentum `Q3` or a fixed component of a loop momentum. Analytical evaluation integrates full Lorentz vectors `Q` and `K` only.",
+                self.graph.name
+            ));
+        }
 
         // println!("LMB: {}", lmb);
         // let vk_mom = vakint_symbol!("k");
