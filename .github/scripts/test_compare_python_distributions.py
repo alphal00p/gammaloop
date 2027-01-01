@@ -2,6 +2,7 @@ import hashlib
 import io
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -36,16 +37,29 @@ SDIST_FILES = {
 }
 
 
-def wheel(path: Path, files: dict[str, bytes], year: int = 2026) -> None:
+def wheel(
+    path: Path,
+    files: dict[str, bytes],
+    year: int = 2026,
+    modes: dict[str, int] | None = None,
+) -> None:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in files.items():
-            archive.writestr(zipfile.ZipInfo(name, (year, 1, 1, 0, 0, 0)), data)
+            info = zipfile.ZipInfo(name, (year, 1, 1, 0, 0, 0))
+            info.external_attr = (modes or {}).get(name, stat.S_IFREG | 0o644) << 16
+            archive.writestr(info, data)
 
 
-def sdist(path: Path, files: dict[str, bytes], mtime: int = 0) -> None:
+def sdist(
+    path: Path,
+    files: dict[str, bytes],
+    mtime: int = 0,
+    modes: dict[str, int] | None = None,
+) -> None:
     with tarfile.open(path, "w:gz") as archive:
         for name, data in files.items():
             info = tarfile.TarInfo(name)
+            info.mode = (modes or {}).get(name, 0o644)
             info.size = len(data)
             info.mtime = mtime
             archive.addfile(info, io.BytesIO(data))
@@ -148,6 +162,90 @@ class ComparePythonDistributionsTests(DistributionTestCase):
                 archive.addfile(info, io.BytesIO(data))
         with self.assertRaisesRegex(ValueError, "duplicate archive entry"):
             self.differences()
+
+    def test_reports_changed_executable_permissions(self):
+        extension = "gammaloop/_gammaloop.abi3.so"
+        wheel(
+            self.actual / WHEELS[0],
+            WHEEL_FILES,
+            modes={extension: stat.S_IFREG | 0o755},
+        )
+        sdist(
+            self.actual / SDIST,
+            SDIST_FILES,
+            modes={"gammaloop-1.0.0/src/lib.rs": 0o755},
+        )
+        self.assertEqual(
+            self.differences(),
+            [
+                f"{WHEELS[0]}: executable permissions differ: {extension}",
+                f"{SDIST}: executable permissions differ: src/lib.rs",
+            ],
+        )
+
+    def test_reports_a_wheel_file_that_became_a_symlink(self):
+        # The data, and so the record of the wheel, is the same.
+        name = "gammaloop/__init__.py"
+        for data in (WHEEL_FILES[name], b"/etc/passwd"):
+            wheel(
+                self.actual / WHEELS[0],
+                {**WHEEL_FILES, name: data},
+                modes={name: stat.S_IFLNK | 0o777},
+            )
+            self.assertEqual(
+                self.differences(),
+                [f"{WHEELS[0]}: types differ: {name} (file != symlink)"],
+            )
+
+    def test_a_wheel_without_modes_holds_regular_files(self):
+        wheel(self.actual / WHEELS[0], WHEEL_FILES, modes=dict.fromkeys(WHEEL_FILES, 0))
+        self.assertEqual(self.differences(), [])
+
+    def test_rejects_unsupported_wheel_entries(self):
+        name = "gammaloop/entry"
+        for entry, mode, error in (
+            (name, stat.S_IFIFO | 0o644, "unsupported archive entry"),
+            (name, stat.S_IFDIR | 0o755, "unsupported archive entry"),
+            (f"{name}/", stat.S_IFREG | 0o644, "unsupported archive entry"),
+            (name, stat.S_IFREG | 0o4755, "special permission bits"),
+            ("../entry", stat.S_IFREG | 0o644, "unsafe archive path"),
+            ("/entry", stat.S_IFREG | 0o644, "unsafe archive path"),
+        ):
+            with self.subTest(entry=entry, mode=oct(mode)):
+                wheel(
+                    self.actual / WHEELS[0],
+                    {**WHEEL_FILES, entry: b""},
+                    modes={entry: mode},
+                )
+                with self.assertRaisesRegex(ValueError, error):
+                    self.differences()
+
+    def test_rejects_conflicting_entries(self):
+        directory = stat.S_IFDIR | 0o755
+        link = stat.S_IFLNK | 0o777
+        for added, modes in (
+            ({"data/": b"", "data": b""}, {"data/": directory}),
+            ({"data": b"", "data/": b""}, {"data/": directory}),
+            ({"data": b"", "data/file": b""}, {}),
+            ({"data/nested/file": b"", "data": b""}, {}),
+            ({"data": b"gammaloop", "data/file": b""}, {"data": link}),
+        ):
+            with self.subTest(added=list(added), archive="wheel"):
+                wheel(self.actual / WHEELS[0], {**WHEEL_FILES, **added}, modes=modes)
+                with self.assertRaisesRegex(ValueError, "conflicting archive entry"):
+                    self.differences()
+        wheel(self.actual / WHEELS[0], WHEEL_FILES)
+
+        for names in (("data/", "data"), ("data", "data/"), ("data", "data/file")):
+            with self.subTest(names=names, archive="sdist"):
+                with tarfile.open(self.actual / SDIST, "w:gz") as archive:
+                    for name in names:
+                        info = tarfile.TarInfo(f"gammaloop-1.0.0/{name}")
+                        if name.endswith("/"):
+                            info.type = tarfile.DIRTYPE
+                        archive.addfile(info)
+                with self.assertRaisesRegex(ValueError, "conflicting archive entry"):
+                    self.differences()
 
     def test_command_reports_differences_and_unreadable_input(self):
         arguments = [str(self.expected), str(self.actual)]

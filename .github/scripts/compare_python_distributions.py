@@ -4,8 +4,9 @@ A retried release finds wheels and a source distribution in the existing GitHub
 release, which PyPI then receives. Their `SHA256SUMS` only shows that they agree
 with each other, so the release job compares them with the distributions that the
 run built and gated from the release commit. Every file must be equal, including
-the compiled extension; only the order, timestamps and compression of the
-archive entries are ignored.
+the compiled extension, as must the type of every entry, the targets of symlinks
+and the executable permissions of files. Only the order, timestamps, owners and
+compression of the archive entries are ignored.
 
 Usage: compare_python_distributions.py EXPECTED_DIRECTORY ACTUAL_DIRECTORY
 """
@@ -13,26 +14,49 @@ Usage: compare_python_distributions.py EXPECTED_DIRECTORY ACTUAL_DIRECTORY
 from __future__ import annotations
 
 import argparse
+import stat
 import tarfile
 import zipfile
 import zlib
 from pathlib import Path
 
-from compare_crate_archives import entry_differences, read_archive
+from compare_crate_archives import (
+    Entry,
+    EntryType,
+    add_entry,
+    check_parents,
+    entry_differences,
+    entry_path,
+    file_entry,
+    read_archive,
+)
 
 SDIST_SUFFIX = ".tar.gz"
 WHEEL_SUFFIX = ".whl"
 
 
-def read_wheel(path: Path) -> dict[str, bytes]:
-    """Return the files of a wheel."""
+def read_wheel(path: Path) -> dict[str, Entry]:
+    """Return the entries of a wheel."""
 
-    entries: dict[str, bytes] = {}
+    entries: dict[str, Entry] = {}
     with zipfile.ZipFile(path) as archive:
         for member in archive.infolist():
-            if member.filename in entries:
-                raise ValueError(f"{path}: duplicate archive entry {member.filename!r}")
-            entries[member.filename] = archive.read(member)
+            name = member.filename
+            content = archive.read(member)
+            # The POSIX mode, or zero if the archiver did not store one.
+            mode = member.external_attr >> 16
+            file_type = stat.S_IFMT(mode)
+            # Extractors tell directories by the trailing slash alone.
+            if member.is_dir() and file_type in (0, stat.S_IFDIR) and not content:
+                entry = Entry(EntryType.DIRECTORY)
+            elif not member.is_dir() and file_type in (0, stat.S_IFREG):
+                entry = file_entry(path, name, content, mode)
+            elif not member.is_dir() and file_type == stat.S_IFLNK:
+                entry = Entry(EntryType.SYMLINK, content)
+            else:
+                raise ValueError(f"{path}: unsupported archive entry {name!r}")
+            add_entry(path, entries, entry_path(path, name), entry)
+    check_parents(path, entries)
     return entries
 
 

@@ -444,7 +444,8 @@ the run's own. Crate archives must be identical. Every file of the wheels and th
 source distribution, including the compiled extension, must equal the file that
 the run built and gated from the release commit;
 #link("../../.github/scripts/compare_python_distributions.py")[`compare_python_distributions.py`]
-ignores only the order, timestamps and compression of the archive entries. A
+also compares entry types, symlink targets and executable permissions. It ignores
+only the order, timestamps, owners and compression of the archive entries. A
 complete new run rebuilds the distributions and can therefore stop here if a
 toolchain or system library changed since the release. To resume an interrupted
 release, prefer *Re-run failed jobs*, which reuses the distributions that the run

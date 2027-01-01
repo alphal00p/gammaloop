@@ -12,14 +12,26 @@ MANIFEST = b'[package]\nname = "example"\nversion = "1.0.0"\n'
 SOURCE = b"pub fn answer() -> u32 { 42 }\n"
 
 
-def crate(directory: Path, name: str, entries: dict[str, bytes | str]) -> Path:
-    """Write a gzipped crate archive; string values become symlinks."""
+def crate(
+    directory: Path,
+    name: str,
+    entries: dict[str, bytes | str | None],
+    modes: dict[str, int] | None = None,
+) -> Path:
+    """Write a gzipped crate archive.
+
+    String values become symlinks and entries without a value directories.
+    """
 
     path = directory / name
     with tarfile.open(path, mode="w:gz") as archive:
         for member_name, value in entries.items():
             info = tarfile.TarInfo(member_name)
-            if isinstance(value, str):
+            info.mode = (modes or {}).get(member_name, 0o644)
+            if value is None:
+                info.type = tarfile.DIRTYPE
+                archive.addfile(info)
+            elif isinstance(value, str):
                 info.type = tarfile.SYMTYPE
                 info.linkname = value
                 archive.addfile(info)
@@ -29,8 +41,8 @@ def crate(directory: Path, name: str, entries: dict[str, bytes | str]) -> Path:
     return path
 
 
-def sources(**overrides: bytes | str) -> dict[str, bytes | str]:
-    entries: dict[str, bytes | str] = {
+def sources(**overrides: bytes | str | None) -> dict[str, bytes | str | None]:
+    entries: dict[str, bytes | str | None] = {
         f"{ROOT}/Cargo.toml": MANIFEST,
         f"{ROOT}/Cargo.toml.orig": MANIFEST,
         f"{ROOT}/Cargo.lock": b"version = 4\n",
@@ -50,8 +62,8 @@ class CompareCrateArchivesTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def differences(self, entries):
-        actual = crate(self.directory, "actual.crate", entries)
+    def differences(self, entries, modes=None):
+        actual = crate(self.directory, "actual.crate", entries, modes)
         return compare_crate_archives.differences(self.expected, actual)
 
     def test_ignores_regenerated_lock_file_and_vcs_info(self):
@@ -84,8 +96,70 @@ class CompareCrateArchivesTests(unittest.TestCase):
     def test_a_symlink_never_matches_a_file(self):
         self.assertEqual(
             self.differences(sources(**{"src/lib.rs": "../README.md"})),
-            ["contents differ: src/lib.rs"],
+            ["types differ: src/lib.rs (file != symlink)"],
         )
+        # Also if the symlink's target equals the contents of the file.
+        self.assertEqual(
+            self.differences(sources(**{"src/lib.rs": SOURCE.decode()})),
+            ["types differ: src/lib.rs (file != symlink)"],
+        )
+        self.assertEqual(
+            self.differences(sources(**{"Cargo.lock": "/etc/passwd"})),
+            ["types differ: Cargo.lock (file != symlink)"],
+        )
+
+    def test_compares_symlink_targets(self):
+        self.expected = crate(
+            self.directory, "expected.crate", sources(link="src/lib.rs")
+        )
+        self.assertEqual(self.differences(sources(link="src/lib.rs")), [])
+        self.assertEqual(
+            self.differences(sources(link="/etc/passwd")), ["contents differ: link"]
+        )
+
+    def test_reports_changed_executable_permissions(self):
+        for name in ("src/lib.rs", "Cargo.toml", "Cargo.lock"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    self.differences(sources(), {f"{ROOT}/{name}": 0o755}),
+                    [f"executable permissions differ: {name}"],
+                )
+        # The umask of the packaging process does not matter.
+        self.assertEqual(self.differences(sources(), {f"{ROOT}/src/lib.rs": 0o600}), [])
+        with self.assertRaisesRegex(ValueError, "special permission bits"):
+            self.differences(sources(), {f"{ROOT}/src/lib.rs": 0o4755})
+
+    def test_reports_added_directories(self):
+        entries = {ROOT: None, **sources(examples=None)}
+        actual = self.directory / "actual.crate"
+        self.assertEqual(self.differences(entries), [f"only in {actual}: examples"])
+
+    def test_rejects_conflicting_entries(self):
+        for entries in (
+            # A directory and a file of the same name, in either order.
+            {**sources(data=None), f"{ROOT}/./data": b""},
+            {**sources(data=b""), f"{ROOT}/./data": None},
+            {**sources(data=None), f"{ROOT}/./data": "src"},
+            # A file below a file or a symlink, in either order.
+            sources(**{"data": b"", "data/file": b""}),
+            sources(**{"data/nested/file": b"", "data": b""}),
+            sources(**{"data": "src", "data/file": b""}),
+        ):
+            with (
+                self.subTest(entries=list(entries)),
+                self.assertRaisesRegex(ValueError, "conflicting archive entry"),
+            ):
+                self.differences(entries)
+
+    def test_rejects_hard_links_and_devices(self):
+        for entry_type in (tarfile.LNKTYPE, tarfile.CHRTYPE, tarfile.FIFOTYPE):
+            actual = self.directory / "actual.crate"
+            with tarfile.open(actual, mode="w:gz") as archive:
+                info = tarfile.TarInfo(f"{ROOT}/src/lib.rs")
+                info.type = entry_type
+                archive.addfile(info)
+            with self.assertRaisesRegex(ValueError, "unsupported archive entry"):
+                compare_crate_archives.differences(self.expected, actual)
 
     def test_crate_roots_must_match(self):
         renamed = {

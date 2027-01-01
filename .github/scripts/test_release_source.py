@@ -195,22 +195,119 @@ class DocumentationRegistryTests(unittest.TestCase):
         self.assertEqual(sorted(documented - registered), [])
 
 
+# A plain, single-quoted or double-quoted YAML key `uses` and its value, in a block
+# or flow mapping. The value is empty if it is on another line.
+USES_KEY = re.compile(
+    r"""(?:^|[\s{,\[])(?P<quote>["']?)uses(?P=quote)\s*:(?:\s+|$)
+    (?P<value>"[^"]*"|'[^']*'|[^\s,}\]]*)""",
+    re.VERBOSE,
+)
+# The header of a literal or folded block scalar, such as `run: |`.
+BLOCK_SCALAR = re.compile(
+    r"^(?P<indent>\s*(?:-\s+)*)(?P<key>[^\s#].*?:\s+)?(?:[!&]\S+\s+)*[|>][-+1-9]*\s*(?:#.*)?$"
+)
+PINNED_ACTION = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
+
+
+def action_references(workflow: str) -> list[str]:
+    """Return the value of every `uses` key of a workflow.
+
+    Like `release_source`, this does not depend on a YAML parser. Comments and block
+    scalars, such as scripts, are skipped. A value that is not on the line of its
+    key is returned as it is there, so that it never looks like a pinned action.
+    """
+
+    references = []
+    scalar_indent = None
+    for line in workflow.splitlines():
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if scalar_indent is not None and indent > scalar_indent:
+            continue
+        scalar_indent = None
+        if line.lstrip().startswith("#"):
+            continue
+        if header := BLOCK_SCALAR.match(line):
+            # The content is indented further than the key, or than the last dash.
+            prefix = header["indent"]
+            scalar_indent = len(prefix) if header["key"] else prefix.rfind("-")
+        # A comment starts with a number sign after a space.
+        content = re.sub(r"\s#.*$", "", line)
+        references.extend(
+            match["value"].strip("\"'") for match in USES_KEY.finditer(content)
+        )
+    return references
+
+
+def publishing_workflows() -> list[Path]:
+    """Workflows that prepare releases or publish packages and archives."""
+
+    return sorted(
+        path
+        for path in (ROOT / ".github/workflows").iterdir()
+        if path.suffix in (".yml", ".yaml")
+        and path.name.startswith(("mirror-", "publish-", "release", "zenodo-"))
+    )
+
+
 class PinnedActionTests(unittest.TestCase):
+    PIN = "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
+
     def test_publishing_workflows_pin_every_action_to_a_commit(self):
-        for name in (
-            "mirror-typst-packages.yml",
-            "publish-typst.yml",
-            "release-prepare.yml",
-            "release.yml",
-            "zenodo-backfill.yml",
-            "zenodo-sandbox.yml",
-        ):
-            text = (ROOT / ".github/workflows" / name).read_text()
-            actions = re.findall(r"^\s*(?:- )?uses: (.+)$", text, re.MULTILINE)
-            self.assertTrue(actions, name)
+        workflows = publishing_workflows()
+        self.assertLessEqual(
+            {
+                "mirror-typst-packages.yml",
+                "publish-typst.yml",
+                "release-prepare.yml",
+                "release.yml",
+                "zenodo-backfill.yml",
+                "zenodo-sandbox.yml",
+            },
+            {path.name for path in workflows},
+        )
+        for path in workflows:
+            actions = action_references(path.read_text())
+            self.assertTrue(actions, path.name)
             for action in actions:
-                with self.subTest(workflow=name, action=action):
-                    self.assertRegex(action, r"^[\w./-]+@[0-9a-f]{40} # \S+$")
+                with self.subTest(workflow=path.name, action=action):
+                    self.assertIsNotNone(PINNED_ACTION.fullmatch(action))
+
+    def test_finds_actions_in_any_yaml_style(self):
+        for step in (
+            f"- uses: {self.PIN}",
+            f"- uses: {self.PIN} # v4",
+            f"- uses:   '{self.PIN}'",
+            f'- "uses" : "{self.PIN}"  # v4',
+            f"-   name: Check out\n    uses: {self.PIN}",
+            f"- {{uses: {self.PIN}}}",
+            f"- {{name: Check out, 'uses': {self.PIN}, with: {{ref: main}}}}",
+            f"- run: |\n    uses: script\n  uses: {self.PIN}",
+            f"- run: >- # uses: comment\n\n    uses: script\n- uses: {self.PIN}",
+            f"- |\n  uses: script\n- uses: {self.PIN}",
+            f"# uses: actions/checkout@v4\n- uses: {self.PIN}",
+        ):
+            with self.subTest(step=step):
+                self.assertEqual(action_references(f"{step}\n"), [self.PIN])
+
+    def test_unpinned_actions_are_not_overlooked(self):
+        for step in (
+            "- uses: actions/checkout@v4",
+            "- uses: actions/checkout@v4 # 11d5960a326750d5838078e36cf38b85af677262",
+            "- {name: Check out, uses: actions/checkout@main}",
+            '- "uses": "actions/checkout"',
+            f"- uses: {self.PIN}0",
+            f"- uses: {self.PIN[:-1]}",
+            f"- uses:\n    {self.PIN}",
+            f"- uses: >-\n    {self.PIN}",
+            f"- uses: &checkout {self.PIN}",
+            "- uses: ./.github/actions/local",
+            "- uses: docker://alpine:latest",
+        ):
+            with self.subTest(step=step):
+                (action,) = action_references(f"{step}\n")
+                self.assertIsNone(PINNED_ACTION.fullmatch(action))
 
 
 class TagFilterTests(unittest.TestCase):
