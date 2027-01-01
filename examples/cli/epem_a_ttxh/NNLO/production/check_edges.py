@@ -3,8 +3,8 @@
 check_edges.py [--windows 40,60,80]
 
 The spectrum is LO times the terms of the NNLO correction that are known for slow tops (higgs_threshold.py) plus
-the constant REST in units of (alpha_s / pi)^2, which describes what is left of the result between 100 and 130 GeV. Its
-shape is close to that of the result. The bins with smooth edges are compared with the exact ones. The distribution
+a smooth rest with four coefficients, fitted to the bins of distribution.py. It agrees with them within their errors.
+The bins with smooth edges are compared with the exact ones. The distribution
 in the cosine needs no such test: a single photon only gives 1 and the square of the cosine, and the edges are exact for them.
 """
 
@@ -21,19 +21,26 @@ from higgs_threshold import known_terms, velocity
 from observables import cardinal, fitted_steps
 from scale import A
 
-CONSTANT, REST = -11.0, 22.0
+CONSTANT = -11.0
+
+
+def rest(v):
+    """What the known terms leave of the result, in units of (alpha_s / pi)^2."""
+    log = np.log(v)
+    return 63.9 - 26.8 * v**2 + 36.3 * log + 26.3 * log**2
 
 
 def spectrum(edges, order=8):
-    """Momenta, their weights, and the second angular moment relative to the total."""
+    """Momenta, their weights at LO, the correction divided by LO, and the second angular moment relative to the total."""
     nodes, weights = np.polynomial.legendre.leggauss(order)
     x = (nodes + 1) / 2
     widths = np.diff(edges)[:, None]
     momenta = (edges[:-1, None] + widths * np.sin(np.pi / 2 * x) ** 2).ravel()
     weights = (widths * np.pi / 4 * np.sin(np.pi * x) * weights).ravel()
     s0, s2 = density(momenta)
-    correction = sum(known_terms(velocity(momenta), CONSTANT)) + REST * A**2
-    return momenta, weights * s0 * correction, s2 / s0
+    v = velocity(momenta)
+    correction = sum(known_terms(v, CONSTANT)) + A**2 * rest(v)
+    return momenta, weights * s0, correction, s2 / s0
 
 
 def main():
@@ -52,7 +59,10 @@ def main():
         width = grid["high"] / grid["intervals"]
         knots = np.append(np.arange(grid["intervals"]) * width, LARGEST)
         inner = edges[edges < LARGEST]
-        momenta, size, ratio = spectrum(np.unique(np.append(knots, inner).round(9)))
+        momenta, size, correction, ratio = spectrum(
+            np.unique(np.append(knots, inner).round(9))
+        )
+        size = size * correction
         numbers = np.arange(grid["intervals"] + 3)
         if name == "higgs_momentum":
             splines = size @ cardinal(momenta[:, None] / width - numbers + 3)

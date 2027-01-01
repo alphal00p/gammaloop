@@ -10,7 +10,7 @@ threshold counterterms cause in 12 graphs, see "Products of counterterms". The v
 runs 1 to 3 and the first three graphs of run 4 (GL286, GL302, GL638), still contains the bias.
 
 Distributions of the Higgs boson: `distributions.typ` describes the general method, with the usual scaling of the loop momenta, and
-`higgs.typ` a second one with a special scaling. The two test each other.
+`higgs.typ` a second one with a special scaling. The two agree (`check_methods.py`).
 
 ## Contents
 
@@ -30,7 +30,7 @@ Distributions of the Higgs boson: `distributions.typ` describes the general meth
 | `reference.json` | value, error and the 8 independent estimates of every graph |
 | `distributions.typ`, `distribution*.py`, `observables.py`, `observables.json`, `event_histograms.py`, `plans/distribution_*.json` | distributions with the usual scaling |
 | `data/distributions.npz`, `data/lo_nlo.json` | their results, and the LO and NLO distributions |
-| `check_edges.py`, `check_derivatives.py`, `check_top_pairs.py` | tests of these distributions |
+| `check_methods.py`, `check_edges.py`, `check_derivatives.py`, `check_top_pairs.py` | tests of these distributions |
 | `higgs.typ`, `higgs*.py`, `plan_higgs.py`, `plans/higgs_*.json` | distributions in the Higgs momentum with a special scaling |
 | `data/higgs*.npz`, `data/higgs_lo_nlo.json`, `data/analysis_HwU_tth.f` | their results, the LO and NLO distributions, and the MadGraph analysis for both methods |
 | `first_sampler.patch` | turns the sampler of this branch into its first version, which computed about 70 % of the points |

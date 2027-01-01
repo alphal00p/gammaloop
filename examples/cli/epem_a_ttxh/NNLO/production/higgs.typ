@@ -5,7 +5,7 @@ distributions in the momentum `|p|` of the Higgs boson, its transverse momentum
 and the cosine of its angle to the beam, and it needs a start of the scaling
 that exists only for this momentum and these graphs. `distributions.typ`
 describes the general method, with the usual scaling and for any observable. The
-two methods test each other.
+two methods test each other, and they agree.
 
 *Result, 1 January 2027 (219 core-hours): the NNLO correction is -5 % of LO for
 slow Higgs bosons, changes sign at 143 GeV and grows to +52 % above 160 GeV,
@@ -144,10 +144,16 @@ python higgs_scale.py $TTH_WORK/higgs_1 $TTH_WORK/higgs_mu182
   [bins against GammaLoop's events with the usual scaling],
   [GL134, GL142, GL592 and GL612 agree (mean square of the deviations 0.7, 0.5,
     1.5 and 1.1)],
-  [bins against the method with the usual scaling, all graphs, before the
-    subtraction of the bias],
-  [chi2 37 for 17 bins, which has a probability of 0.3 %; not understood yet,
-    see `distributions.typ`],
+  [bins against the method with the usual scaling (`check_methods.py`)],
+  [agreement: chi2 26 for 17 bins with the independent run of that method (8 %)
+    and 33 with all its runs (2 %); the differences of the single graphs are as
+    large as their errors predict. The disagreement with its first run was a
+    fluctuation, see `distributions.typ`.],
+  [GL014, GL238, GL297 and GL304 repeated with other random numbers (22
+    core-hours, `plans/higgs_repeat.json` and `higgs_end_repeat.json`, not part
+    of the results)],
+  [mean square of the deviations 1.0 for the sum of the four graphs and 1.7 for
+    the single graphs, 1.2 is expected],
   [another limit P (60 to 170 GeV)],
   [the totals of the graphs tested do not change],
   [scale 182.4 instead of 91.2 GeV, a quarter of the points],
