@@ -61,6 +61,17 @@ pub struct Renormalize {
     pub result_path: Option<PathBuf>,
 }
 
+/// At most `limit` bytes of a printed result, cut between two characters, and
+/// whether something was cut.
+fn clip(mut text: String, limit: usize) -> (String, bool) {
+    if text.len() <= limit {
+        return (text, false);
+    }
+    text.truncate(text.floor_char_boundary(limit));
+    text.push_str("...");
+    (text, true)
+}
+
 impl Renormalize {
     pub fn run(&self, state: &mut State, global_cli_settings: &CLISettings) -> Result<Vec<Atom>> {
         if let Some(path) = &self.result_path {
@@ -100,18 +111,14 @@ impl Renormalize {
             None
         };
 
-        const MAX_PRINT_CHARS: usize = 4000;
+        const MAX_PRINT_BYTES: usize = 4000;
         let clip_expr = |expr: &Atom, print_namespaces: bool| -> (String, bool) {
             let expr_str = if print_namespaces {
                 format!("{:#}", expr)
             } else {
                 format!("{}", expr)
             };
-            if expr_str.len() > MAX_PRINT_CHARS {
-                (format!("{}...", &expr_str[..MAX_PRINT_CHARS]), true)
-            } else {
-                (expr_str, false)
-            }
+            clip(expr_str, MAX_PRINT_BYTES)
         };
 
         for (index, graph_term) in amplitude.graphs.iter_mut().enumerate() {
@@ -193,5 +200,28 @@ impl Renormalize {
         }
 
         Ok(renormalization_part)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clip;
+
+    #[test]
+    fn clip_cuts_between_characters() {
+        // The imaginary unit of a printed result has four bytes.
+        for (text, limit, shown, cut) in [
+            ("", 0, "", false),
+            ("𝑖", 1, "...", true),
+            ("2𝑖", 1, "2...", true),
+            ("2𝑖", 4, "2...", true),
+            ("2𝑖", 5, "2𝑖", false),
+        ] {
+            assert_eq!(
+                clip(text.to_owned(), limit),
+                (shown.to_owned(), cut),
+                "{text} at {limit}"
+            );
+        }
     }
 }
