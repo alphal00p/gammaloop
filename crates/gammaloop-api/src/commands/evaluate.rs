@@ -96,12 +96,20 @@ impl Evaluate {
         // shared structural/default model and would ignore any per-integrand parameter overlay.
         let model = state.resolve_model_for_integrand(process_id, &integrand_name)?;
 
-        let mut true_settings = global_cli_settings
-            .global
-            .generation
-            .uv
-            .vakint
-            .true_settings();
+        let vakint_settings = &global_cli_settings.global.generation.uv.vakint;
+        // The symbol of a master integral hides its poles from the series below.
+        for (method, expanded) in [
+            ("matad", vakint_settings.matad.expand_masters),
+            ("fmft", vakint_settings.fmft.expand_masters),
+        ] {
+            let methods = &vakint_settings.evaluation_methods;
+            if !expanded && methods.iter().any(|used| used == method) {
+                return Err(color_eyre::eyre::eyre!(
+                    "The orders in epsilon of an unexpanded master integral are unknown: set `global.generation.uv.vakint.{method}.expand_masters` to true."
+                ));
+            }
+        }
+        let mut true_settings = vakint_settings.true_settings();
         let vakint = vakint()?;
 
         // With `n` terms, a graph with `l` loops is complete through the power `n - l - 1` of epsilon,
@@ -302,6 +310,7 @@ mod tests {
     use gammalooprs::settings::global::MediumMode;
     use gammalooprs::settings::RuntimeSettings;
     use gammalooprs::utils::GS;
+    use gammalooprs::uv::settings::VakintSettings;
     use std::collections::HashMap;
     use std::path::PathBuf;
     use symbolica::atom::{Atom, AtomCore};
@@ -477,23 +486,22 @@ mod tests {
         terms: Option<usize>,
         numerical: bool,
     ) -> color_eyre::Result<Atom> {
-        vacuum_normalized(bodies, terms, numerical, "1")
+        vacuum_with(bodies, terms, numerical, |_| ())
     }
 
-    /// The same with this `additional_normalization` of vakint, one factor for each loop.
-    fn vacuum_normalized(
+    /// The same after a change of the settings of vakint.
+    fn vacuum_with(
         bodies: &[&str],
         terms: Option<usize>,
         numerical: bool,
-        normalization: &str,
+        change: impl FnOnce(&mut VakintSettings),
     ) -> color_eyre::Result<Atom> {
         test_initialise()?;
         let temp = tempfile::tempdir()?;
         let mut state = State::new_test();
         let mut cli_settings = CLISettings::default();
         cli_settings.state.folder = temp.path().join("state");
-        let vakint = &mut cli_settings.global.generation.uv.vakint;
-        vakint.additional_normalization = normalization.to_owned();
+        change(&mut cli_settings.global.generation.uv.vakint);
         ImportModel {
             path: "scalars-default.json".into(),
             simplify_model: true,
@@ -626,6 +634,8 @@ mod tests {
     const RING: &str = "a -> b [id=0 lmb_id=0]; b -> a [id=1];";
     const RINGS: &str =
         "a -> b [id=0 lmb_id=0]; b -> a [id=1]; c -> d [id=2 lmb_id=1]; d -> c [id=3];";
+
+    const SUNRISE: &str = "a -> b [id=0 lmb_id=0]; a -> b [id=1 lmb_id=1]; b -> a [id=2];";
 
     /// `RINGS` with `num` on the line 0 or 2.
     fn rings_with(num: &str, line: usize) -> String {
@@ -995,7 +1005,7 @@ mod tests {
         Ok(())
     }
 
-    /// With the logarithm l of m^2/mu_r^2 and the zeta value z3, the ring is i/(16 pi^2 eps) times
+    /// With the logarithm l of m^2/mu_r^2 and the zeta values z3 and z5, the ring is i/(16 pi^2 eps) times
     /// exp(-l eps + pi^2/12 eps^2 - z3/3 eps^3 + pi^4/360 eps^4 - z5/5 eps^5 + ...). The coefficients
     /// below follow by hand.
     #[test]
@@ -1183,13 +1193,18 @@ mod tests {
         }
 
         // The normalization of each loop can have a pole too.
-        let found = vacuum_normalized(&[RINGS], None, false, "1/gammalooprs::ε")?;
+        let normalized = |graph: &str, factor: &str| {
+            vacuum_with(&[graph], None, false, |vakint| {
+                vakint.additional_normalization = factor.to_owned();
+            })
+        };
+        let found = normalized(RINGS, "1/gammalooprs::ε")?;
         let expected = two(-4, &rings[..5]);
         assert!(
             vanishes(&found - &expected),
             "{found} instead of {expected}"
         );
-        let found = vacuum_normalized(&[RING], None, false, "gammalooprs::dim-3")?;
+        let found = normalized(RING, "gammalooprs::dim-3")?;
         let expected = one(-1, &["1", "-log(2)-2"]);
         assert!(
             vanishes(&found - &expected),
@@ -1197,10 +1212,9 @@ mod tests {
         );
 
         // A component of two loops beside one of one loop: the product of their values.
-        let sunrise = "a -> b [id=0 lmb_id=0]; a -> b [id=1 lmb_id=1]; b -> a [id=2];";
         let pole = "num=\"1/gammalooprs::ε\";";
-        let both = format!("{sunrise} c -> d [id=3 lmb_id=2]; d -> c [id=4]; {pole}");
-        let product = vacuum_sum(&[sunrise], Some(5), false)?
+        let both = format!("{SUNRISE} c -> d [id=3 lmb_id=2]; d -> c [id=4]; {pole}");
+        let product = vacuum_sum(&[SUNRISE], Some(5), false)?
             * vacuum_sum(&[&format!("{RING} {pole}")], Some(4), false)?;
         let found = vacuum_value(&both)?;
         let expected = through_finite(product);
@@ -1222,6 +1236,37 @@ mod tests {
             };
             assert!(error.contains("Laurent"), "{factor}: {error}");
         }
+        Ok(())
+    }
+
+    /// The sunrise was zero with one term, although it starts with 1/eps^2: its master stayed a symbol.
+    #[test]
+    fn evaluate_refuses_unexpanded_masters() -> color_eyre::Result<()> {
+        let with = |graph: &str, terms, methods: &[&str]| {
+            vacuum_with(&[graph], terms, false, |vakint| {
+                vakint.evaluation_methods = methods.iter().map(ToString::to_string).collect();
+                vakint.matad.expand_masters = false;
+                vakint.fmft.expand_masters = false;
+            })
+        };
+        for (graph, terms, methods, method) in [
+            (SUNRISE, Some(1), &["matad"][..], "matad"),
+            (RINGS, None, &["alphaloop", "matad"], "matad"),
+            (RING, None, &["alphaloop", "fmft"], "fmft"),
+        ] {
+            let error = match with(graph, terms, methods) {
+                Ok(value) => panic!("{graph}, {methods:?}: {value} instead of a refusal"),
+                Err(error) => error.to_string(),
+            };
+            let setting = format!("vakint.{method}.expand_masters");
+            assert!(
+                error.contains("epsilon") && error.contains(&setting),
+                "{error}"
+            );
+        }
+        // A method that is not in use does not matter.
+        let found = with(RINGS, None, &["alphaloop"])?;
+        assert!(vanishes(&found - vacuum_value(RINGS)?), "{found}");
         Ok(())
     }
 
