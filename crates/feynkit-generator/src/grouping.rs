@@ -14193,6 +14193,469 @@ mod tests {
         assert_eq!((same_cut(1), same_cut(-1)), ([(2, 1)].to_vec(), Vec::new()));
     }
 
+    /// Internal lines of a diagram with sewn beams, and a partition of the vertices.
+    #[derive(Clone, Copy)]
+    struct CutLadder {
+        /// The outgoing and the incoming vertex of every beam.
+        beams: &'static [(usize, usize)],
+        /// The ends and the PDG code of every line.
+        lines: &'static [(usize, usize, i64)],
+        /// The lines that carry the loop momenta.
+        loops: &'static [usize],
+        /// The vertices on the right of the cut.
+        right: &'static [usize],
+        /// The line whose momentum `q` stands in the numerator `q.p` with the momentum `p` of
+        /// the first beam; the numerator is one without it.
+        contracted: Option<usize>,
+        /// The vertices on the right of a threshold candidate.
+        threshold: Option<&'static [usize]>,
+        /// The spectator connections on the left and on the right, for a spectator cut in place
+        /// of the physical one. It crosses no line if `right` is empty.
+        spectators: Option<[&'static [usize]; 2]>,
+    }
+
+    /// A two-loop ladder: `hp` runs through the vertex 1, `hm` through 2, `phi` between them. The
+    /// cut crosses one line of each, and `q` is the momentum of the uncut `hp` line.
+    const LADDER: CutLadder = CutLadder {
+        beams: &[(0, 3)],
+        lines: &[(0, 1, 37), (1, 3, 37), (0, 2, -37), (2, 3, -37), (2, 1, 25)],
+        loops: &[0, 4],
+        right: &[0, 1],
+        contracted: Some(0),
+        threshold: None,
+        spectators: None,
+    };
+
+    /// `LADDER` with the vertices 1 and 2 exchanged.
+    const RENAMED_LADDER: CutLadder = CutLadder {
+        lines: &[(0, 1, -37), (1, 3, -37), (0, 2, 37), (2, 3, 37), (1, 2, 25)],
+        loops: &[2, 4],
+        right: &[0, 2],
+        contracted: Some(2),
+        ..LADDER
+    };
+
+    /// The mirror image of `LADDER`: the crossed lines carry the same momenta from left to right,
+    /// the two uncut lines have exchanged sides.
+    const MIRRORED_LADDER: CutLadder = CutLadder {
+        lines: &[(0, 1, -37), (1, 3, -37), (0, 2, 37), (2, 3, 37), (2, 1, 25)],
+        loops: &[3, 4],
+        right: &[0, 1],
+        contracted: Some(3),
+        ..LADDER
+    };
+
+    impl CutLadder {
+        fn diagram(self, model: &Arc<Model>) -> FeynmanDiagram {
+            let mut builder = FeynmanDiagram::builder(Arc::clone(model), "ladder");
+            let last = self.lines.iter().map(|&(from, to, _)| from.max(to)).max();
+            let vertices = (0..=last.unwrap()).map(|index| {
+                builder.add_vertex(DiagramVertex {
+                    name: format!("v{index}"),
+                    interaction: None,
+                    numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
+                })
+            });
+            let vertices = vertices.collect::<Vec<_>>();
+            let beams = self.beams.iter().enumerate().map(|(index, &(from, to))| {
+                let mut beam = DiagramEdge::new(particle(model, 21), false);
+                beam.external = Some(leg("incoming", index, ExternalState::Incoming, index));
+                builder
+                    .add_edge(vertices[from], vertices[to], beam)
+                    .unwrap()
+            });
+            let beam = beams.collect::<Vec<_>>()[0];
+            let edges = self
+                .lines
+                .iter()
+                .map(|&(from, to, pdg)| {
+                    let particle = particle(model, pdg);
+                    let directed = !model.particle_is_self_conjugate(particle);
+                    let edge = DiagramEdge::new(particle, directed);
+                    builder
+                        .add_edge(vertices[from], vertices[to], edge)
+                        .unwrap()
+                })
+                .collect::<Vec<_>>();
+            let loops = self.loops.iter().map(|&line| edges[line]);
+            let diagram = builder
+                .build()
+                .unwrap()
+                .with_loop_momentum_edges(&loops.collect::<Vec<_>>())
+                .unwrap();
+            let sides = |right: &[usize]| {
+                diagram.half_edges().partition(|half_edge| {
+                    let node = diagram
+                        .underlying()
+                        .node_id(diagram.half_edge_id(*half_edge).unwrap());
+                    !right.contains(&node.0)
+                })
+            };
+            let cut = || {
+                let diagram = diagram.clone();
+                diagram
+                    .with_cut_partitions(vec![sides(self.right)])
+                    .unwrap()
+            };
+            let diagram = if let Some([left, right]) = self.spectators {
+                let crossed = (!self.right.is_empty()).then(|| cut().cuts()[0].cut.clone());
+                let cut = DiagramSpectatorCut {
+                    cut: crossed.unwrap_or_default(),
+                    left_spectators: left.to_vec(),
+                    right_spectators: right.to_vec(),
+                };
+                diagram.with_spectator_cuts(vec![cut])
+            } else {
+                let thresholds = self.threshold.iter().map(|right| sides(right));
+                cut().with_topology_threshold_partitions(thresholds.collect())
+            };
+            let index = Minkowski {}
+                .new_rep(4)
+                .to_symbolic([symbols::vertex_index().call((0, 9))]);
+            let momentum =
+                |edge: EdgeId| function!(kinematics_symbols::momentum(), edge.0 as i64, &index);
+            let numerator = self
+                .contracted
+                .map_or(Atom::one(), |line| momentum(edges[line]) * momentum(beam));
+            let diagram = diagram
+                .unwrap()
+                .with_numerator(SymbolicTensor::infer(numerator).unwrap())
+                .unwrap()
+                .with_overall_factor(Atom::one());
+            diagram.validate().unwrap();
+            diagram
+        }
+
+        /// The number of groups of two diagrams, without and with left/right symmetrization.
+        fn groups(model: &Arc<Model>, pair: [Self; 2]) -> [usize; 2] {
+            let sources = pair.map(|ladder| ladder.diagram(model));
+            [false, true].map(|symmetrize_left_right| {
+                let grouping = Grouping::UpToScalar(exact_options());
+                group_shapes(model, sources.to_vec(), &grouping, symmetrize_left_right).len()
+            })
+        }
+    }
+
+    #[test]
+    fn cuts_are_matched_by_the_momenta_that_cross_them() {
+        let model = Arc::new(model());
+        // The routed propagators and the numerators of every pair agree. The numbers are
+        // contributions `N / D` at one point: all masses 3, the beam (21, 0, 0, 0), and the
+        // outgoing hp (5, 4, 0, 0), hm (7, 2, 6, 0), phi (9, -6, -6, 0).
+        let other_cut = CutLadder {
+            right: &[0, 1],
+            ..RENAMED_LADDER
+        };
+        let other_contraction = CutLadder {
+            right: &[0, 2],
+            ..MIRRORED_LADDER
+        };
+        // phi and chi have the same mass.
+        let neutral = |lines| CutLadder { lines, ..LADDER };
+        let phi_chi = neutral(&[(0, 1, 25), (1, 3, 25), (0, 2, 35), (2, 3, 35), (2, 1, 37)]);
+        let chi_phi = neutral(&[(0, 1, 35), (1, 3, 35), (0, 2, 25), (2, 3, 25), (2, 1, 37)]);
+        let phi_chi_reversed =
+            neutral(&[(0, 1, 25), (1, 3, 25), (0, 2, 35), (2, 3, 35), (2, 1, -37)]);
+        let charges_reversed =
+            neutral(&[(0, 1, -37), (1, 3, -37), (0, 2, 37), (2, 3, 37), (2, 1, 25)]);
+        // Two uncut lines in a row on the right of a two-particle cut, and on its left.
+        let chain = |lines, loops, right| CutLadder {
+            lines,
+            loops,
+            right,
+            contracted: None,
+            ..LADDER
+        };
+        let chain_right = chain(
+            &[(0, 1, 25), (1, 2, 25), (2, 3, 25), (2, 3, 35)],
+            &[2],
+            &[0, 1, 2],
+        );
+        let chain_left = chain(
+            &[(0, 1, 25), (0, 1, 35), (1, 2, 25), (2, 3, 25)],
+            &[0],
+            &[0],
+        );
+        for (name, pair, expected) in [
+            ("vertices renamed", [LADDER, RENAMED_LADDER], [1, 1]),
+            // -336/33957 and -147/33957: in the second diagram the cut hp line carries `q`.
+            ("cut through other momenta", [LADDER, other_cut], [2, 2]),
+            ("other uncut line", [LADDER, other_contraction], [2, 2]),
+            // The mirror image, which left/right symmetrization identifies.
+            ("sides exchanged", [LADDER, MIRRORED_LADDER], [2, 1]),
+            (
+                "sides of a chain exchanged",
+                [chain_right, chain_left],
+                [2, 1],
+            ),
+            // An observable sees phi and chi, hp and hm with each other's momenta.
+            ("families on other lines", [phi_chi, chi_phi], [2, 2]),
+            ("one charge reversed", [phi_chi, phi_chi_reversed], [2, 2]),
+            // The charge-blind rule of `charge_blind_cut_labels_are_grouped_as_on_main`.
+            ("both charges reversed", [LADDER, charges_reversed], [1, 1]),
+        ] {
+            assert_eq!(CutLadder::groups(&model, pair), expected, "{name}");
+        }
+        // One two-particle cut for all, and a threshold candidate at three lines.
+        let threshold = |ladder, threshold| CutLadder {
+            right: &[0],
+            threshold: Some(threshold),
+            ..ladder
+        };
+        let spectators = |left, right| {
+            move |ladder| CutLadder {
+                spectators: Some([left, right]),
+                ..ladder
+            }
+        };
+        // A threshold candidate leaves out the vertices of the initial state that fixed lines
+        // touch, and these lines are not crossed, whatever they join. What hangs on them, a bubble
+        // or a tadpole, can be on either side.
+        let uncontracted = |beams, lines, loops, right| {
+            move |threshold| CutLadder {
+                beams,
+                lines,
+                loops,
+                right,
+                contracted: None,
+                threshold: Some(threshold),
+                ..LADDER
+            }
+        };
+        let bridged = uncontracted(
+            &[(0, 1)],
+            &[
+                (1, 2, 25),
+                (2, 3, 25),
+                (2, 3, 25),
+                (3, 0, 25),
+                (1, 4, 25),
+                (4, 1, 25),
+            ],
+            &[1, 4],
+            &[0, 3],
+        );
+        let twice_bridged = uncontracted(
+            &[(0, 1)],
+            &[
+                (1, 2, 25),
+                (2, 3, 25),
+                (2, 3, 25),
+                (3, 0, 25),
+                (1, 4, 25),
+                (4, 1, 25),
+                (0, 5, 25),
+                (5, 0, 25),
+            ],
+            &[1, 4, 6],
+            &[0, 3, 5],
+        );
+        let tadpole = uncontracted(
+            &[(5, 2), (5, 1)],
+            &[
+                (0, 0, 25),
+                (0, 2, 25),
+                (1, 3, 25),
+                (1, 4, 25),
+                (2, 4, 25),
+                (3, 4, 25),
+                (3, 5, 25),
+            ],
+            &[0, 2],
+            &[3, 5],
+        );
+        let at_removed_vertex = |loops: &'static [usize]| CutLadder {
+            loops,
+            right: &[0, 3, 4],
+            contracted: Some(loops[2]),
+            ..twice_bridged(&[0, 3])
+        };
+        // Two bubbles joined by three lines, of which a spectator cut crosses the middle one.
+        let between_bubbles = |loops: &'static [usize]| CutLadder {
+            lines: &[
+                (0, 1, 25),
+                (0, 1, 25),
+                (1, 2, 25),
+                (2, 3, 25),
+                (3, 4, 25),
+                (4, 5, 25),
+                (4, 5, 25),
+            ],
+            beams: &[(0, 5)],
+            loops,
+            right: &[0, 1, 2],
+            contracted: Some(loops[0]),
+            ..LADDER
+        };
+        // Without a crossed line.
+        let alone = |ladder| CutLadder {
+            right: &[],
+            ..ladder
+        };
+        // One loop with four lines of the momentum `q`, two on each side of the second beam.
+        let equal_lines = |right, threshold| {
+            let lines = &[
+                (0, 1, 25),
+                (1, 2, 25),
+                (2, 3, 25),
+                (3, 4, 25),
+                (4, 5, 25),
+                (0, 6, 25),
+                (6, 5, 25),
+            ];
+            uncontracted(&[(5, 0), (2, 3)], lines, &[0], right)(threshold)
+        };
+        // The crossed momenta run backwards: `q` and `-q` in the numerator for one final state.
+        let backwards = CutLadder {
+            right: &[2, 3],
+            ..LADDER
+        };
+        for (name, pair, expected) in [
+            (
+                "renamed threshold",
+                [
+                    threshold(LADDER, &[0, 1]),
+                    threshold(RENAMED_LADDER, &[0, 2]),
+                ],
+                [1, 1],
+            ),
+            // The subtraction would act where three other momenta are on shell.
+            (
+                "threshold of other momenta",
+                [
+                    threshold(LADDER, &[0, 1]),
+                    threshold(RENAMED_LADDER, &[0, 1]),
+                ],
+                [2, 2],
+            ),
+            (
+                "threshold of the mirror image",
+                [
+                    threshold(LADDER, &[0, 1]),
+                    CutLadder {
+                        right: &[0, 1, 2],
+                        threshold: Some(&[0, 1]),
+                        ..MIRRORED_LADDER
+                    },
+                ],
+                [2, 1],
+            ),
+            (
+                "bubble on either side",
+                [bridged(&[0, 4]), bridged(&[0, 2, 3, 4])],
+                [2, 2],
+            ),
+            (
+                "tadpole on either side",
+                [tadpole(&[3, 4, 5]), tadpole(&[0, 3, 4, 5])],
+                [2, 2],
+            ),
+            // Two crossed lines and four.
+            (
+                "one bubble more",
+                [twice_bridged(&[0, 4, 5]), twice_bridged(&[0, 4])],
+                [2, 2],
+            ),
+            // The candidate crosses the bubble at 0, which carries `q` in the first diagram only.
+            (
+                "other bubble",
+                [at_removed_vertex(&[1, 4, 6]), at_removed_vertex(&[1, 6, 4])],
+                [2, 2],
+            ),
+            // The cut and the candidate each cross two of the equal lines: the same two, and others.
+            (
+                "other equal lines",
+                [
+                    equal_lines(&[2, 4, 5], &[2, 4, 5, 6]),
+                    equal_lines(&[2, 4, 5], &[1, 2, 5, 6]),
+                ],
+                [2, 2],
+            ),
+            (
+                "equal lines exchanged in both",
+                [
+                    equal_lines(&[2, 4, 5], &[2, 4, 5, 6]),
+                    equal_lines(&[1, 2, 5], &[1, 2, 5, 6]),
+                ],
+                [1, 1],
+            ),
+            // The spectator cuts of the master decide on the selection of its group.
+            (
+                "renamed spectator cut",
+                [LADDER, RENAMED_LADDER].map(spectators(&[0], &[0])),
+                [1, 1],
+            ),
+            (
+                "spectator cut of other momenta",
+                [LADDER, other_cut].map(spectators(&[0], &[0])),
+                [2, 2],
+            ),
+            (
+                "spectator cut backwards",
+                [LADDER, backwards].map(spectators(&[0], &[0])),
+                [2, 2],
+            ),
+            (
+                "spectator on the other side",
+                [spectators(&[0], &[])(LADDER), spectators(&[], &[0])(LADDER)],
+                [2, 2],
+            ),
+            (
+                "spectator of the mirror image",
+                [
+                    spectators(&[0], &[])(LADDER),
+                    spectators(&[], &[0])(MIRRORED_LADDER),
+                ],
+                [2, 1],
+            ),
+            // `q` is the momentum of the bubble on the right, and of the one on the left.
+            (
+                "bubbles exchanged beside a spectator cut",
+                [between_bubbles(&[0, 5]), between_bubbles(&[5, 0])].map(spectators(&[0], &[0])),
+                [2, 1],
+            ),
+            (
+                "only the spectator, and the mirror image",
+                [
+                    spectators(&[0], &[])(alone(LADDER)),
+                    spectators(&[], &[0])(alone(MIRRORED_LADDER)),
+                ],
+                [2, 1],
+            ),
+        ] {
+            assert_eq!(CutLadder::groups(&model, pair), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn cuts_through_oriented_denominators_are_matched_by_momentum() {
+        // The denominators of chi and eta have a term that is odd in the momentum, so the sign
+        // of a momentum tells their lines apart.
+        let propagators = [("chi", "M"), ("eta", "N")].map(|(particle, mass)| {
+            format!(
+                r#"{{"name":"{particle}_prop","particle":"{particle}","numerator":"1","denominator":"(UFO::{{}}::P(UFO::{{}}::idx(1,1)))^2+-1*UFO::{{}}::{mass}^2+UFO::{{}}::{mass}*UFO::{{}}::P(UFO::{{}}::idx(1,1))"}}"#
+            )
+        });
+        let model = Arc::new(model_with_propagators(&propagators.join(",")));
+        let first = CutLadder {
+            lines: &[(0, 1, 35), (1, 3, 45), (2, 0, 35), (3, 2, 45), (2, 1, 25)],
+            contracted: None,
+            ..LADDER
+        };
+        let second = |right| CutLadder {
+            lines: &[(1, 0, 35), (3, 1, 45), (0, 2, 35), (2, 3, 45), (1, 2, 25)],
+            loops: &[2, 4],
+            right,
+            contracted: None,
+            ..LADDER
+        };
+        // At the point of `cuts_are_matched_by_the_momenta_that_cross_them`, with the outgoing
+        // chi (5, 4, 0, 0) and eta (7, 2, 6, 0): 1/34587 and 1/29295.
+        assert_eq!(CutLadder::groups(&model, [first, second(&[0, 1])]), [2, 2]);
+        // 1/34587 twice.
+        assert_eq!(CutLadder::groups(&model, [first, second(&[0, 2])]), [1, 1]);
+    }
+
     #[test]
     fn numerator_matches_require_the_same_threshold_records() {
         // The same physical cut in both diagrams; only the first records it as a topology
