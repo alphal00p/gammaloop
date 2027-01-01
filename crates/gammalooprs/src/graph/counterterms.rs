@@ -75,8 +75,9 @@ impl Graph {
 
     /// Refuse a graph with a power of the regulator other than 0. Such a coupling has no number, and
     /// the pole part of a loop is taken before the couplings are put in: of (a/ε + b)(c/ε), the
-    /// product b c/ε would be lost. A graph is checked when it is read, and again where a computation
-    /// starts, because a program can change it in between.
+    /// product b c/ε would be lost. A graph is checked when it is read, and again at both steps of a
+    /// generation and where it is renormalized, evaluated without lines or exported as UV forests,
+    /// because a program can change it in between.
     pub(crate) fn validate_regulator(&self) -> Result<()> {
         let Some(stated) = self.model.regularization() else {
             return Ok(());
@@ -163,7 +164,7 @@ mod tests {
     use crate::initialisation::test_initialise;
     use crate::integrands::process::ProcessIntegrand;
     use crate::model::{InputParamCard, Model, ModelGammaLoopExt, UFOSymbol};
-    use crate::processes::{GraphGenerationStats, Process, ProcessDefinition};
+    use crate::processes::{GraphGenerationStats, Process, ProcessCollection, ProcessDefinition};
     use crate::settings::global::GenerationSettings;
     use crate::settings::{GlobalSettings, RuntimeSettings};
     use crate::utils::{F, vakint};
@@ -460,12 +461,25 @@ mod tests {
         (process, started.err().map(|error| format!("{error:?}")))
     }
 
-    /// The second step.
-    fn finish(process: &mut Process, model: &Model, subtract_uv: bool) {
+    /// The second step, and its error if there is one.
+    fn finish(process: &mut Process, model: &Model, subtract_uv: bool) -> Option<String> {
         let pool = ThreadPoolBuilder::new().num_threads(1).build().unwrap();
         let runtime = &RuntimeSettings::default();
         (process.generate_integrands(model, &settings(subtract_uv), runtime.into(), &pool))
-            .unwrap();
+            .err()
+            .map(|error| format!("{error:?}"))
+    }
+
+    /// The graph between the two steps.
+    fn prepared(process: &mut Process) -> &mut Graph {
+        match &mut process.collection {
+            ProcessCollection::Amplitudes(it) => {
+                &mut it.get_mut("counterterms").unwrap().graphs[0].graph
+            }
+            ProcessCollection::CrossSections(it) => {
+                &mut it.get_mut("counterterms").unwrap().supergraphs[0].graph
+            }
+        }
     }
 
     /// The error of an export of the UV forests, if there is one.
@@ -476,8 +490,8 @@ mod tests {
             .map(|error| format!("{error:?}"))
     }
 
-    /// The same at the start of a generation, and of an export of the UV forests. A line has two
-    /// masses: that of its particle, and the source of the number.
+    /// The same where a generation starts, where its second step starts, and in an export of the UV
+    /// forests. A line has two masses: that of its particle, and the source of the number.
     #[test]
     fn a_generation_starts_with_the_check() {
         test_initialise().unwrap();
@@ -504,7 +518,12 @@ mod tests {
                 }
                 let (mut process, error) = prepare(clean, kind, &model, subtract_uv);
                 assert_eq!(error, None);
-                finish(&mut process, &model, subtract_uv);
+                for change in [&factor as &dyn Fn(&mut Graph), &mass] {
+                    let mut process = process.clone();
+                    change(prepared(&mut process));
+                    refused(finish(&mut process, &model, subtract_uv));
+                }
+                assert_eq!(finish(&mut process, &model, subtract_uv), None);
                 assert_eq!(export(&process, &model), None);
                 factor(match process.get_integrand_mut("counterterms").unwrap() {
                     ProcessIntegrand::Amplitude(integrand) => {
@@ -538,7 +557,8 @@ mod tests {
             refused(prepare(graph.clone(), kind, &model, true).1);
             let (mut process, error) = prepare(graph, kind, &model, false);
             assert_eq!(error, None);
-            finish(&mut process, &model, false);
+            refused(finish(&mut process.clone(), &model, true));
+            assert_eq!(finish(&mut process, &model, false), None);
             assert_eq!(export(&process, &model), None);
             process.settings_history = Some(settings(true));
             refused(export(&process, &model));
