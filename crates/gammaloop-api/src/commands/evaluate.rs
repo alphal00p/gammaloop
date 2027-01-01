@@ -993,7 +993,7 @@ mod tests {
     /// The energy of a line depends on the spatial loop momentum, and stayed in the result.
     #[test]
     fn evaluate_refuses_the_energies_of_the_loop() -> color_eyre::Result<()> {
-        for head in ["OSE(#)", "E(#)", "OnShellEnergy(#,gammalooprs::x)"] {
+        for head in ["OSE(#)", "E(#)"] {
             let energy =
                 |line: usize| format!("gammalooprs::{head}^2").replace('#', &line.to_string());
             for (graph, line) in [
@@ -1019,6 +1019,37 @@ mod tests {
             let found = vacuum_value(&graph)?;
             let value = vacuum_value(RING)? * parse!(energy(2));
             assert!((&found - &value).expand().is_zero(), "{graph}: {found}");
+        }
+        Ok(())
+    }
+
+    /// `OnShellEnergy(owner, invariant)` is no energy of a line: its invariant decides.
+    #[test]
+    fn evaluate_keeps_an_on_shell_energy_only_if_its_invariant_is_constant(
+    ) -> color_eyre::Result<()> {
+        let ring = vacuum_value(RING)?;
+        let spatial = "spenso::dot(Q3(0,spenso::mink(4)),Q3(0,spenso::mink(4)))";
+        let momenta = [
+            squared_momentum("Q", 0),
+            squared_momentum("K", 0),
+            spatial.to_owned(),
+            "Q(0,spenso::cind(0))".to_owned(),
+        ];
+        for place in ["num", "projector", "overall_factor"] {
+            for power in [1, 2] {
+                let energy =
+                    |invariant: &str| format!("gammalooprs::OnShellEnergy(0,{invariant})^{power}");
+                let constant = energy("gammalooprs::x");
+                let found = vacuum_value(&format!("{RING} {place}=\"{constant}\";"))?;
+                let value = &ring * parse!(constant);
+                assert!((&found - &value).expand().is_zero(), "{place}: {found}");
+                for momentum in &momenta {
+                    let graph = format!("{RING} {place}=\"{}\";", energy(momentum));
+                    if let Ok(value) = vacuum_value(&graph) {
+                        panic!("{graph}: {value} instead of a refusal");
+                    }
+                }
+            }
         }
         Ok(())
     }

@@ -1517,7 +1517,7 @@ impl AmplitudeGraph {
                 line.0
             ));
         }
-        let energies = [GS.ose, GS.energy, GS.on_shell_energy];
+        let energies = [GS.ose, GS.energy];
         let energy =
             (self.graph.iter_edges_of(&lines)).find(|(_, line, _)| contains(&energies, *line));
         if let Some((_, line, _)) = energy {
