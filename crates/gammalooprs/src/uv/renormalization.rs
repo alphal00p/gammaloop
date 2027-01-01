@@ -6,6 +6,7 @@ use idenso::tensor::SymbolicTensor;
 use idenso::{CookMode, CookSettings};
 use linnet::half_edge::involution::EdgeIndex;
 use spenso::structure::IndexedStructure;
+use spenso::structure::representation::{LibraryRep, Minkowski};
 use symbolica::atom::{Atom, AtomCore, AtomView};
 use symbolica::coefficient::CoefficientView;
 use thiserror::Error;
@@ -166,8 +167,9 @@ impl RenormalizationPart {
     ///
     /// Fails if ε stands in a denominator with other terms, also if it would cancel. So
     /// a projector with 1/(d - 1) is refused, and a factor 1/ε is not. Fails too for a
-    /// non-integer power of ε, for ε in a function, for a rational polynomial that is
-    /// stored as one number, and for an infinite or undefined number.
+    /// non-integer power of ε, for ε, d or dh in a function, for a rational polynomial that
+    /// is stored as one number, and for an infinite or undefined number, also where a factor
+    /// that becomes zero stands beside it.
     pub fn laurent_coefficients(&self) -> Result<BTreeMap<i64, Atom>, RenormalizationPartError> {
         laurent_coefficients(&self.expression)
     }
@@ -201,14 +203,10 @@ pub(crate) fn laurent_coefficients(
     if !is_finite(expression) {
         return Err(RenormalizationPartError::NotFinite);
     }
-    if has_packed_polynomial(expression) {
-        return Err(RenormalizationPartError::NotLaurent);
+    if let Some(refusal) = hidden_refusal(expression) {
+        return Err(refusal);
     }
-    // This can make a factor zero, and so remove an infinity or make a new one.
     let expression = Integrated::dimensionally_regularized(expression);
-    if !is_finite(&expression) {
-        return Err(RenormalizationPartError::NotFinite);
-    }
     let split =
         NumericalEvaluationResult::epsilon_coefficients(expression.as_view(), GS.dim_epsilon)
             .map_err(|_| RenormalizationPartError::NotLaurent)?;
@@ -231,18 +229,34 @@ pub(crate) fn laurent_coefficients(
     Ok(coefficients)
 }
 
-/// True if a rational polynomial is stored as one number in the expression. A replacement
-/// or a split does not look into it, so an ε, d or dh in it would be overlooked.
-fn has_packed_polynomial(expression: &Atom) -> bool {
-    let mut packed = false;
+/// Refuses what could disappear before the split: with d = 4 - 2ε a factor can become
+/// zero, and it takes along what stands beside it.
+fn hidden_refusal(expression: &Atom) -> Option<RenormalizationPartError> {
+    let slot = LibraryRep::from(Minkowski {}).symbol();
+    let mut refusal = None;
     expression.visitor(&mut |view| {
-        if let AtomView::Num(number) = view {
-            let number = number.get_coeff_view();
-            packed |= matches!(number, CoefficientView::RationalPolynomial(_));
+        if refusal.is_some() || view.get_symbol() == Some(slot) {
+            return false;
         }
-        !packed
+        let regular = || Integrated::dimensionally_regularized(&view.to_owned());
+        // A replacement or a split does not look into a rational polynomial in one number.
+        let packed = matches!(view, AtomView::Num(number)
+            if matches!(number.get_coeff_view(), CoefficientView::RationalPolynomial(_)));
+        let opaque = match view {
+            AtomView::Fun(_) => true,
+            AtomView::Pow(power) => !matches!(power.get_exp(), AtomView::Num(_)),
+            _ => false,
+        };
+        let dimensional = || view.contains_symbol(GS.dim_epsilon) || regular().as_view() != view;
+        if packed || opaque && dimensional() {
+            refusal = Some(RenormalizationPartError::NotLaurent);
+        } else if matches!(view, AtomView::Pow(_)) && !is_finite(&regular().expand()) {
+            // A denominator can be zero only after the expansion.
+            refusal = Some(RenormalizationPartError::NotFinite);
+        }
+        true
     });
-    packed
+    refusal
 }
 
 /// False if the expression contains an infinite or undefined number, exact or decimal.
@@ -539,23 +553,33 @@ mod tests {
             let refused = Err(RenormalizationPartError::NotFinite);
             assert_eq!(laurent_coefficients(&(&a / &epsilon + undefined)), refused);
         }
-        // With d = 4 - 2ε this factor becomes zero, and the infinity in the function with it.
+        // With d = 4 - 2ε both become zero, the second one only after the expansion of its
+        // coefficient.
         let zero = Atom::var(GS.dim) - Atom::num(4) + Atom::num(2) * &epsilon;
-        let infinity = Atom::num(Coefficient::Infinity(None));
-        let hidden = &zero * function!(symbol!("renormalization_test::f"), infinity, 2);
-        let refused = Err(RenormalizationPartError::NotFinite);
-        assert_eq!(laurent_coefficients(&hidden), refused);
-        // Both denominators become zero with d = 4 - 2ε, the second one only after the
-        // expansion of its coefficient.
         let four = Atom::var(GS.dim) - Atom::var(GS.dim_hat);
-        for vanishing in [
-            zero,
-            (&a + Atom::one()) * four - Atom::num(4) * &a - Atom::num(4),
-        ] {
+        let late_zero = (&a + Atom::one()) * four - Atom::num(4) * &a - Atom::num(4);
+        for vanishing in [&zero, &late_zero] {
             assert_eq!(
                 laurent_coefficients(&(vanishing.pow(-1) + &a / &epsilon)),
                 Err(RenormalizationPartError::NotFinite)
             );
+        }
+        // A zero factor does not hide what stands beside it.
+        let f = |argument: Atom| function!(symbol!("renormalization_test::f"), argument, 2);
+        for (beside, refusal) in [
+            (
+                f(Atom::num(Coefficient::Infinity(None))),
+                RenormalizationPartError::NotFinite,
+            ),
+            (late_zero.pow(-1), RenormalizationPartError::NotFinite),
+            (f(zero.pow(-1)), RenormalizationPartError::NotLaurent),
+            (
+                late_zero.pow(&epsilon - Atom::one()),
+                RenormalizationPartError::NotLaurent,
+            ),
+        ] {
+            let hidden = &zero * beside / &epsilon;
+            assert_eq!(laurent_coefficients(&hidden), Err(refusal), "{hidden}");
         }
         // The first entry is the leading pole, also if a lower power cancels.
         let cancelling = (&a + Atom::one()).pow(2) - &a * (&a + Atom::num(2)) - Atom::one();
