@@ -4563,8 +4563,9 @@ through_function["functions"].append(
 through_function["couplings"][0]["expression"] = "scaled(2)"
 through_function = fk.Model.from_json(json.dumps(through_function))
 assert through_function.coupling("GC1").value == 2.0 + 0.0j
+cleared = through_function.with_massless(["s"]).coupling("GC1")
 try:
-    through_function.with_massless(["s"]).coupling("GC1").value
+    cleared.value
 except fk.model.ModelError:
     pass
 else:
