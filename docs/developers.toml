@@ -766,7 +766,7 @@ anchor = "pub struct Model {"
 # serialization and fingerprints.
 # Reviewed 2026-12-31: a model of version 2 has its names without `UFO::`, and they are checked before the expressions are
 # simplified. The architecture note says so.
-digest = "457b6a93ee52cf630cf49c280d31b177a7afc0ff"
+digest = "09f723c0d3418c3cf631cc1348365e0455edb5a6"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
