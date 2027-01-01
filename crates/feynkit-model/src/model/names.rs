@@ -246,14 +246,26 @@ fn names_in(expression: AtomView, tensors: fn(&str) -> bool) -> BTreeSet<(String
         if let AtomView::Fun(tensor) = atom
             && tensors(name)
         {
-            let below = tensor.iter().flat_map(|index| names_in(index, no_tensor));
-            names.extend(below.map(|(name, form)| match form {
-                Form::Prefixed | Form::Hidden | Form::Undefined => (name, form),
-                _ => (
-                    name.trim_start_matches("symbolica::").to_owned(),
-                    Form::Index,
-                ),
-            }));
+            for index in tensor.iter() {
+                let below = names_in(index, no_tensor).into_iter();
+                names.extend(below.filter_map(|(name, form)| match form {
+                    Form::Prefixed | Form::Hidden | Form::Undefined => Some((name, form)),
+                    Form::BuiltIn | Form::Fixed => None,
+                    _ => Some((name, Form::Index)),
+                }));
+                // A file can declare a built-in function, such as `sec`, also if it has a value here.
+                index.visitor(&mut |atom| {
+                    let symbol = match atom {
+                        AtomView::Var(variable) => variable.get_symbol(),
+                        AtomView::Fun(function) => function.get_symbol(),
+                        _ => return true,
+                    };
+                    if is_built_in(symbol) {
+                        names.insert((symbol.get_stripped_name().to_owned(), Form::Index));
+                    }
+                    true
+                });
+            }
             return false;
         }
         let form = match arguments {
@@ -440,9 +452,9 @@ impl Model {
     /// zero.
     ///
     /// `parsed` has the expressions of a file of version 2 as they were parsed. They can lose a name
-    /// later: a parameter that is zero takes a term away. What needs a value is searched for where
-    /// `complexconjugate` is replaced: `1/complexconjugate(0)` has none. In version 1, the expressions
-    /// of the model are checked.
+    /// later: a parameter that is zero takes a term away. Numbers, the fixed arguments of built-in
+    /// functions and the names of indices are checked also where `complexconjugate` is replaced:
+    /// `1/complexconjugate(0)` has no value. In version 1, the expressions of the model are checked.
     pub(super) fn validate_names(&self, parsed: &[Parsed]) -> Result<(), ModelError> {
         use EntityKind::{
             Coupling, FormFactor, LorentzStructure, ModelFunction, Parameter, Propagator,
@@ -508,10 +520,13 @@ impl Model {
                 functions.any(|it| it.name == target && it.arguments.len() == arguments)
             };
             let mut names = names_in(parsed.read.as_view(), tensors);
-            // An index, a fixed argument and a number are checked as the model keeps them.
+            // A fixed argument and a number are checked as the model keeps them, and an index both
+            // ways: `mu(complexconjugate(1))` is kept as `mu(1)`.
             if let Some(lowered) = &parsed.lowered {
                 let is_kept = |form| matches!(form, Form::Fixed | Form::Undefined | Form::Index);
-                names.retain(|(_, form)| !is_kept(*form));
+                names.retain(|(name, form)| {
+                    !is_kept(*form) || *form == Form::Index && name != CONJUGATE
+                });
                 let lowered = names_in(lowered.as_view(), tensors);
                 names.extend(lowered.into_iter().filter(|(_, form)| is_kept(*form)));
             }
@@ -559,7 +574,7 @@ impl Model {
                     _ if target == CONJUGATE => {
                         "this function of UFO is read as `conj`, and has one argument"
                     }
-                    Form::Call(_) if ["complex", "Slash"].contains(&target.as_str()) => {
+                    Form::Call(_) if ["complex", "Slash", "ZERO"].contains(&target.as_str()) => {
                         "this function name is reserved: no function can have it"
                     }
                     Form::Call(_) if is_indexed(&target) => {
