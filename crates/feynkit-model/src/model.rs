@@ -1773,7 +1773,7 @@ impl Model {
         // Dependencies may be declared in any order, so close over them first. A call depends on
         // the body of the function too. A variable and a function can have the same name, so each
         // name is kept with whether it is called, and `mass()` counts as both. In a body, an
-        // argument hides the variable of its name.
+        // argument hides the variable of its name, unless this name is also called there.
         let uses = |expression: &Atom| {
             let mut uses = BTreeSet::new();
             expression.visitor(&mut |atom| {
@@ -1805,19 +1805,22 @@ impl Model {
         let mut definitions = (names.zip(parameters.iter().chain(&couplings)))
             .flat_map(|(name, uses)| define(name, false, uses))
             .collect::<Vec<_>>();
-        // A name that is not called is the parameter or the coupling, before a form factor. A call
-        // takes part with the function and with the form factor of its name.
-        let scalars = (definitions.iter().map(|it| it.0)).collect::<BTreeSet<_>>();
+        // A name that is not called is the parameter or the coupling of exactly this name, before a
+        // form factor. A call takes part with the function and with the form factor of its name.
         for form_factor in &self.form_factors {
             let uses = form_factor.value.as_ref().map(uses).unwrap_or_default();
-            let bare = define(&form_factor.name, false, &uses).into_iter();
-            definitions.extend(bare.filter(|it| !scalars.contains(&it.0)));
-            definitions.extend(define(&form_factor.name, true, &uses));
+            let name = &form_factor.name;
+            if name.contains("::") || self.scalar_symbol(name).is_none() {
+                definitions.extend(define(name, false, &uses));
+            }
+            definitions.extend(define(name, true, &uses));
         }
         for function in &self.functions {
             let mut uses = function.expression.as_ref().map(uses).unwrap_or_default();
             for argument in &function.arguments {
-                uses = &uses - &used_symbols(argument, false);
+                if uses.is_disjoint(&used_symbols(argument, true)) {
+                    uses = &uses - &used_symbols(argument, false);
+                }
             }
             definitions.extend(define(&function.name, true, &uses));
         }
@@ -3872,6 +3875,7 @@ mod tests {
             // An argument with the name of the parameter hides it, but only in its own function.
             ("f(mass) = mass^2", "1", "3", "f(7)", [false, false]),
             ("f(UFO::mass) = mass^2", "1", "3", "f(7)", [false, false]),
+            ("f(mass) = mass()^2", "1", "3", "f(7)", [false, true]),
             (
                 "f(mass) = g(mass); g(z) = mass*z",
                 "1",
@@ -4017,7 +4021,12 @@ mod tests {
         use serde_json::{Value, json};
 
         let mut file: Value = serde_json::from_str(&model_json("GC1")).unwrap();
-        for (name, nature) in [("external", "external"), ("constant", "internal")] {
+        for (name, nature) in [
+            ("external", "external"),
+            ("constant", "internal"),
+            ("UFO::p", "external"),
+            ("symbolica::gamma", "external"),
+        ] {
             let mut parameter = file["parameters"][1].clone();
             parameter["name"] = json!(name);
             parameter["nature"] = json!(nature);
@@ -4057,6 +4066,10 @@ mod tests {
             ("UFO::gamma", "7*gamma", None),
             ("other::gamma", "7*gamma", Some(2.0)),
             ("pi", "7*pi", None),
+            // `p` and `gamma` are not only the parameters `UFO::p` and `symbolica::gamma`.
+            ("p", "7*p", None),
+            ("UFO::p", "7*p", None),
+            ("gamma", "7*gamma", None),
             // The function `g` has no body.
             ("g", "g(7)", None),
         ] {
