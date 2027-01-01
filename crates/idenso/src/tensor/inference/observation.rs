@@ -324,10 +324,7 @@ impl InterfaceInference {
     /// An admitted metric or projection whose arguments are tensors consumes one
     /// axis from each. A direct slot, representation or fixed component belongs to the
     /// ordinary metric constructor. Only the two argument heads are inspected.
-    pub(in crate::tensor) fn is_compound_metric(
-        function: FunView<'_>,
-        slots: &mut SlotMatcher,
-    ) -> bool {
+    pub(crate) fn is_compound_metric(function: FunView<'_>, slots: &mut SlotMatcher) -> bool {
         Self::is_pairing_head(function.get_symbol())
             && function.get_nargs() == 2
             && function.iter().all(|argument| {

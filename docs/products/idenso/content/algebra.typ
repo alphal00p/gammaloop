@@ -233,10 +233,13 @@ trace). A bosonic `k^2` or `g^mu_mu` outside a Dirac word stays in `d`.
 `BmhvSpaces::physical_projection` (Python: `TensorExpression.bmhv_physical_projection(d, dh)`)
 returns the four-dimensional limit of a reduced result: hatted external objects vanish, the
 barred `Π` identifies a full index with its barred part, and full and barred slots become the
-native `mink(4)`. A surviving term with an unresolved full or hatted contraction is refused. A
-scalar argument, an exponent, a denominator or a power whose exponent is not a positive integer may
-hold full vectors without an index, or barred and native objects. It is refused with anything else in
-it, such as `khat^2` or `q^2 - qbar^2`, even if another factor vanishes.
+native `mink(4)`. A surviving term with an unresolved full or hatted contraction is refused, and so
+is another slice of the full space than the barred and the hatted one and those within the barred
+one. A place that is not linear is the base of a power whose exponent is no positive integer, an
+exponent, or all arguments of one call that are not linear, taken together. It passes only without a
+Lorentz object, with only scalar products of two full vectors, or with only barred and native objects
+that have indices in at most one of these two spaces. It is refused with anything else in it, such as
+`khat^2` or `q^2 - qbar^2`, even if another factor vanishes. Reduce chains and traces first.
 `BmhvSpaces::embed_in_full_space` writes a loop momentum through its
 full components for a `d`-dimensional tensor reduction. A scalar function of a momentum
 invariant keeps its argument scope: embedding `F(khat^2)` must leave the component

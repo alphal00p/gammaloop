@@ -101,7 +101,7 @@ impl<'a> MomentumEmbedding<'a> {
             // coordinate, so it is not an occurrence of the full vector.
             if f.get_symbol() == ETS.delta
                 && f.iter().last().is_some_and(|port| {
-                    self.spaces.representation_space(port) == Some(LorentzSpace::Hat)
+                    self.spaces.representation_space(port) == Some(Some(LorentzSpace::Hat))
                 })
             {
                 return false;

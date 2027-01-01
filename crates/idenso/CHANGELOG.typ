@@ -58,15 +58,19 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
   when it multiplies them out. With one index name in several sums it returned
   `(k.p)^2 - k^2 p^2` as zero.
 - `BmhvSpaces::physical_projection` drops a term only if a free hatted object is a
-  factor of it, stands at a tensor port, or is a letter of a chain or a trace. Any
-  other place, such as a denominator or a scalar argument, may hold full vectors
-  without an index, or barred and native objects. It is refused with anything else in
-  it, even if another factor vanishes (`BmhvError::HattedScalarArgument`). Before,
-  `1/(1 + khat^2)` and `qhat^2/(q^2 - qbar^2)` became zero and not one. A surviving
-  term with an unresolved full or hatted contraction is refused, also in a trace or a
-  chain of several letters over the full space, and so is a term with two hatted
-  coordinate vectors. A summed index keeps apart from an index of another space with
-  its name.
+  factor of it, stands at a tensor port, or is a letter of a chain or a trace. Before,
+  `1/(1 + khat^2)` and `qhat^2/(q^2 - qbar^2)` became zero and not one. A place that is
+  not linear is the base of a power whose exponent is no positive integer, an exponent,
+  or all arguments of one call that are not linear, taken together. It passes only
+  without a Lorentz object, with only scalar products of two full vectors, or with only
+  barred and native objects that have indices in at most one of these two spaces.
+  Reduce chains and traces first. Everything else is refused there, even if another
+  factor vanishes (`BmhvError::HattedScalarArgument`), and so is another slice of the
+  full space than the barred and the hatted one and those within the barred one. A
+  surviving term with an unresolved full or hatted contraction is refused, also if the
+  summed index has no name, as in a trace, in a chain of several letters or in the
+  metric of two tensors, and so is a term with two hatted coordinate vectors. A summed
+  index keeps apart from an index of another space with its name.
 - The default Dirac scheme no longer moves `gamma5` through gammas of symbolic or
   unknown Lorentz dimension to cancel a pair of `gamma5` in a trace, which applied
   the naive anticommuting prescription without being asked. The pair is reduced
