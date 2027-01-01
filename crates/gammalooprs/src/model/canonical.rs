@@ -302,6 +302,17 @@ impl ModelGammaLoopExt for Model {
     }
 
     fn recompute_dependents(&mut self) -> Result<(), Report> {
+        // `UFO.complexconjugate` replaces every call with one argument when it is created.
+        if let Some(function) = self.functions().iter().find(|function| {
+            Model::bare_name(&function.name) == "complexconjugate" && function.expression.is_some()
+        }) {
+            return Err(eyre!(
+                "GammaLoop reads a call of the function '{}' of model '{}' with one argument as the \
+                 conjugate of UFO, without its expression: rename it",
+                function.name,
+                self.name()
+            ));
+        }
         let replacements = self
             .couplings()
             .iter()
@@ -1103,6 +1114,37 @@ mod tests {
             );
             let mut model = Model::from_json(&split).unwrap();
             assert!(model.recompute_dependents().is_err(), "{dimension}");
+        }
+    }
+
+    /// Every call of `complexconjugate` with one argument becomes the conjugate, whatever the
+    /// function of the model is.
+    #[test]
+    fn a_function_of_the_model_is_not_the_conjugate() {
+        let json = include_str!("../../../feynkit-model/tests/fixtures/sm.json");
+        for (name, expression, accepted) in [
+            ("complexconjugate", None, true),
+            ("UFO::complexconjugate", None, true),
+            ("complexconjugate", Some("z+1"), false),
+            ("UFO::complexconjugate", Some("z+1"), false),
+        ] {
+            let mut file: serde_json::Value = serde_json::from_str(json).unwrap();
+            file["functions"] = serde_json::json!([
+                {"name": name, "arguments": ["z"], "expression": expression}
+            ]);
+            let mut model = Model::from_json(&file.to_string()).unwrap();
+            match model.recompute_dependents() {
+                Ok(()) => assert!(accepted, "{name}"),
+                Err(error) => {
+                    assert!(!accepted, "{name}: {error}");
+                    let error = error.to_string();
+                    assert!(
+                        error.contains(&format!("'{name}' of model 'sm' with one argument"))
+                            && error.contains("rename it"),
+                        "{error}"
+                    );
+                }
+            }
         }
     }
 
