@@ -1970,7 +1970,8 @@ impl PyModelFunction {
     /// >>> reference = custom.function("square").symbol
     #[getter]
     fn symbol(&self) -> PythonExpression {
-        Atom::var(symbol!(&format!("UFO::{}", self.inner().name))).into()
+        let name = Model::bare_name(&self.inner().name);
+        Atom::var(symbol!(&format!("UFO::{name}"))).into()
     }
 
     /// Return the function name.
@@ -4376,6 +4377,8 @@ else:
             locals.set_item("MODEL_JSON", MODEL_JSON).unwrap();
             let code = CString::new(
                 r#"
+import json
+
 model = fk.Model.from_json(MODEL_JSON)
 
 try:
@@ -4464,6 +4467,10 @@ function = model.function("twice")
 assert isinstance(function, fk.model.ModelFunction)
 assert function.arguments == ["x"]
 assert plain(function.expression) == "2*x"
+named = json.loads(model.to_json(pretty=False))
+named["functions"][0]["name"] = "UFO::twice"
+named = fk.Model.from_json(json.dumps(named))
+assert named.function("UFO::twice").symbol == function.symbol
 
 form_factor = model.form_factor("FF1")
 assert isinstance(form_factor, fk.model.FormFactor)
