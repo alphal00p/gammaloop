@@ -23,7 +23,6 @@ use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelI
 use spenso::algebra::complex::Complex;
 use spenso::structure::IndexedStructure;
 use spenso::structure::abstract_index::AIND_SYMBOLS;
-use spenso::structure::representation::{LibraryRep, Minkowski};
 use tracing::{info_span, instrument};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 use tracing_indicatif::style::ProgressStyle;
@@ -1470,17 +1469,15 @@ impl AmplitudeGraph {
         // `K(k, ...)` is the momentum of the line with `lmb_id=k`. Below, `K` stands for the loop
         // momenta of this component, in an order of its own.
         let loop_edges = &self.graph.loop_momentum_basis.loop_edges;
-        let loop_momenta = (loop_edges.iter().enumerate())
-            .map(|(k, line)| {
-                Replacement::new(
-                    function!(GS.loop_mom, k, W_.x___).to_pattern(),
-                    function!(GS.emr_mom, line.0, W_.x___).to_pattern(),
-                )
-            })
-            .collect_vec();
+        let loop_momenta = loop_edges.iter().enumerate().map(|(k, line)| {
+            Replacement::new(
+                function!(GS.loop_mom, k, W_.x___).to_pattern(),
+                function!(GS.emr_mom, line.0, W_.x___).to_pattern(),
+            )
+        });
         let integrand = four_dimensional_integrand
             .expression()
-            .replace_multiple(&loop_momenta);
+            .replace_multiple(loop_momenta.collect_vec());
         if integrand.contains_symbol(GS.loop_mom) {
             return Err(eyre!(
                 "Graph named: {}: a numerator contains a loop momentum `K` other than the {} of the graph, which are counted from 0.",
@@ -1556,23 +1553,12 @@ impl AmplitudeGraph {
                 .replace_multiple(&mom_reps),
         )?;
         // The integration knows no direction of time: a fixed component of a loop momentum would stay in
-        // the result, or vanish. A fixed vector selects one too, and so do `gamma0` in a trace and a fixed
-        // slot, which the simplification above sums over when it occurs twice.
-        let indices = [AIND_SYMBOLS.cind, AIND_SYMBOLS.find];
-        let selects = |part: AtomView| {
-            part.contains_symbol(AGS.gamma0)
-                || indices.iter().any(|&head| part.contains_symbol(head))
-        };
+        // the result, or vanish. A fixed vector selects one too, and so does `gamma0` in a trace.
+        let selectors = [AIND_SYMBOLS.cind, AIND_SYMBOLS.find, AGS.gamma0];
+        let selects = |part: AtomView| selectors.iter().any(|&head| part.contains_symbol(head));
         let integrand = four_dimensional_integrand.expression();
         let mut fixed = integrand.contains_symbol(GS.emr_vec);
-        if selects(before_gamma.as_view()) || selects(integrand.as_view()) {
-            let minkowski = LibraryRep::from(Minkowski {}).symbol();
-            let source = (before_gamma.replace_multiple(&loop_momenta)).replace_multiple(&mom_reps);
-            fixed |= source.contains_symbol(GS.emr_mom)
-                && indices.iter().any(|&head| {
-                    let slot = function!(minkowski, W_.x_, function!(head, W_.y_)).to_pattern();
-                    source.pattern_match(&slot, None, None).next().is_some()
-                });
+        if selects(integrand.as_view()) {
             integrand.visitor(&mut |part| {
                 fixed |= matches!(part, AtomView::Fun(_))
                     && part.contains_symbol(GS.emr_mom)

@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use clap::Args;
-use gammalooprs::graph::FeynmanGraph;
+use gammalooprs::graph::{FeynmanGraph, Graph};
 use gammalooprs::processes::{AmplitudeGraph, AnalyticalEvaluationConfig};
 use gammalooprs::uv::UltravioletGraph;
 
@@ -18,7 +18,9 @@ use colored::Colorize;
 use gammalooprs::settings::RuntimeSettings;
 use idenso::dirac::GammaSimplifySettings;
 use idenso::tensor::{AlgebraSettings, SymbolicTensor};
+use idenso::{CookMode, CookSettings};
 use linnet::half_edge::subgraph::SubSetLike;
+use spenso::structure::slot::{SlotMatch, SlotMatcher};
 use spenso::structure::IndexedStructure;
 use symbolica::atom::{Atom, AtomCore};
 use tracing::{info, warn};
@@ -107,6 +109,7 @@ impl Evaluate {
         let mut full_evaluation: Option<SymbolicTensor<IndexedStructure>> = None;
 
         for source in amplitude.graphs.iter() {
+            refuse_fixed_slots(&source.graph)?;
             // The projector and the overall factor are integrated with the rest of the numerator. An index
             // summed inside them belongs to no loop and keeps its dimension.
             let mut graph_term = source.clone();
@@ -222,6 +225,33 @@ impl Evaluate {
 
         Ok(full_evaluation)
     }
+}
+
+/// A product sums over a fixed slot such as `mink(4, cind(0))` as if it was an index. So this looks at
+/// each numerator of `graph` by itself.
+fn refuse_fixed_slots(graph: &Graph) -> Result<()> {
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+    let mut slots = SlotMatcher::default();
+    let global = &graph.global_prefactor;
+    let (num, projector) = (global.num.expression(), global.projector.expression());
+    let edges = (graph.iter_edges()).map(|(_, _, line)| line.data.num.expression());
+    let vertices = (graph.iter_nodes()).map(|(_, _, vertex)| vertex.num.expression());
+    let factors = [num, projector, &graph.overall_factor];
+    for numerator in edges.chain(vertices).chain(factors) {
+        let numerator = cooking.uncook(numerator.as_view());
+        let mut fixed = false;
+        numerator.visitor(&mut |part| {
+            fixed |= matches!(slots.classify(part), SlotMatch::Explicit(slot) if slot.is_concrete_index());
+            !fixed
+        });
+        if fixed {
+            return Err(color_eyre::eyre::eyre!(
+                "Graph named: {}: the numerator {numerator} contains a fixed slot such as `mink(4, cind(0))`, which a product would sum over. Write a component of a momentum as `Q(0, cind(0))`.",
+                graph.name
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -839,7 +869,6 @@ mod tests {
         };
         let on_line = |num: &str| RING.replacen("[id=0 ", &format!("[id=0 num=\"{num}\" "), 1);
         let spatial = "a spatial momentum `Q3` or a fixed component of a loop momentum";
-        let slot = |head| format!("Q(0,spenso::mink(4,spenso::{head}(0)))");
         let time = |index| format!("spenso::δ(spenso::cind(0),spenso::mink(4{index}))");
         // The square of the trace of `matrix` and a loop momentum.
         let traces = |matrix: &str| {
@@ -866,8 +895,6 @@ mod tests {
                 format!("{RING} projector=\"K(0,spenso::find(3))^2\";"),
                 spatial,
             ),
-            (on_line(&format!("{}^2", slot("cind"))), spatial),
-            (on_line(&format!("{}^2", slot("find"))), spatial),
             (
                 on_line(&format!("spenso::dot({},Q(0,spenso::mink(4)))^2", time(""))),
                 spatial,
@@ -901,6 +928,39 @@ mod tests {
                 Err(error) => format!("{error:#}"),
             };
             assert!(error.contains(message), "{graph}: {error}");
+        }
+    }
+
+    /// A product sums over such a slot, and the value was that of the full scalar product.
+    #[test]
+    fn evaluate_refuses_fixed_slots_in_each_numerator() {
+        let on_lines = |a: &str, b: &str| {
+            RING.replacen("[id=0 ", &format!("[id=0 num=\"{a}\" "), 1)
+                .replacen("[id=1]", &format!("[id=1 num=\"{b}\"]"), 1)
+        };
+        for slot in [
+            "Q(0,spenso::mink(4,spenso::cind(0)))",
+            "Q(0,spenso::mink(4,spenso::find(0)))",
+            "K(0,spenso::mink(4,spenso::cind(3)))",
+        ] {
+            let square = format!("{slot}^2");
+            for graph in [
+                on_lines(&square, "1"),
+                on_lines(slot, slot),
+                format!("{} a [num=\"{slot}\"];", on_lines("1", slot)),
+                format!("{RING} a [num=\"{slot}\"]; b [num=\"{slot}\"];"),
+                format!("{} projector=\"{slot}\";", on_lines(slot, "1")),
+                format!("{RING} num=\"{slot}\"; projector=\"{slot}\";"),
+                format!("{RING} num=\"{square}\";"),
+                format!("{RING} projector=\"{square}\";"),
+                format!("{RING} overall_factor=\"{square}\";"),
+            ] {
+                let error = match vacuum_value(&graph) {
+                    Ok(value) => panic!("{graph}: {value} instead of a refusal"),
+                    Err(error) => format!("{error:#}"),
+                };
+                assert!(error.contains("contains a fixed slot"), "{graph}: {error}");
+            }
         }
     }
 
