@@ -75,6 +75,8 @@ impl Renormalize {
 
         let mut settings = global_cli_settings.global.generation.uv.clone();
 
+        // These settings say what the final integrand subtracts; the counterterm is asked for here.
+        settings.subtract_uv = true;
         settings.generate_integrated = true;
         let prescription = &mut settings.renormalization_prescription;
         for scheme in [

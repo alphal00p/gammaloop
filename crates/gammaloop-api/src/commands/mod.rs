@@ -423,11 +423,15 @@ mod tests {
 
     use super::{Approach, Bench, Commands, Inspect, Renormalize};
     use crate::{
-        commands::generate::{Generate, GenerateCmd, ProcessArgs},
+        commands::{
+            generate::{Generate, GenerateCmd, ProcessArgs},
+            import::{model::ImportModel, Import},
+        },
         state::{ProcessRef, RunHistory, State},
         CLISettings,
     };
-    use gammalooprs::settings::RuntimeSettings;
+    use gammalooprs::{initialisation::test_initialise, settings::RuntimeSettings, utils::GS};
+    use symbolica::atom::{Atom, AtomCore, Symbol};
 
     #[test]
     fn select_command_parses_graph_names() {
@@ -707,5 +711,55 @@ mod tests {
             "{rendered}"
         );
         assert!(rendered.contains("--read-only-state"), "{rendered}");
+    }
+
+    #[test]
+    fn renormalize_does_not_depend_on_what_the_integrand_subtracts() {
+        test_initialise().unwrap();
+        let mut state = State::new_test();
+        let mut cli_settings = CLISettings::default();
+        ImportModel {
+            path: "scalars-default.json".into(),
+            simplify_model: true,
+        }
+        .run(&mut state)
+        .unwrap();
+        Import::Graphs {
+            source: None,
+            inline_dot: Some(
+                r#"digraph bubble {
+                    num=1; overall_factor=1; overall_factor_evaluated=1; projector=1;
+                    ext [style=invis]; edge [particle=scalar_1 num=1]; node [num=1];
+                    ext -> a [id=0]; b -> ext [id=1]; a -> b [id=2 lmb_id=0]; b -> a [id=3];
+                }"#
+                .to_owned(),
+            ),
+            process_spec: None,
+            process: None,
+            integrand_name: None,
+            overwrite: false,
+            append: false,
+        }
+        .run(&mut state, &cli_settings)
+        .unwrap();
+
+        // Each line is 1/(q^2 - m^2), so the loop is i/(16 pi^2 eps) + finite.
+        let pole = Atom::i() / (Atom::var(Symbol::PI).pow(2) * Atom::var(GS.dim_epsilon) * 16);
+        for (subtract_uv, generate_integrated) in
+            [(true, true), (true, false), (false, true), (false, false)]
+        {
+            let uv = &mut cli_settings.global.generation.uv;
+            uv.subtract_uv = subtract_uv;
+            uv.generate_integrated = generate_integrated;
+            let parts = Renormalize::default()
+                .run(&mut state, &cli_settings)
+                .unwrap();
+            assert_eq!(parts.len(), 1);
+            assert!(
+                (&parts[0] + &pole).together().is_zero(),
+                "subtract_uv={subtract_uv}, generate_integrated={generate_integrated}: {}",
+                parts[0]
+            );
+        }
     }
 }
