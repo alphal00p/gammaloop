@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -17,11 +16,11 @@ use serde::{Deserialize, Serialize};
 use color_eyre::Result;
 use colored::Colorize;
 use gammalooprs::settings::RuntimeSettings;
-use gammalooprs::utils::GS;
-use idenso::tensor::SymbolicTensor;
+use idenso::dirac::GammaSimplifySettings;
+use idenso::tensor::{AlgebraSettings, SymbolicTensor};
 use linnet::half_edge::subgraph::SubSetLike;
 use spenso::structure::IndexedStructure;
-use symbolica::atom::{Atom, AtomCore, Symbol};
+use symbolica::atom::{Atom, AtomCore};
 use tracing::{info, warn};
 
 use crate::completion::CompletionArgExt;
@@ -107,23 +106,19 @@ impl Evaluate {
 
         let mut full_evaluation: Option<SymbolicTensor<IndexedStructure>> = None;
 
-        for graph_term in amplitude.graphs.iter() {
-            // A momentum in the projector or the overall factor is integrated over, as one in the
-            // global numerator. Without a momentum they are multiplied after the integration.
-            let (integrated, constant): (Vec<_>, Vec<_>) = [
-                graph_term.graph.global_prefactor.scoped_projector()?,
-                SymbolicTensor::infer_indexed(graph_term.graph.overall_factor.clone())?,
-            ]
-            .into_iter()
-            .partition(|factor| {
-                let has = |&head: &Symbol| factor.expression().contains_symbol(head);
-                [GS.emr_mom, GS.emr_vec, GS.loop_mom].iter().any(has)
-            });
-            let mut graph_term = Cow::Borrowed(graph_term);
-            for factor in &integrated {
-                let prefactor = &mut graph_term.to_mut().graph.global_prefactor;
-                prefactor.num = prefactor.num.try_mul(factor)?;
-            }
+        for source in amplitude.graphs.iter() {
+            // The projector and the overall factor are integrated with the rest of the numerator. An index
+            // summed inside them belongs to no loop and keeps its dimension.
+            let mut graph_term = source.clone();
+            let num = &source.graph.global_prefactor.num;
+            graph_term.graph.global_prefactor.num = SymbolicTensor::infer_indexed(Atom::one())?;
+            let factors =
+                (graph_term.graph.global_numerator()?).simplify_algebra(&AlgebraSettings {
+                    gamma: Some(GammaSimplifySettings::default()),
+                    epsilon: true,
+                    ..Default::default()
+                })?;
+            graph_term.graph.global_prefactor.num = num.try_mul(&factors)?;
             let g = &graph_term.graph;
             // A dummy line carries no momentum: it is no propagator and connects nothing.
             let lines = g.no_dummy();
@@ -145,12 +140,12 @@ impl Evaluate {
                     graph_term.graph.name
                 ));
             }
-            if connected_components.len() > 1 && !g.global_prefactor.num.expression().is_one() {
+            if connected_components.len() > 1 && !num.expression().is_one() {
                 warn!(
                     "Graph named: {} has more than one ({}) connected components and its expression contains a global numerator ({}), which will only be applied to the first connected component. Make sure this is intended.",
                     graph_term.graph.name,
                     connected_components.len(),
-                    feynkit_graph::NumeratorInterface::export(&g.global_prefactor.num).0
+                    feynkit_graph::NumeratorInterface::export(num).0
                 );
             }
             for (i_gc, gc) in connected_components.iter().enumerate() {
@@ -175,13 +170,9 @@ impl Evaluate {
                 complete_evaluation_for_this_graph =
                     complete_evaluation_for_this_graph.try_mul(&component)?;
             }
-            let mut complete = complete_evaluation_for_this_graph;
-            for factor in &constant {
-                complete = complete.try_mul(factor)?;
-            }
             full_evaluation = Some(match full_evaluation {
-                Some(sum) => sum.try_add(&complete)?,
-                None => complete,
+                Some(sum) => sum.try_add(&complete_evaluation_for_this_graph)?,
+                None => complete_evaluation_for_this_graph,
             });
         }
 
@@ -712,7 +703,7 @@ mod tests {
         }
     }
 
-    /// A momentum in `projector` or `overall_factor` is integrated over, as one in the `num` of the graph.
+    /// `projector` and `overall_factor` are integrated with the `num` of the graph.
     #[test]
     fn evaluate_integrates_the_momenta_of_the_projector_and_the_overall_factor(
     ) -> color_eyre::Result<()> {
@@ -723,8 +714,16 @@ mod tests {
             "1i/(16*pi^2)*(1/eps-log(2)+eps*(log(2)^2/2+pi^2/12))\
              *1i/(16*pi^2)*(2/eps-2*log(2)+1+eps*(log(2)^2-log(2)+1+pi^2/6))",
         );
+        let one_squared = series("(1i/(16*pi^2)*(1/eps-log(2)+eps*(log(2)^2/2+pi^2/12)))^2");
+        let pole = series("1i/(16*pi^2)*(1/eps^2-log(2)/eps+log(2)^2/2+pi^2/12)");
         let (q, k) = (squared_momentum("Q", 0), squared_momentum("K", 0));
         let vector = "Q(0,spenso::mink(4,11))";
+        let vectors = format!("{vector}*Q(0,spenso::mink(4,12))");
+        let metric = "spenso::g(spenso::mink(4,11),spenso::mink(4,12))";
+        let gamma = |a, b, index| {
+            format!("spenso::gamma(spenso::bis(4,{a}),spenso::bis(4,{b}),spenso::mink(4,{index}))")
+        };
+        let trace = |index| format!("{}*{}", gamma(1, 2, 11), gamma(2, 1, index));
         for (graph, factor, value) in [
             (
                 format!("{RING} projector=3; overall_factor=5;"),
@@ -755,8 +754,55 @@ mod tests {
                 1,
                 &ring(3),
             ),
+            // An index shared with the `num` is in d dimensions, one summed inside a factor in four.
+            (
+                format!("{RING} num=\"{vectors}\"; projector=\"{metric}\";"),
+                1,
+                &ring(1),
+            ),
+            (
+                format!("{RING} num=\"{vectors}\"; projector=\"{}\";", trace(12)),
+                4,
+                &ring(1),
+            ),
+            (
+                format!("{RING} projector=\"{metric}*{metric}\";"),
+                4,
+                &ring(0),
+            ),
+            (format!("{RING} projector=\"{}\";", trace(11)), 16, &ring(0)),
+            (
+                format!("{RING} overall_factor=\"{}\";", trace(11)),
+                16,
+                &ring(0),
+            ),
+            // The factors of a generation.
+            (
+                format!("{RING} overall_factor=\"gammalooprs::AutG(2)\";"),
+                2,
+                &ring(0),
+            ),
+            (
+                format!(
+                    "{RING} overall_factor=\"gammalooprs::NumeratorDependentGrouping(1,{q},2)\";"
+                ),
+                2,
+                &ring(1),
+            ),
+            // The order that a pole takes away is computed too.
+            (format!("{RING} projector=\"1/gammalooprs::ε\";"), 1, &pole),
+            (
+                format!("{RING} overall_factor=\"1/gammalooprs::ε\";"),
+                1,
+                &pole,
+            ),
             // They are evaluated with the first component, as the `num` of the graph.
             (format!("{RINGS} projector=\"{q}\";"), 1, &two_squared),
+            (
+                format!("{RINGS} projector=3; overall_factor=5;"),
+                15,
+                &one_squared,
+            ),
         ] {
             let found = vacuum_value(&graph)?;
             assert!(
