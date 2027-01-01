@@ -110,6 +110,23 @@ pub enum ModelValidationError {
         expected: usize,
         actual: usize,
     },
+    /// The name of an entry, or of an argument of a function.
+    #[error("{kind} '{name}': the name '{target}' {reason}")]
+    DeclaredName {
+        kind: EntityKind,
+        name: String,
+        target: String,
+        reason: &'static str,
+    },
+    /// A name where an expression cannot have it.
+    #[error("`{field}` of {kind} '{name}' has '{target}', but {reason}")]
+    MisplacedName {
+        kind: EntityKind,
+        name: String,
+        field: &'static str,
+        target: String,
+        reason: &'static str,
+    },
 }
 
 /// Errors returned by model and parameter-card APIs.

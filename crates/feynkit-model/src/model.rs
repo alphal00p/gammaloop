@@ -14,6 +14,7 @@ use symbolica::domains::rational::Rational;
 use symbolica::id::{Pattern, Replacement};
 use symbolica::parser::ParseSettings;
 use symbolica::printer::CanonicalOrderingSettings;
+use symbolica::state::State;
 use symbolica::{function, symbol, try_symbol};
 use symbolica_notation::MathMlSubset;
 
@@ -23,6 +24,7 @@ use crate::{
 };
 
 mod builtins;
+mod names;
 mod parameter_print;
 pub(crate) mod quantum_number;
 mod quantum_number_token;
@@ -47,6 +49,7 @@ fn parse_expression(
         .replace("cmath.pi", "pi")
         .replace("math.sqrt", "sqrt")
         .replace("math.pi", "pi");
+    names::validate_attributes(kind, name, field, &normalized)?;
     Atom::parse(&normalized, "UFO", ParseSettings::default()).map_err(|message| {
         ModelError::SymbolicParse {
             kind,
@@ -66,11 +69,16 @@ fn parse_expression(
 /// Keeping that conversion in one place also gives every exported expression
 /// a deterministic ordering.
 fn export_expression(expression: &Atom) -> String {
+    // `UFO::pi` without its namespace would be read as the built-in number.
+    let is_built_in = |symbol: &Symbol| {
+        symbol.get_namespace() == "UFO" && State::is_builtin(symbol.get_stripped_name())
+    };
+    let hides_ufo = !expression.get_all_symbols(true).iter().any(is_built_in);
     expression.to_canonically_ordered_string(
         CanonicalOrderingSettings::new()
             .include_namespace(true)
             .include_attributes(false)
-            .hide_namespace(Some("UFO")),
+            .hide_namespace(hides_ufo.then_some("UFO")),
     )
 }
 
@@ -933,6 +941,7 @@ impl Model {
 
     fn build(definition: ModelDefinition) -> Result<Self, ModelError> {
         let indexes = ModelIndexes::build(&definition)?;
+        names::validate(&definition)?;
         // Declare every parameter before parsing any expression: a parameter
         // can reference a later entry, and Symbolica fixes printers at creation.
         let mathml_labels = definition
@@ -1064,6 +1073,9 @@ impl Model {
                     .map(|parameter| parameter.name.clone()),
             );
             if zero_parameters.len() == previous_len {
+                if let Some(zero) = indexes.parameters.get("ZERO") {
+                    names::validate_zero(&parameters[zero.index()], &replacements)?;
+                }
                 break;
             }
         }
@@ -1139,27 +1151,24 @@ impl Model {
                     .map(|name| indexes.propagators[name]),
             })
             .collect();
+        let has_momentum_parameter = indexes.parameters.contains_key("P");
         let propagators = definition
             .propagators
             .iter()
             .map(|propagator| {
+                let parse = |field, source: &str| -> Result<Atom, ModelError> {
+                    let (kind, name) = (EntityKind::Propagator, &propagator.name);
+                    let expression = parse_expression(kind, name, field, source)?;
+                    if has_momentum_parameter {
+                        names::validate_momentum(name, field, &expression)?;
+                    }
+                    Ok(expression.replace_multiple(&zero_mass_replacements))
+                };
                 Ok(Propagator {
                     name: propagator.name.clone(),
                     particle: indexes.particles[&propagator.particle],
-                    numerator: parse_expression(
-                        EntityKind::Propagator,
-                        &propagator.name,
-                        "numerator",
-                        &propagator.numerator,
-                    )?
-                    .replace_multiple(&zero_mass_replacements),
-                    denominator: parse_expression(
-                        EntityKind::Propagator,
-                        &propagator.name,
-                        "denominator",
-                        &propagator.denominator,
-                    )?
-                    .replace_multiple(&zero_mass_replacements),
+                    numerator: parse("numerator", &propagator.numerator)?,
+                    denominator: parse("denominator", &propagator.denominator)?,
                 })
             })
             .collect::<Result<Vec<_>, ModelError>>()?;
@@ -1440,6 +1449,13 @@ impl Model {
     /// Load a validated native model, lowering the undeclared standard unary
     /// `UFO::complexconjugate` helper in parameter and coupling expressions to
     /// builtin conjugation. Declared functions and customized symbols are retained.
+    ///
+    /// Names with a meaning of their own are refused where the file means something else. `ZERO` is
+    /// a parameter that is zero, and no coupling, function, argument or form factor has this name.
+    /// No form factor has the name `complexconjugate`. With a parameter `P`, no numerator has
+    /// `Slash(P)`, and no denominator is zero or has `P` without arguments, because that `P` is the
+    /// momentum. No expression gives attributes to a name of the model, as `UFO::{linear}::f(x)`
+    /// does.
     ///
     /// ```
     /// use feynkit_model::Model;
@@ -2033,6 +2049,17 @@ impl Model {
             return self.coupling_symbol(id).ok();
         }
         None
+    }
+
+    /// The name of a function or a form factor without the namespace `UFO::`, which it can have in
+    /// a model file. With both spellings, the symbol is `UFO::<bare name>`.
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// assert_eq!(Model::bare_name("UFO::f"), Model::bare_name("f"));
+    /// ```
+    pub fn bare_name(name: &str) -> &str {
+        name.strip_prefix("UFO::").unwrap_or(name)
     }
 
     /// Cached Symbolica symbol `UFO::<name>` for a parameter declared by this model.

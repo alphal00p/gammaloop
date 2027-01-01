@@ -3824,6 +3824,8 @@ fn sample_domain<'a>(
     SampleDomain::new(variables)
 }
 
+/// The names of the symbols of the parameters, couplings, functions and form factors, without the
+/// namespace.
 fn scalar_names(model: &Model) -> BTreeSet<String> {
     model
         .parameters()
@@ -3839,13 +3841,13 @@ fn scalar_names(model: &Model) -> BTreeSet<String> {
             model
                 .functions()
                 .iter()
-                .map(|function| function.name.clone()),
+                .map(|function| Model::bare_name(&function.name).to_owned()),
         )
         .chain(
             model
                 .form_factors()
                 .iter()
-                .map(|form_factor| form_factor.name.clone()),
+                .map(|form_factor| Model::bare_name(&form_factor.name).to_owned()),
         )
         .collect()
 }

@@ -295,6 +295,40 @@ pub trait ModelGammaLoopExt {
     fn is_empty(&self) -> bool;
 }
 
+/// The entries of a model whose bare name in an expression that GammaLoop evaluates is a built-in
+/// symbol, such as `gamma` or `pi`, with the value of this symbol if it is a number.
+fn built_in_names(model: &Model) -> Vec<(&'static str, &str, Option<f64>)> {
+    let parameters = (model.parameters().iter()).map(|it| ("parameter", it.name.as_str()));
+    let couplings = (model.couplings().iter()).map(|it| ("coupling", it.name.as_str()));
+    let form_factors =
+        (model.form_factors().iter()).map(|it| ("form factor", Model::bare_name(&it.name)));
+    let mut entries = (parameters.chain(couplings).chain(form_factors))
+        .filter(|(_, name)| State::is_builtin(name))
+        .peekable();
+    // Few models have one, and this runs whenever a parameter changes.
+    if entries.peek().is_none() {
+        return Vec::new();
+    }
+    let internal = |it: &&Parameter| it.nature == ParameterNature::Internal;
+    let parameters = model.parameters().iter().filter(internal);
+    let used = (parameters.filter_map(|it| it.expression.as_ref()))
+        .chain(model.couplings().iter().map(|it| &it.expression))
+        .chain(model.lorentz_structures().iter().map(|it| &it.structure))
+        .chain((model.vertex_rules().iter()).flat_map(|it| &it.color_structures))
+        .chain(model.propagators().iter().map(|it| &it.numerator))
+        .flat_map(|expression| expression.get_all_symbols(false))
+        .collect::<BTreeSet<_>>();
+    entries
+        .filter_map(|(kind, name)| {
+            let qualified_name = format!("symbolica::{name}");
+            let symbol = symbolica::get_symbol!(&qualified_name).filter(|it| used.contains(it))?;
+            let info = symbol.get_evaluation_info();
+            let number = info.and_then(|it| it.evaluate_constant(&[], 53).ok());
+            Some((kind, name, number.map(|it| it.re.to_f64())))
+        })
+        .collect()
+}
+
 impl ModelGammaLoopExt for Model {
     fn apply_param_card(&mut self, card: &InputParamCard<F<f64>>) -> Result<(), Report> {
         self.apply_parameter_card(&card.into())?;
@@ -302,6 +336,28 @@ impl ModelGammaLoopExt for Model {
     }
 
     fn recompute_dependents(&mut self) -> Result<(), Report> {
+        // `UFO.complexconjugate` replaces every call with one argument when it is created.
+        if let Some(function) = self.functions().iter().find(|function| {
+            Model::bare_name(&function.name) == "complexconjugate" && function.expression.is_some()
+        }) {
+            return Err(eyre!(
+                "GammaLoop reads a call of the function '{}' of model '{}' with one argument as the \
+                 conjugate of UFO, without its expression: rename it",
+                function.name,
+                self.name()
+            ));
+        }
+        let built_in = built_in_names(self);
+        let misread = |kind: &str, name: &str, is: &str| {
+            eyre!(
+                "'{name}' in an expression of model '{}' is {is}, and not the {kind} of this name: \
+                 rename the entry",
+                self.name()
+            )
+        };
+        if let Some((kind, name, _)) = built_in.iter().find(|it| it.2.is_none()) {
+            return Err(misread(kind, name, "a built-in symbol"));
+        }
         let replacements = self
             .couplings()
             .iter()
@@ -422,6 +478,24 @@ impl ModelGammaLoopExt for Model {
                 })
                 .collect(),
         };
+        for (kind, name, number) in built_in {
+            let value = match kind {
+                "parameter" => (evaluated.internal_parameters.get(name).copied())
+                    .or_else(|| self.parameter(name).ok()?.value),
+                "coupling" => evaluated.couplings.get(name).copied(),
+                _ => None,
+            };
+            let number = number.expect("the other built-in symbols are refused above");
+            let is_same = value.is_some_and(|it| (it.re - number).hypot(it.im) <= 1e-6 * number);
+            if !is_same {
+                let error = misread(kind, name, &format!("the number {number}"));
+                let note = match kind {
+                    "form factor" => "",
+                    _ => " (a relative difference of 1e-6 is accepted)",
+                };
+                return Err(eyre!("{error}{note}"));
+            }
+        }
         self.recompute_with(&mut |_| Ok::<_, std::convert::Infallible>(evaluated.clone()))
             .map_err(|error| eyre!(error))?;
         Ok(())
@@ -1082,7 +1156,9 @@ mod tests {
     use super::*;
     use feynkit_amplitude::ColorSum;
     use idenso::tensor::{ContractSettings, SymbolicTensor};
+    use serde_json::{Value, json};
     use spenso::{network::library::symbolic::ETS, structure::TensorStructure};
+    use std::f64::consts::{E, PI};
 
     /// Graphs keep a coupling as a parameter with one value, so nothing expands a definition with
     /// barred or hatted momenta after a graph is checked for them. The model has no value for it.
@@ -1103,6 +1179,200 @@ mod tests {
             );
             let mut model = Model::from_json(&split).unwrap();
             assert!(model.recompute_dependents().is_err(), "{dimension}");
+        }
+    }
+
+    /// Every call of `complexconjugate` with one argument becomes the conjugate, whatever the
+    /// function of the model is.
+    #[test]
+    fn a_function_of_the_model_is_not_the_conjugate() {
+        let json = include_str!("../../../feynkit-model/tests/fixtures/sm.json");
+        for (name, expression, accepted) in [
+            ("complexconjugate", None, true),
+            ("UFO::complexconjugate", None, true),
+            ("complexconjugate", Some("z+1"), false),
+            ("UFO::complexconjugate", Some("z+1"), false),
+        ] {
+            let mut file: serde_json::Value = serde_json::from_str(json).unwrap();
+            file["functions"] = serde_json::json!([
+                {"name": name, "arguments": ["z"], "expression": expression}
+            ]);
+            let mut model = Model::from_json(&file.to_string()).unwrap();
+            match model.recompute_dependents() {
+                Ok(()) => assert!(accepted, "{name}"),
+                Err(error) => {
+                    assert!(!accepted, "{name}: {error}");
+                    let error = error.to_string();
+                    assert!(
+                        error.contains(&format!("'{name}' of model 'sm' with one argument"))
+                            && error.contains("rename it"),
+                        "{error}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The phi^4 model with an external parameter `g` of value 2, an entry `name` in `list`, and the
+    /// coupling `expression`. The entry has an expression or a value.
+    fn with_entry(list: &str, name: &str, value: Value, expression: &str) -> Model {
+        let mut file = serde_json::from_str::<Value>(&Model::phi4().to_json().unwrap()).unwrap();
+        let parameter = |name: &str, value: &Value| {
+            let (nature, key) = match value {
+                Value::String(_) => ("internal", "expression"),
+                _ => ("external", "value"),
+            };
+            let mut parameter = json!({
+                "name": name, "lhablock": null, "lhacode": null, "nature": nature,
+                "parameter_type": "complex", "value": null, "expression": null
+            });
+            parameter[key] = value.clone();
+            parameter
+        };
+        let entry = match list {
+            "parameters" => parameter(name, &value),
+            "couplings" => {
+                let mut coupling = file["couplings"][0].clone();
+                coupling["name"] = json!(name);
+                coupling["expression"] = value;
+                coupling
+            }
+            _ => json!({"name": name, "type": "real", "value": value}),
+        };
+        file["couplings"][0]["expression"] = json!(expression);
+        file["couplings"][0]["value"] = Value::Null;
+        let g = parameter("g", &json!([2.0, 0.0]));
+        file["parameters"].as_array_mut().unwrap().push(g);
+        file[list].as_array_mut().unwrap().push(entry);
+        Model::from_json(&file.to_string()).unwrap()
+    }
+
+    fn first_coupling(mut model: Model) -> Result<(f64, f64), String> {
+        (model.recompute_dependents()).map_err(|error| error.to_string())?;
+        let value = model.couplings()[0].value.unwrap();
+        Ok((value.re, value.im))
+    }
+
+    /// The bare name `gamma` or `pi` in an expression is the built-in symbol, also if the model has
+    /// an entry with this name.
+    #[test]
+    fn a_built_in_symbol_is_not_an_entry_of_the_model() {
+        let (pi, e, euler) = (PI, E, 0.577_215_664_901_532_9);
+        let numbers = [
+            ("pi", pi, "3.14159"),
+            ("𝑒", e, "2.71828"),
+            ("euler_gamma", euler, "0.577216"),
+        ];
+        let functions = [
+            "gamma", "zeta", "polylog", "sec", "exp", "sin", "log", "sqrt", "conj",
+        ];
+        let refused = |model: Model, name: &str, kind: &str, is: &str| {
+            let error = first_coupling(model).expect_err(name);
+            let begin = format!("'{name}' in an expression of model 'phi4' is {is}");
+            let rest = format!("the {kind} of this name: rename the entry");
+            assert!(
+                error.starts_with(&begin) && error.contains(&rest),
+                "{error}"
+            );
+            let has_tolerance = is == "the number " && kind != "form factor";
+            assert_eq!(error.contains("1e-6"), has_tolerance, "{error}");
+        };
+        for (name, is) in (functions.iter().map(|it| (*it, "a built-in symbol")))
+            .chain(numbers.iter().map(|it| (it.0, "the number ")))
+        {
+            let bare = format!("2*{name}");
+            for (list, kind) in [
+                ("parameters", "parameter"),
+                ("couplings", "coupling"),
+                ("form_factors", "form factor"),
+            ] {
+                refused(with_entry(list, name, json!("3*g"), &bare), name, kind, is);
+                // No expression has the name.
+                let unused = with_entry(list, name, json!("3*g"), "2*g");
+                assert_eq!(first_coupling(unused), Ok((4.0, 0.0)), "{name}");
+            }
+            let form_factor = format!("UFO::{name}");
+            refused(
+                with_entry("form_factors", &form_factor, json!("3*g"), &bare),
+                name,
+                "form factor",
+                is,
+            );
+            refused(
+                with_entry("parameters", name, json!([6.0, 0.0]), &bare),
+                name,
+                "parameter",
+                is,
+            );
+            // In the expression of a parameter.
+            let parameter = with_entry("parameters", name, json!(bare), "2*g");
+            refused(parameter, name, "parameter", is);
+            // With its namespace, the name is that of the entry, also in a file that is written.
+            let model = with_entry("parameters", name, json!("3*g"), &format!("2*UFO::{name}"));
+            let read_again = Model::from_json(&model.to_json().unwrap()).unwrap();
+            assert_eq!(first_coupling(model), Ok((12.0, 0.0)), "{name}");
+            assert_eq!(first_coupling(read_again), Ok((12.0, 0.0)), "{name}");
+        }
+        // In the structures and the numerators of propagators. GammaLoop has denominators of its own.
+        for (list, key) in [
+            ("lorentz_structures", "structure"),
+            ("vertex_rules", "color_structures"),
+            ("propagators", "numerator"),
+        ] {
+            for (name, is) in [("gamma", "a built-in symbol"), ("pi", "the number ")] {
+                let with = |factor: &str| {
+                    let model = with_entry("parameters", name, json!([6.0, 0.0]), "2*g");
+                    let mut file: Value = serde_json::from_str(&model.to_json().unwrap()).unwrap();
+                    let entry = &mut file[list][0][key];
+                    let entry = match entry {
+                        Value::Array(all) => &mut all[0],
+                        text => text,
+                    };
+                    *entry = json!(format!("{factor}*({})", entry.as_str().unwrap()));
+                    Model::from_json(&file.to_string()).unwrap()
+                };
+                refused(with(name), name, "parameter", is);
+                assert!(first_coupling(with(&format!("UFO::{name}"))).is_ok());
+            }
+        }
+        for (name, number, digits) in numbers {
+            let bare = format!("2*{name}");
+            let digits = digits.parse::<f64>().unwrap();
+            for value in [
+                json!([digits, 0.0]),
+                json!([number, 0.0]),
+                json!(number.to_string()),
+            ] {
+                let value = first_coupling(with_entry("parameters", name, value, &bare));
+                let (re, im) = value.unwrap();
+                assert!(
+                    (re - 2.0 * number).abs() < 1e-14 && im == 0.0,
+                    "{name}: {re} {im}"
+                );
+            }
+            for (re, im) in [(number * (1.0 + 2e-6), 0.0), (number, 1e-5), (-number, 0.0)] {
+                let model = with_entry("parameters", name, json!([re, im]), &bare);
+                refused(model, name, "parameter", "the number ");
+            }
+            // Infinity and no number.
+            for value in ["exp(1000*g)", "sin(exp(1000*g))"] {
+                let model = with_entry("parameters", name, json!(value), &bare);
+                refused(model, name, "parameter", "the number ");
+            }
+            // The value comes later.
+            let mut model = with_entry("parameters", name, json!([number, 0.0]), &bare);
+            let mut card = model.default_param_card();
+            model.apply_param_card(&card).unwrap();
+            card.data
+                .insert(UFOSymbol::from(name), Complex::new(F(6.0), F(0.0)));
+            assert!(model.apply_param_card(&card).is_err(), "{name}");
+        }
+        // No built-in symbols.
+        for name in ["e", "E", "I"] {
+            for value in [json!([6.0, 0.0]), json!("3*g")] {
+                let model = with_entry("parameters", name, value, &format!("2*{name}"));
+                assert_eq!(first_coupling(model), Ok((12.0, 0.0)), "{name}");
+            }
         }
     }
 
