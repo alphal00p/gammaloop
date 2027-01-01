@@ -280,8 +280,9 @@ so it is not what one puts back into a larger graph.
 `RenormalizationPart::check_local` looks on request for what a complete subtraction
 with exact constants does not leave in the poles: a logarithm, the auxiliary mass, the
 renormalization scale, two different powers of π in the value (ζ(2) and ζ(4) count as
-powers of π), a π inside a denominator or a function, a constant of the vacuum integrals
-other than √3 and zeta values, or a decimal number. `exact_vacuum_constants` and
+powers of π), a dependence on π that cannot be split into integer powers, such as √π,
+1/(1 + π²) or f(π), a constant of the vacuum integrals other than √3 and zeta values, or
+a decimal number. `exact_vacuum_constants` and
 `split_scale_logarithm` bring the exact constants and the logarithm of the scales into
 one form before the search. A refusal can also come from a factor of the graph, from
 rounding or from an identity that the check does not know. A clean answer is no proof: a
@@ -289,9 +290,9 @@ missing subtraction can leave no logarithm, and the numbers in a pole are not te
 
 Each divergent component contained in the part must resolve to `PolePart`, also after
 presets and overrides. The check refuses a value that is no complete pole: another
-scheme, no integrated counterterms, a normalization factor that does not begin at ε^0 or
-contains a name that vakint's own normalizations do not have, or a graph with divergent
-subgraphs that converges itself or has an edge outside every loop. For exact constants up
+scheme, no integrated counterterms, or a graph with divergent subgraphs that converges
+itself or has an edge outside every loop. It does not judge another normalization than
+vakint's named ones, times an exact number. For exact constants up
 to three loops, use `MSbar` and turn `alphaloop.susbstitute_masters`,
 `matad.substitute_hpls` and `matad.direct_numerical_substition` off.
 

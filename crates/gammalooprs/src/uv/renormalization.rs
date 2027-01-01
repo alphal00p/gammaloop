@@ -8,7 +8,6 @@ use linnet::half_edge::involution::EdgeIndex;
 use spenso::structure::IndexedStructure;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::coefficient::CoefficientView;
-use symbolica::poly::series::SeriesDepth;
 use symbolica::{function, parse, symbol, try_parse};
 use thiserror::Error;
 use vakint::symbols::S as VS;
@@ -19,7 +18,7 @@ use crate::utils::{GS, W_};
 use crate::uv::approx::integrated::Integrated;
 use crate::uv::hedge_poset::Wood;
 use crate::uv::settings::VakintSettings;
-use crate::uv::{ApproximationType, SchemeInventory, UVgenerationSettings, UltravioletGraph};
+use crate::uv::{ApproximationType, SchemeInventory, UVgenerationSettings};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenormalizationStats {
@@ -72,11 +71,10 @@ pub enum RenormalizationPartError {
         component: String,
         scheme: ApproximationType,
     },
-    /// With this setting the poles can differ from those of the counterterm: a leftover
-    /// logarithm can be missing in them, or a finite one can appear.
+    /// The check knows the poles only for vakint's named normalizations, times a number.
     #[error(
-        "{part}: {setting} must begin at ε^0 and contain only numbers, exp, log and the names in \
-         vakint's own normalizations"
+        "{part}: with this {setting} the check says nothing about the value; it knows only \
+         vakint's named normalizations and an exact additional number other than zero"
     )]
     Normalization { part: String, setting: &'static str },
     /// The graph itself is not subtracted: it has divergent subgraphs, and it converges
@@ -179,7 +177,7 @@ impl<'a> PartOrigins<'a> {
             settings,
             edges: graph.paired_edges(&filter).into_iter().collect(),
             inventory: graph.uv_scheme_inventory(&filter, settings)?,
-            unsuitable: unsuitable_normalization(&settings.vakint, graph.n_loops(&filter)),
+            unsuitable: unknown_normalization(&settings.vakint),
         })
     }
 
@@ -239,43 +237,20 @@ impl<'a> PartOrigins<'a> {
     }
 }
 
-/// The normalization, if any, that changes which powers of ε or which logarithms an
-/// integral with up to `loops` loops has, or that can hide this: every other name than
-/// those of vakint's own normalizations can get a value later that cancels a term.
-fn unsuitable_normalization(settings: &VakintSettings, loops: usize) -> Option<&'static str> {
-    let vakint = settings.true_settings();
-    // The names that vakint allows, in the form in which it reads them.
-    let names = LoopNormalizationFactor::allowed_symbols(&vakint).join("*");
-    let names = LoopNormalizationFactor::Custom(names)
-        .to_atom(&vakint)
-        .map(|names| names.get_all_symbols(true))
-        .unwrap_or_default();
-    let suitable = |factor: &Atom| {
-        // Vakint keeps `I` as a name until the end.
-        let factor = factor.replace(VS.cmplx_i).with(Atom::i());
-        let factor = exact_vacuum_constants(&factor).expand();
-        !factor.is_zero()
-            && !has_packed_polynomial(&factor)
-            && factor
-                .get_all_symbols(true)
-                .iter()
-                .all(|name| names.contains(name) || [Symbol::E, Symbol::LOG].contains(name))
-            && factor
-                .series(GS.dim_epsilon, 0, SeriesDepth::relative(1))
-                .is_ok_and(|series| series.get_trailing_exponent().is_zero())
-    };
-    let additional = try_parse!(&settings.additional_normalization);
-    if !additional.is_ok_and(|factor| suitable(&factor)) {
-        return Some("vakint.additional_normalization");
+/// The setting, if any, with a normalization that [`RenormalizationPart::check_local`] does
+/// not know. Vakint's named ones begin at ε^0 for every loop number.
+fn unknown_normalization(settings: &VakintSettings) -> Option<&'static str> {
+    let normalization = settings.true_settings().integral_normalization_factor;
+    if matches!(normalization, LoopNormalizationFactor::Custom(_)) {
+        return Some("vakint.normalization");
     }
-    let normalization = vakint.get_integral_normalization_factor_atom();
-    let suitable = normalization.is_ok_and(|factor| {
-        let loops = (1..=loops).map(Atom::num);
-        loops
-            .map(|loops| factor.replace(VS.n_loops.to_pattern()).with(loops))
-            .all(|factor| suitable(&factor))
-    });
-    (!suitable).then_some("vakint.normalization")
+    // Vakint keeps `I` as a name until the end.
+    let factor = try_parse!(&settings.additional_normalization)
+        .map(|factor| factor.replace(VS.cmplx_i).with(Atom::i()))
+        .unwrap_or_default();
+    let exact = matches!(factor.as_view(), AtomView::Num(number)
+        if matches!(number.get_coeff_view(), CoefficientView::Natural(..) | CoefficientView::Large(..)));
+    (!exact || factor.is_zero()).then_some("vakint.additional_normalization")
 }
 
 pub(crate) fn edge_list<'a>(edges: impl IntoIterator<Item = &'a EdgeIndex>) -> String {
@@ -348,10 +323,11 @@ impl RenormalizationPart {
     /// poles of a counterterm.
     ///
     /// This is a logarithm, the auxiliary mass, the renormalization scale, two different
-    /// powers of π in the value, a π inside a denominator such as 1/(1 + π²) or inside a
-    /// function, a constant of the vacuum integrals other than √3 and zeta values, or a
-    /// decimal number. ζ(2) and ζ(4) are written as π²/6 and π⁴/90 first. Every power of ε is
-    /// searched, because a factor of the graph can move a pole to a higher power.
+    /// powers of π in the value, a dependence on π that cannot be split into integer powers,
+    /// such as √π, 1/(1 + π²) or f(π), a constant of the vacuum integrals other than √3 and
+    /// zeta values, or a decimal number. ζ(2) and ζ(4) are written as π²/6 and π⁴/90 first.
+    /// Every power of ε is searched, because a factor of the graph can move a pole to a
+    /// higher power.
     ///
     /// A refusal does not prove a wrong subtraction. The reason can also be a factor of
     /// the graph such as log(2), rounding, or an identity that the check does not know.
@@ -383,12 +359,10 @@ impl RenormalizationPart {
     /// contain ζ(4) beside rational numbers, and FMFT and MATAD use different names for the
     /// same constants.
     ///
-    /// Vakint's three named normalizations pass. Any other `normalization`, and
-    /// `additional_normalization`, must begin at ε^0 for every loop number up to that of the
-    /// graph. It may contain only numbers, exponentials, logarithms and the names in the
-    /// named ones: ε, π, i, vakint's `EulerGamma` and `log_mu_sq`, and the loop number
-    /// `n_loops` in `normalization`. Another name can get its value after the expansion in ε
-    /// and then cancel a term of the factor.
+    /// `normalization` must be one of vakint's three named ones, and
+    /// `additional_normalization` an exact number other than zero, such as -1, 1/2 or i. The
+    /// check refuses every other factor without judging it, because one that does not begin
+    /// at ε^0 changes which logarithms the poles contain.
     ///
     /// # Errors
     ///
@@ -443,7 +417,7 @@ impl RenormalizationPart {
             match split {
                 Ok(split) => powers_of_pi.extend(split.into_iter().map(|(power, _)| power)),
                 Err(_) => {
-                    names.insert("a π inside a denominator or function".to_owned());
+                    names.insert("a dependence on π beyond integer powers".to_owned());
                 }
             }
             if powers_of_pi.len() > 1 {
@@ -1059,12 +1033,40 @@ mod tests {
     const MSBAR: &str = "(2*𝜋)^(-4*n_loops)*exp(eps*n_loops*log_mu_sq)*𝜋^(eps*n_loops)
         *exp(eps*n_loops*EulerGamma)";
 
+    fn normalizations(normalization: &str, additional: &str) -> UVgenerationSettings {
+        let mut settings = exact_poles();
+        settings.vakint.normalization = normalization.to_owned();
+        settings.vakint.additional_normalization = additional.to_owned();
+        settings
+    }
+
     #[test]
-    fn a_normalization_that_changes_the_poles_is_refused() -> Result<()> {
+    fn poles_are_local_in_each_named_normalization() -> Result<()> {
+        for named in ["MSbar", "FMFTandMATAD", "pySecDec"] {
+            let parts = massless_parts_with(NESTED, &normalizations(named, "1"))?;
+            for part in parts.subgraphs.iter().flat_map(|parts| parts.values()) {
+                assert_eq!(part.check_local(), Ok(()), "{named}");
+            }
+            assert_eq!(parts.graph.check_local(), Ok(()), "{named}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_additional_number_does_not_stop_the_check() -> Result<()> {
+        initialisation::test_initialise()?;
+        for number in ["1", "-1", "1𝑖", "-2/3", "vakint::𝑖"] {
+            let settings = normalizations("MSbar", number);
+            assert_eq!(unknown_normalization(&settings.vakint), None, "{number}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_custom_normalization_is_not_checked() -> Result<()> {
         // A factor ε takes the logarithm out of the pole of the two-loop subgraph. What is
         // left looks like a local pole, but it is wrong.
-        let mut settings = exact_poles();
-        settings.vakint.normalization = format!("{MSBAR}*eps");
+        let settings = normalizations(&format!("{MSBAR}*eps"), "1");
         let parts = massless_parts_with(NESTED, &settings)?;
         assert_eq!(
             parts.subgraph(edges(&[4, 5, 6, 7, 8]))?.check_local(),
@@ -1073,66 +1075,21 @@ mod tests {
                 setting: "vakint.normalization"
             })
         );
-
-        // The factor is one, so vakint's name `I` does not stay in the value.
-        settings.vakint.normalization = format!("{MSBAR}*I^(4*n_loops)");
-        let parts = massless_parts_with(BUBBLE, &settings)?;
-        assert_eq!(parts.graph.check_local(), Ok(()));
-
-        let setting = |normalization: &str, additional: &str| {
-            let settings = VakintSettings {
-                normalization: normalization.to_owned(),
-                additional_normalization: additional.to_owned(),
-                ..Default::default()
-            };
-            unsuitable_normalization(&settings, 2)
-        };
-        for (normalization, additional) in [
-            (MSBAR, "1"),
-            (&format!("{MSBAR}*exp(eps*log(4*pi))*I"), "1"),
-            ("MSbar", "-1"),
-            ("MSbar", "1+ε"),
-            ("FMFTandMATAD", "1"),
-            ("pySecDec", "1"),
-        ] {
-            assert_eq!(setting(normalization, additional), None, "{normalization}");
-        }
-        // The first one divides out all that Vakint gives each loop, with the logarithm
-        // of mUV.
         for normalization in [
-            "(𝑖*(𝜋^((4-2*eps)/2)) * (exp(-EulerGamma))^(eps)
-                * (exp(-logmUVmu-log_mu_sq))^(eps))^(-n_loops)",
-            &format!("{MSBAR}*eps^(n_loops-1)"),
-            // MATAD and FMFT read ep as ε and d as 4 - 2ε.
-            &format!("{MSBAR}*ep"),
-            &format!("{MSBAR}*(d-3)"),
-            // Vakint replaces the first logarithm by the second one after its expansion.
-            &format!("{MSBAR}*(eps+log_mu_sq-log({}))", GS.mu_r_sq.get_name()),
-            &format!("{MSBAR}*(eps+1+I^2)"),
-            &format!("{MSBAR}*(eps+(1+𝜋)^2-1-2*𝜋-𝜋^2)"),
-            "eps^(1/2)",
-            "0",
+            MSBAR,
+            // Vakint simplifies this to the same factor ε.
+            &format!("{MSBAR}*(eps+log(pi^2)-2*log(pi))"),
             "1+*",
+            "0",
         ] {
+            let settings = normalizations(normalization, "1");
             let refused = Some("vakint.normalization");
-            assert_eq!(setting(normalization, "1"), refused, "{normalization}");
+            assert_eq!(unknown_normalization(&settings.vakint), refused);
         }
-        for additional in [
-            "ε",
-            "1/ε",
-            "ε^(1/2)",
-            "dim-4",
-            "0",
-            "mUV^ε",
-            "1+*",
-            // Two names of one constant hide the factor ε.
-            "ε+vakint::z3-vakint::Zeta(3)",
-            "ε+vakint::sqrt3-sqrt(3)",
-            "vakint::mUV",
-            "coeff(ε)",
-        ] {
+        for additional in ["1+ε", "𝜋", "2^(1/2)", "0.5", "coeff(ε)", "1+*", "0"] {
+            let settings = normalizations("MSbar", additional);
             let refused = Some("vakint.additional_normalization");
-            assert_eq!(setting("MSbar", additional), refused, "{additional}");
+            assert_eq!(unknown_normalization(&settings.vakint), refused);
         }
         Ok(())
     }
@@ -1147,8 +1104,10 @@ mod tests {
             let mut settings = exact_poles();
             settings.vakint.normalization =
                 format!("{MSBAR}*(1+{square}*eps^2)^(n_loops-3/2*(n_loops-1)*(n_loops-2))");
-            let parts = massless_parts_with(NESTED, &settings)?;
-            let error = parts.graph.check_local().unwrap_err().to_string();
+            let mut graph = massless_parts_with(NESTED, &settings)?.graph;
+            // The check does not look at a value with a custom normalization.
+            assert!(graph.origin.refusal.take().is_some());
+            let error = graph.check_local().unwrap_err().to_string();
             assert!(error.contains("ε^-1") && error.contains("π"), "{error}");
         }
         Ok(())
@@ -1205,7 +1164,14 @@ mod tests {
                 "a decimal number".into(),
             ),
             (parse!("vakint::cl2"), "gammalooprs::cl2".into()),
-            (parse!("1/(1+𝜋^2)"), "a π inside a denominator".into()),
+            (
+                parse!("1/(1+𝜋^2)"),
+                "a dependence on π beyond integer powers".into(),
+            ),
+            (
+                parse!("𝜋^(1/2)"),
+                "a dependence on π beyond integer powers".into(),
+            ),
         ] {
             let mut part = part.clone();
             part.expression *= planted;
