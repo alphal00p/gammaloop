@@ -475,9 +475,29 @@ impl TropicalGraph {
             .map(OptionTropicalSubgraphTableEntry::to_entry)
             .collect_vec();
 
+        // The probabilities of the sectors are ratios of these values.
+        if let Some((id, entry)) = table
+            .iter()
+            .enumerate()
+            .find(|(_, entry)| !is_positive_and_finite(entry.j_function))
+        {
+            let subgraph = TropicalSubGraphId::from_id(id, self.topology.len());
+            return Err(format!(
+                "J-function {} is not positive and finite for subgraph {subgraph:?}",
+                entry.j_function
+            ));
+        }
+
         let i_tr = table.last().unwrap().j_function;
 
         let cached_factor = i_tr * gamma_ratio * pi_factor;
+
+        // The gamma functions overflow for weights close to zero, for example.
+        if !is_positive_and_finite(cached_factor) {
+            return Err(format!(
+                "Normalization {cached_factor} of the sampling density is not positive and finite"
+            ));
+        }
 
         Ok(TropicalSubgraphTable {
             table,
@@ -486,6 +506,10 @@ impl TropicalGraph {
             tropical_graph: self,
         })
     }
+}
+
+fn is_positive_and_finite(value: f64) -> bool {
+    value.is_finite() && value > 0.0
 }
 
 #[allow(unused)]
@@ -649,7 +673,9 @@ impl TropicalSubgraphTable {
     }
 
     /// sample an edge from a subgraph, according to the relevant probability distribution, returns the edge and the subgraph without the edge for later use
-    /// Panics if the uniform random number is greater than one or the probability distribution is incorrectly normalized.
+    ///
+    /// The computed probabilities can add up to slightly less than one. A uniform random number
+    /// between their sum and one selects the last edge with a nonzero probability.
     pub fn sample_edge<T: MomTropFloat>(
         &self,
         uniform: &T,
@@ -658,22 +684,24 @@ impl TropicalSubgraphTable {
         let edges_in_subgraph = subgraph.contains_edges();
         let j = uniform.from_f64(self.table[subgraph.id].j_function);
 
+        let zero = uniform.zero();
         let mut cum_sum = uniform.zero();
+        let mut last_edge = None;
         for edge in edges_in_subgraph {
             let graph_without_edge = subgraph.pop_edge(edge);
             let p_e = uniform.from_f64(self.table[graph_without_edge.id].j_function)
                 / &j
                 / uniform.from_f64(self.table[graph_without_edge.id].generalized_dod);
+            if p_e > zero {
+                last_edge = Some((edge, graph_without_edge));
+            }
             cum_sum += &p_e;
             if &cum_sum >= uniform {
-                return (edge, graph_without_edge);
+                break;
             }
         }
 
-        panic!(
-            "Sampling could not sample edge, with uniform_random_number: {:?}, cumulative sum evaluated to: {:?}",
-            uniform, cum_sum
-        );
+        last_edge.expect("a positive j-function has an edge with a nonzero probability")
     }
 
     pub fn get_num_variables(&self) -> usize {

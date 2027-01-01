@@ -38,6 +38,9 @@ pub enum SamplingError {
         /// Position of the coordinate in the sample point.
         index: usize,
     },
+    /// The random number generator only returned variates on the boundary of the unit hypercube.
+    #[error("the random number generator returns no variates strictly between zero and one")]
+    DegenerateRng,
     /// The number of masses and shifts differs from the number of edges.
     #[error("expected a mass and a shift for each of {expected} edges, but received {actual}")]
     WrongNumberOfEdges {
@@ -543,6 +546,31 @@ mod tests {
         }
     }
 
+    fn massive_bubble(weights: [f64; 2]) -> Graph {
+        Graph {
+            edges: weights
+                .iter()
+                .map(|&weight| Edge {
+                    vertices: (0, 1),
+                    is_massive: true,
+                    weight,
+                })
+                .collect(),
+            externals: vec![0, 1],
+        }
+    }
+
+    fn sample_massive_bubble(
+        sampler: &SampleGenerator<3>,
+        x_space_point: &[f64],
+    ) -> Result<TropicalSampleResult<f64, 3>, SamplingError> {
+        let edge_data = edge_data(&0.0, 2)
+            .into_iter()
+            .map(|(_, shift)| (Some(1.0), shift))
+            .collect();
+        sampler.generate_sample_from_x_space_point(x_space_point, edge_data, &METADATA, None)
+    }
+
     fn double_triangle() -> Graph {
         graph(&[(0, 2), (0, 3), (2, 3), (2, 1), (3, 1)])
     }
@@ -591,9 +619,9 @@ mod tests {
             .collect()
     }
 
-    fn assert_finite(sample: &TropicalSampleResult<f64, 3>) {
+    fn assert_finite(sample: &TropicalSampleResult<f64, 3>, num_loops: usize) {
         assert!(sample.jacobian.is_finite(), "{sample:?}");
-        assert_eq!(sample.loop_momenta.len(), NUM_LOOPS);
+        assert_eq!(sample.loop_momenta.len(), num_loops);
         for momentum in &sample.loop_momenta {
             assert!(
                 momentum.get_elements().iter().all(|x| x.is_finite()),
@@ -658,6 +686,68 @@ mod tests {
     }
 
     #[test]
+    fn test_build_sampler_rejects_zero_dimensions() {
+        let error = massive_bubble([0.1, 2.2])
+            .build_sampler::<0>(vec![vec![1]; 2])
+            .unwrap_err();
+        assert_eq!(error, "Loop momenta must have at least one dimension");
+    }
+
+    #[test]
+    fn test_build_sampler_rejects_normalizations_outside_of_binary64() {
+        for weights in [[1.0e-310, 2.0], [2.0, 1.0e-310], [100.0, 100.0]] {
+            let error = massive_bubble(weights)
+                .build_sampler::<3>(vec![vec![1]; 2])
+                .unwrap_err();
+            assert!(
+                error.contains("not positive and finite"),
+                "unexpected error: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_largest_coordinate_selects_the_last_sector() {
+        // The probabilities of the two sectors add up to less than this coordinate.
+        let largest = 1.0 - f64::EPSILON / 2.0;
+        let sampler = massive_bubble([0.1, 2.2])
+            .build_sampler::<3>(vec![vec![1]; 2])
+            .unwrap();
+        for first in [largest, 1.0 - f64::EPSILON] {
+            let mut point = vec![0.5; sampler.get_dimension()];
+            point[0] = first;
+            assert_finite(&sample_massive_bubble(&sampler, &point).unwrap(), 1);
+        }
+    }
+
+    #[test]
+    fn test_small_lambda_coordinates_have_finite_loop_momenta() {
+        // The degree of divergence is one, so lambda follows the exponential distribution.
+        let sampler = massive_bubble([1.0, 1.5])
+            .build_sampler::<3>(vec![vec![1]; 2])
+            .unwrap();
+        assert_eq!(sampler.get_dod(), 1.0);
+        let mut point = vec![0.5; sampler.get_dimension()];
+        // One coordinate selects the sector and one gives the Feynman parameters.
+        point[2] = 1.0e-20;
+        let sample = sample_massive_bubble(&sampler, &point).unwrap();
+        assert_finite(&sample, 1);
+        assert_eq!(sample.metadata.unwrap().lambda, 1.0e-20);
+    }
+
+    #[test]
+    fn test_degenerate_rng_is_an_error() {
+        let error = sampler()
+            .generate_sample_from_rng(
+                edge_data(&0.0, NUM_EDGES),
+                &METADATA,
+                &mut StepRng::new(0, 0),
+            )
+            .unwrap_err();
+        assert_eq!(error, SamplingError::DegenerateRng);
+    }
+
+    #[test]
     fn test_rejects_points_of_another_dimension() {
         let point = interior_point();
         let expected = point.len();
@@ -668,7 +758,7 @@ mod tests {
                 SamplingError::WrongNumberOfCoordinates { expected, actual }
             );
         }
-        assert_finite(&sample_at(&point, NUM_EDGES, None).unwrap());
+        assert_finite(&sample_at(&point, NUM_EDGES, None).unwrap(), NUM_LOOPS);
     }
 
     #[test]
@@ -715,7 +805,7 @@ mod tests {
         for coordinate in point[first_gaussian..].iter_mut().step_by(2) {
             *coordinate = f64::MIN_POSITIVE;
         }
-        assert_finite(&sample_at(&point, NUM_EDGES, None).unwrap());
+        assert_finite(&sample_at(&point, NUM_EDGES, None).unwrap(), NUM_LOOPS);
     }
 
     #[test]
@@ -731,7 +821,7 @@ mod tests {
         let sample = sampler()
             .generate_sample_from_rng(edge_data(&0.0, NUM_EDGES), &METADATA, &mut rng.clone())
             .unwrap();
-        assert_finite(&sample);
+        assert_finite(&sample, NUM_LOOPS);
         let expected = sample_at(&point, NUM_EDGES, None).unwrap();
         assert_eq!(sample.jacobian, expected.jacobian);
         for (momentum, expected) in sample.loop_momenta.iter().zip(&expected.loop_momenta) {
@@ -754,7 +844,10 @@ mod tests {
                 SamplingError::InvalidSector
             );
         }
-        assert_finite(&sample_at(&point, NUM_EDGES, Some(&[2, 0, 4, 1, 3])).unwrap());
+        assert_finite(
+            &sample_at(&point, NUM_EDGES, Some(&[2, 0, 4, 1, 3])).unwrap(),
+            NUM_LOOPS,
+        );
     }
 
     #[test]

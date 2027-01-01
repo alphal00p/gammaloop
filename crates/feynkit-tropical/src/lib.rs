@@ -9,7 +9,6 @@ use std::iter::repeat_with;
 use bincode::{Decode, Encode};
 
 use float::MomTropFloat;
-use itertools::Itertools;
 use matrix::{DecompositionResult, SquareMatrix};
 use preprocessing::{TropicalGraph, TropicalSubgraphTable};
 use rand::Rng;
@@ -38,6 +37,10 @@ pub use sampling::SamplingError;
 pub const MAX_EDGES: usize = usize::BITS as usize - 1;
 /// Maximum number of vertices supported by `feynkit-tropical`.
 pub const MAX_VERTICES: usize = 256;
+
+/// Draws from a random number generator for one unit hypercube coordinate. A uniform variate is
+/// rarely on the boundary, even after rounding to binary32.
+const MAX_OPEN_UNIT_DRAWS: usize = 1024;
 
 #[derive(Debug, Clone)]
 /// Struct containing all runtime settings.
@@ -136,8 +139,9 @@ impl Graph {
     /// It has one row per edge, in the order of `edges`, and one column per loop of the graph.
     ///
     /// # Errors
-    /// Returns `Err` if an edge weight is not finite, if a divergent subgraph is found, if the graph
-    /// has no loops or if the shape of `loop_signature` does not match the graph.
+    /// Returns `Err` if `D` is zero, if an edge weight is not finite, if a divergent subgraph is
+    /// found, if the graph has no loops, if the shape of `loop_signature` does not match the graph
+    /// or if the normalization of the sampling density overflows or underflows.
     ///
     /// # Examples
     /// The following code builds a sampler for the massless triangle with all edges having weight 2/3.
@@ -181,6 +185,10 @@ impl Graph {
         self,
         loop_signature: Vec<Vec<isize>>,
     ) -> Result<SampleGenerator<D>, String> {
+        if D == 0 {
+            return Err("Loop momenta must have at least one dimension".to_string());
+        }
+
         let tropical_graph = TropicalGraph::from_graph(self, D)?;
         check_loop_signature(&tropical_graph, &loop_signature)?;
         let table = TropicalSubgraphTable::generate_from_tropical(tropical_graph, D, None)?;
@@ -319,8 +327,8 @@ impl<const D: usize> SampleGenerator<D> {
     /// in the unit hypercube. Variates on the boundary of the hypercube are drawn again.
     ///
     /// # Errors
-    /// Returns `Err` if the length of `edge_data` does not match the number of edges, or if the
-    /// numerical computation of the sample fails.
+    /// Returns `Err` if the length of `edge_data` does not match the number of edges, if `rng` keeps
+    /// returning variates on the boundary, or if the numerical computation of the sample fails.
     ///
     /// # Examples
     ///```rust
@@ -381,11 +389,14 @@ impl<const D: usize> SampleGenerator<D> {
         let const_builder = edge_data[0].1.zero();
 
         // The generator includes zero, and rounding to a narrower `T` can give one.
-        let num_vars = self.get_dimension();
-        let x_space_point = repeat_with(|| const_builder.from_f64(rng.r#gen::<f64>()))
-            .filter(is_in_open_unit_interval)
-            .take(num_vars)
-            .collect_vec();
+        let x_space_point = (0..self.get_dimension())
+            .map(|_| {
+                repeat_with(|| const_builder.from_f64(rng.r#gen::<f64>()))
+                    .take(MAX_OPEN_UNIT_DRAWS)
+                    .find(is_in_open_unit_interval)
+                    .ok_or(SamplingError::DegenerateRng)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
 
         self.generate_sample_from_x_space_point(&x_space_point, edge_data, settings, None)
     }
