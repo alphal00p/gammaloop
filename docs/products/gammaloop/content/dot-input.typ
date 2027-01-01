@@ -207,7 +207,9 @@ and vetoed particles, the coupling orders or the loops of the forward graph.
 The vertices of an imported graph stay as they are, counterterms included, whatever the process says
 about their order, here called `CT`. A counterterm makes no particle unresolved, even if the process
 names `CT`. A graph with a rule of role `ct_singular`, with its coupling or with the regulator of the
-model in a numerator, a projector, a factor, a mass or `params` is refused.
+model in a numerator, a projector, a factor, a mass or `params` is refused. An entry of `params`
+that is a single name is a symbol of the graph, also if the model has the same name. The names that
+GammaLoop uses itself, such as `dim`, `mUV` and `ε`, keep their meaning.
 
 `just draw` renders DOT files directly, without this physics import: it draws a split pair as
 given and opens each sewn initial-state edge, tagged by `is_cut` or, at the full level, by the
