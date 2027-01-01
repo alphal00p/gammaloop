@@ -53,8 +53,8 @@ impl Model {
     /// selected quark together with its antiquark, so selecting `d` or `d~` keeps both. An
     /// empty selection gives pure Yang–Mills theory. Vertex rules, propagators, couplings,
     /// Lorentz structures and coupling orders that need a removed particle are dropped; every
-    /// parameter definition and default value is kept. [`Self::qcd`] is the Standard Model
-    /// sector with all six quarks.
+    /// parameter definition and default value is kept. A coupling also stays if an expression that
+    /// stays names it. [`Self::qcd`] is the Standard Model sector with all six quarks.
     ///
     /// ```
     /// use feynkit_model::{Model, ModelError};
@@ -93,7 +93,8 @@ impl Model {
     /// antiparticle, so selecting `e-` or `e+` keeps both. An empty selection keeps the photon
     /// alone. Vertex rules, propagators, couplings, Lorentz structures and coupling orders that
     /// need a removed particle are dropped; every parameter definition and default value is
-    /// kept. [`Self::qed`] is the Standard Model sector with every charged fermion.
+    /// kept. A coupling also stays if an expression that stays names it. [`Self::qed`] is the
+    /// Standard Model sector with every charged fermion.
     ///
     /// ```
     /// use feynkit_model::{Model, ModelError};
@@ -181,7 +182,8 @@ impl Model {
     }
 
     /// This model restricted to the particles that `keep_particle` accepts and the
-    /// interactions among them, renamed to `name`.
+    /// interactions among them, renamed to `name`. A coupling of no such interaction stays if an
+    /// expression that stays names it.
     fn build_sector(
         &self,
         name: &str,
@@ -210,14 +212,6 @@ impl Model {
             .vertex_rules
             .retain(|vertex| vertex.particles.iter().all(|p| particles.contains(p)));
 
-        let couplings: BTreeSet<_> = definition
-            .vertex_rules
-            .iter()
-            .flat_map(|vertex| vertex.couplings.iter().flatten().flatten())
-            .collect();
-        definition
-            .couplings
-            .retain(|coupling| couplings.contains(&coupling.name));
         let lorentz_structures: BTreeSet<_> = definition
             .vertex_rules
             .iter()
@@ -226,6 +220,11 @@ impl Model {
         definition
             .lorentz_structures
             .retain(|lorentz| lorentz_structures.contains(&lorentz.name));
+        let couplings: BTreeSet<_> = (definition.vertex_rules.iter())
+            .flat_map(|vertex| vertex.couplings.iter().flatten().flatten().cloned())
+            .collect();
+        let mut definition =
+            Self::new(definition)?.definition_with_couplings(|name| couplings.contains(name));
         let orders: BTreeSet<_> = definition
             .couplings
             .iter()
@@ -494,7 +493,9 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::Model;
-    use crate::{ModelError, ParticleId};
+    use crate::{ComplexValue, ModelError, ParticleId};
+    use serde_json::json;
+    use std::collections::BTreeSet;
     use symbolica::atom::Atom;
     use symbolica::domains::rational::Rational;
 
@@ -544,6 +545,229 @@ mod tests {
         assert_eq!(muons.name(), "qed");
         // Parameters keep their Standard Model defaults.
         assert_eq!(down.parameters().len(), sm.parameters().len());
+    }
+
+    /// A list of the model, a name in it and an expression. A propagator, a Lorentz structure and a
+    /// color structure get the expression as a factor.
+    type Entry<'a> = (&'a str, &'a str, &'a str);
+
+    /// The Standard Model with these expressions. `GC_94` and `GC_95` are the couplings of the top
+    /// quark to the Higgs boson and to the neutral Goldstone boson. Neither the QCD nor the QED
+    /// sector has such a vertex.
+    fn with_expressions(entries: &[Entry]) -> serde_json::Value {
+        let mut file = serde_json::to_value(Model::standard_model().definition()).unwrap();
+        for &(place, name, expression) in entries {
+            let (list, field) = place.split_once('/').unwrap_or((place, "expression"));
+            if file[list].is_null() {
+                file[list] = json!([]);
+            }
+            let all = file[list].as_array_mut().unwrap();
+            if let Some(entry) = all.iter_mut().find(|it| it["name"] == name) {
+                let old = entry.pointer_mut(&format!("/{field}")).unwrap();
+                *old = match list {
+                    "couplings" => json!(expression),
+                    _ => json!(format!("{expression}*({})", old.as_str().unwrap())),
+                };
+                continue;
+            }
+            all.push(match list {
+                "couplings" => json!({
+                    "name": name, "expression": expression, "orders": [], "value": [1.0, 0.0]
+                }),
+                "parameters" => json!({
+                    "name": name, "lhablock": null, "lhacode": null, "parameter_type": "complex",
+                    "nature": if field == "external" { field } else { "internal" },
+                    "value": if field == "expression" { json!(null) } else { json!([0.0, 0.0]) },
+                    "expression": expression
+                }),
+                "functions" => {
+                    let (name, argument) = name.split_once(' ').unwrap();
+                    json!({"name": name, "arguments": [argument], "expression": expression})
+                }
+                _ => json!({"name": name, "type": "complex", "value": expression}),
+            });
+        }
+        file
+    }
+
+    fn model(file: &serde_json::Value) -> Model {
+        Model::from_json(&file.to_string()).unwrap()
+    }
+
+    fn coupling_names(model: &Model) -> BTreeSet<&str> {
+        (model.couplings().iter())
+            .map(|it| it.name.as_str())
+            .collect()
+    }
+
+    /// The model after its couplings of these names and those that the Standard Model does not have
+    /// were zero. A second call must change nothing.
+    fn simplified(model: &Model, zeros: &[&str]) -> Model {
+        let mut model = model.clone();
+        let sm = Model::standard_model();
+        for coupling in &mut model.couplings {
+            let name = coupling.name.as_str();
+            let is_zero = zeros.contains(&name) || sm.coupling(name).is_err();
+            coupling.value = Some(ComplexValue::new(if is_zero { 0.0 } else { 1.0 }, 0.0));
+        }
+        model.simplify_zero_values().unwrap();
+        for id in (model.vertex_rules().iter()).flat_map(|it| it.couplings.iter().flatten()) {
+            let coupling = id.map(|id| model.coupling_by_id(id).unwrap());
+            assert!(coupling.is_none_or(|it| it.value != Some(ComplexValue::new(0.0, 0.0))));
+        }
+        let mut again = model.clone();
+        again.simplify_zero_values().unwrap();
+        assert_eq!(again.to_json().unwrap(), model.to_json().unwrap());
+        assert_eq!(again.fingerprint(), model.fingerprint());
+        model
+    }
+
+    #[test]
+    fn a_coupling_stays_if_an_expression_that_stays_names_it() {
+        // The names that stay in the QCD sector and in the QED sector of the top quark, and in the
+        // whole model when these couplings are zero. `GC_11` is the coupling of the gluon to the
+        // quarks. The QED sector does not have it.
+        let none: [&[&str]; 3] = [&[], &[], &[]];
+        let all: [&[&str]; 3] = [&["GC_94"]; 3];
+        let without_qed: [&[&str]; 3] = [&["GC_94"], &[], &["GC_94"]];
+        let cases: [(&[Entry], [&[&str]; 3]); 21] = [
+            (&[("couplings", "GC_11", "2*G")], none),
+            (&[("couplings", "GC_11", "GC_94*G")], without_qed),
+            (&[("couplings", "GC_11", "exp(GC_94)")], without_qed),
+            (
+                &[
+                    ("couplings", "GC_11", "GC_95"),
+                    ("couplings", "GC_95", "2*GC_94"),
+                ],
+                [&["GC_94", "GC_95"], &[], &["GC_94", "GC_95"]],
+            ),
+            (&[("couplings", "GC_95", "2*GC_94")], none),
+            (&[("parameters", "other", "GC_94^2")], all),
+            (&[("functions", "other z", "GC_94*z")], all),
+            (&[("form_factors", "other", "GC_94")], all),
+            (&[("propagators/numerator", "t_propFeynman", "GC_94")], all),
+            (
+                &[("propagators/denominator", "t_propFeynman", "GC_94")],
+                all,
+            ),
+            // The Higgs boson is in neither sector.
+            (
+                &[("propagators/numerator", "H_propFeynman", "GC_94")],
+                [&[], &[], &["GC_94"]],
+            ),
+            (&[("lorentz_structures/structure", "FFV1", "GC_94")], all),
+            (
+                &[("vertex_rules/color_structures/0", "V_137", "GC_94")],
+                without_qed,
+            ),
+            // The names of other things.
+            (&[("functions", "other GC_94", "GC_94^2")], none),
+            (&[("parameters", "other", "GC_94(2)")], none),
+            (
+                &[
+                    ("couplings", "twice", "3"),
+                    ("parameters", "twice", "2"),
+                    ("parameters", "other", "twice"),
+                ],
+                none,
+            ),
+            // Both spellings of a built-in name and of a name with a namespace.
+            (
+                &[
+                    ("couplings", "gamma", "3"),
+                    ("parameters", "other", "gamma"),
+                ],
+                [&["gamma"]; 3],
+            ),
+            (
+                &[
+                    ("couplings", "gamma", "3"),
+                    ("parameters", "other", "UFO::gamma"),
+                ],
+                [&["gamma"]; 3],
+            ),
+            (
+                &[
+                    ("couplings", "ns::c", "3"),
+                    ("parameters", "other", "ns::c"),
+                ],
+                [&["ns::c"]; 3],
+            ),
+            (
+                &[
+                    ("couplings", "ns::c", "3"),
+                    ("parameters", "other", "UFO::ns::c"),
+                ],
+                [&["ns::c"]; 3],
+            ),
+            (
+                &[("couplings", "ns::c", "3"), ("parameters", "other", "c")],
+                none,
+            ),
+        ];
+        let results = |model: &Model| {
+            let top = ids(model, &["t"]);
+            [
+                model.qcd_sector(top.clone()).unwrap(),
+                model.qed_sector(top).unwrap(),
+                simplified(model, &["GC_94", "GC_95"]),
+            ]
+        };
+        let plain = results(&Model::standard_model());
+        for (entries, named) in cases {
+            let results = results(&model(&with_expressions(entries)));
+            for ((result, plain), named) in results.iter().zip(&plain).zip(named) {
+                let mut expected = coupling_names(plain);
+                assert!(expected.is_disjoint(&BTreeSet::from(["GC_94", "GC_95"])));
+                expected.extend(named);
+                assert_eq!(coupling_names(result), expected, "{entries:?}");
+                assert_eq!(result.vertex_rules().len(), plain.vertex_rules().len());
+            }
+        }
+    }
+
+    /// An expression that is zero becomes `0` and names no coupling. Without the parameter `ZERO`
+    /// this also holds for an internal parameter.
+    #[test]
+    fn an_expression_that_is_zero_keeps_no_coupling() {
+        let zero = ("parameters/external", "x", "0");
+        for entries in [
+            [
+                zero,
+                ("parameters", "p", "x*GC_94"),
+                ("couplings", "GC_94", "x"),
+            ],
+            [
+                zero,
+                ("parameters/zero", "p", "x*GC_94"),
+                ("couplings", "GC_94", "x"),
+            ],
+            [
+                zero,
+                ("parameters/external", "p", "GC_94"),
+                ("couplings", "GC_94", "x"),
+            ],
+        ] {
+            let text = with_expressions(&entries).to_string();
+            let model = Model::from_json(&text.replace("ZERO", "NONE")).unwrap();
+            let result = simplified(&model, &["GC_94"]);
+            assert!(result.coupling("GC_94").is_err(), "{entries:?}");
+        }
+    }
+
+    /// The file has a value for `GC_11`, which has to go when the mass becomes zero.
+    #[test]
+    fn a_zeroed_mass_clears_a_coupling_of_a_sector() {
+        let model = model(&with_expressions(&[
+            ("couplings", "GC_94", "MT"),
+            ("couplings", "GC_11", "GC_94*G"),
+        ]));
+        let sector = model.qcd_sector(ids(&model, &["t"])).unwrap();
+        assert!(sector.coupling("GC_11").unwrap().value.is_some());
+        let massless = sector
+            .with_massless_particles(ids(&sector, &["t"]))
+            .unwrap();
+        assert_eq!(massless.coupling("GC_11").unwrap().value, None);
     }
 
     #[test]

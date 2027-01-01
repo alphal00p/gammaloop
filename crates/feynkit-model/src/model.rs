@@ -1702,7 +1702,8 @@ impl Model {
     }
 
     /// Remove parameters and interactions that evaluate to zero, rebuilding
-    /// all typed identifiers atomically after compaction.
+    /// all typed identifiers atomically after compaction. A coupling that is zero leaves every
+    /// vertex, but stays in the model if an expression that stays names it.
     pub fn simplify_zero_values(&mut self) -> Result<(), ModelError> {
         let mut definition = self.definition();
         for parameter in &mut definition.parameters {
@@ -1738,11 +1739,45 @@ impl Model {
         definition
             .vertex_rules
             .retain(|vertex| vertex.couplings.iter().flatten().any(Option::is_some));
-        definition
-            .couplings
-            .retain(|coupling| !zero_couplings.contains(&coupling.name));
+        // The search sees the model after the parameters and masses that are zero have become `0`.
+        let definition =
+            Self::new(definition)?.definition_with_couplings(|name| !zero_couplings.contains(name));
         *self = Self::new(definition)?;
         Ok(())
+    }
+
+    /// The definition of this model with only the couplings that `keep` accepts and those that an
+    /// expression of this definition names. A name that is also a parameter is the parameter.
+    fn definition_with_couplings(&self, keep: impl Fn(&String) -> bool) -> ModelDefinition {
+        let parameters = self.parameters.iter().flat_map(|it| &it.expression);
+        let form_factors = self.form_factors.iter().flat_map(|it| &it.value);
+        let propagators = (self.propagators.iter()).flat_map(|it| [&it.numerator, &it.denominator]);
+        let structures = self.lorentz_structures.iter().map(|it| &it.structure);
+        let colors = (self.vertex_rules.iter()).flat_map(|it| &it.color_structures);
+        let scalars = parameters.chain(form_factors).chain(propagators);
+        let mut named = (scalars.chain(structures).chain(colors).map(used_names))
+            .chain(self.functions.iter().map(names_in_body))
+            .flatten()
+            .collect::<BTreeSet<_>>();
+        let mut kept = BTreeSet::new();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for coupling in &self.couplings {
+                let name = &coupling.name;
+                let is_named = || {
+                    !self.indexes.parameters.contains_key(name)
+                        && !used_symbols(name, false).is_disjoint(&named)
+                };
+                if !kept.contains(name) && (keep(name) || is_named()) {
+                    named.extend(used_names(&coupling.expression));
+                    changed |= kept.insert(name.clone());
+                }
+            }
+        }
+        let mut definition = self.definition();
+        (definition.couplings).retain(|coupling| kept.contains(&coupling.name));
+        definition
     }
 
     pub fn name(&self) -> &str {
