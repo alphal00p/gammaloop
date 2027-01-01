@@ -1,5 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 
+#[cfg(test)]
+mod expansion_tests;
+
 use crate::fmft_numerics::{MASTERS_EXPANSION, MASTERS_NUMERIC_SUBSTITUTIONS};
 use crate::utils::vakint_macros::{vk_parse, vk_symbol};
 use crate::utils::{self, set_precision_in_polynomial_atom, undress_vakint_symbols};
