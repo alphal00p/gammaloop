@@ -117,15 +117,48 @@ class CompareCrateArchivesTests(unittest.TestCase):
             self.differences(sources(link="/etc/passwd")), ["contents differ: link"]
         )
 
-    def test_reports_changed_executable_permissions(self):
-        for name in ("src/lib.rs", "Cargo.toml", "Cargo.lock"):
-            with self.subTest(name=name):
+    def test_an_optional_lock_file_must_be_a_regular_file(self):
+        without_lock = sources()
+        del without_lock[f"{ROOT}/Cargo.lock"]
+        self.assertEqual(self.differences(without_lock), [])
+        reference = self.expected
+        self.expected = crate(self.directory, "without-lock.crate", without_lock)
+        self.assertEqual(self.differences(sources()), [])
+
+        actual = self.directory / "actual.crate"
+        for value in ("/etc/passwd", "src/lib.rs", None):
+            with self.subTest(value=value):
+                entries = sources(**{"Cargo.lock": value})
                 self.assertEqual(
-                    self.differences(sources(), {f"{ROOT}/{name}": 0o755}),
-                    [f"executable permissions differ: {name}"],
+                    self.differences(entries), [f"only in {actual}: Cargo.lock"]
                 )
-        # The umask of the packaging process does not matter.
-        self.assertEqual(self.differences(sources(), {f"{ROOT}/src/lib.rs": 0o600}), [])
+                other = crate(self.directory, "other.crate", entries)
+                self.assertEqual(
+                    compare_crate_archives.differences(other, self.expected),
+                    [f"only in {other}: Cargo.lock"],
+                )
+        self.assertEqual(
+            compare_crate_archives.differences(reference, self.expected), []
+        )
+
+    def test_reports_changed_permissions(self):
+        for name in ("src/lib.rs", "Cargo.toml", "Cargo.lock"):
+            for mode in (0o755, 0o600, 0o044):
+                with self.subTest(name=name, mode=oct(mode)):
+                    self.assertEqual(
+                        self.differences(sources(), {f"{ROOT}/{name}": mode}),
+                        [f"permissions differ: {name} (0644 != {mode:04o})"],
+                    )
+        # Extraction drops all executable permissions if the owner has none.
+        name = f"{ROOT}/src/lib.rs"
+        self.expected = crate(
+            self.directory, "expected.crate", sources(), {name: 0o755}
+        )
+        self.assertEqual(self.differences(sources(), {name: 0o755}), [])
+        self.assertEqual(
+            self.differences(sources(), {name: 0o655}),
+            ["permissions differ: src/lib.rs (0755 != 0655)"],
+        )
         with self.assertRaisesRegex(ValueError, "special permission bits"):
             self.differences(sources(), {f"{ROOT}/src/lib.rs": 0o4755})
 

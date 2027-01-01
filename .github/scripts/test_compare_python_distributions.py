@@ -46,8 +46,9 @@ def wheel(
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in files.items():
             info = zipfile.ZipInfo(name, (year, 1, 1, 0, 0, 0))
-            info.external_attr = (modes or {}).get(name, stat.S_IFREG | 0o644) << 16
             archive.writestr(info, data)
+            # `writestr` replaces a missing mode, but this is stored on closing.
+            info.external_attr = (modes or {}).get(name, stat.S_IFREG | 0o644) << 16
 
 
 def sdist(
@@ -163,6 +164,58 @@ class ComparePythonDistributionsTests(DistributionTestCase):
         with self.assertRaisesRegex(ValueError, "duplicate archive entry"):
             self.differences()
 
+    def test_rejects_wheel_names_that_are_not_in_normal_form(self):
+        # pip looks up these files by their exact names.
+        name = "gammaloop-1.0.0.dist-info/WHEEL"
+        for path in (self.expected, self.actual):
+            wheel(path / WHEELS[0], {**WHEEL_FILES, name: b"Wheel-Version: 1.0\n"})
+        self.assertEqual(self.differences(), [])
+        for other in (
+            "gammaloop-1.0.0.dist-info/./WHEEL",
+            "./gammaloop-1.0.0.dist-info/WHEEL",
+            "gammaloop-1.0.0.dist-info//WHEEL",
+            "gammaloop-1.0.0.dist-info\\WHEEL",
+            "gammaloop-1.0.0.dist-info/../gammaloop-1.0.0.dist-info/WHEEL",
+            "/gammaloop-1.0.0.dist-info/WHEEL",
+        ):
+            with self.subTest(other=other):
+                wheel(
+                    self.actual / WHEELS[0],
+                    {**WHEEL_FILES, other: b"Wheel-Version: 1.0\n"},
+                )
+                with self.assertRaisesRegex(ValueError, "normal form|unsafe"):
+                    self.differences()
+
+        # `zipfile` hides the end of this name.
+        wheel(
+            self.actual / WHEELS[0],
+            {**WHEEL_FILES, f"{name}_other": b"Wheel-Version: 1.0\n"},
+        )
+        data = (self.actual / WHEELS[0]).read_bytes()
+        (self.actual / WHEELS[0]).write_bytes(
+            data.replace(b"WHEEL_other", b"WHEEL\0other")
+        )
+        with self.assertRaisesRegex(ValueError, "normal form"):
+            self.differences()
+
+    def test_distinguishes_the_executable_permissions(self):
+        extension = "gammaloop/_gammaloop.abi3.so"
+        source = "gammaloop-1.0.0/src/lib.rs"
+        for directory, mode in ((self.expected, 0o755), (self.actual, 0o655)):
+            wheel(
+                directory / WHEELS[0],
+                WHEEL_FILES,
+                modes={extension: stat.S_IFREG | mode},
+            )
+            sdist(directory / SDIST, SDIST_FILES, modes={source: mode})
+        self.assertEqual(
+            self.differences(),
+            [
+                f"{WHEELS[0]}: permissions differ: {extension} (0755 != 0655)",
+                f"{SDIST}: permissions differ: src/lib.rs (0755 != 0655)",
+            ],
+        )
+
     def test_reports_changed_executable_permissions(self):
         extension = "gammaloop/_gammaloop.abi3.so"
         wheel(
@@ -178,8 +231,8 @@ class ComparePythonDistributionsTests(DistributionTestCase):
         self.assertEqual(
             self.differences(),
             [
-                f"{WHEELS[0]}: executable permissions differ: {extension}",
-                f"{SDIST}: executable permissions differ: src/lib.rs",
+                f"{WHEELS[0]}: permissions differ: {extension} (0644 != 0755)",
+                f"{SDIST}: permissions differ: src/lib.rs (0644 != 0755)",
             ],
         )
 

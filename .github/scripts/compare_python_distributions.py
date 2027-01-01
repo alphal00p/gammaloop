@@ -5,8 +5,11 @@ release, which PyPI then receives. Their `SHA256SUMS` only shows that they agree
 with each other, so the release job compares them with the distributions that the
 run built and gated from the release commit. Every file must be equal, including
 the compiled extension, as must the type of every entry, the targets of symlinks
-and the executable permissions of files. Only the order, timestamps, owners and
+and the permissions of files and directories. Only the order, timestamps, owners and
 compression of the archive entries are ignored.
+
+Installers look up the metadata of a wheel by the exact names of its entries, so
+every name must be in its normal form.
 
 Usage: compare_python_distributions.py EXPECTED_DIRECTORY ACTUAL_DIRECTORY
 """
@@ -18,7 +21,7 @@ import stat
 import tarfile
 import zipfile
 import zlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from compare_crate_archives import (
     Entry,
@@ -27,12 +30,24 @@ from compare_crate_archives import (
     check_parents,
     entry_differences,
     entry_path,
-    file_entry,
+    permission_bits,
     read_archive,
 )
 
 SDIST_SUFFIX = ".tar.gz"
 WHEEL_SUFFIX = ".whl"
+
+
+def wheel_entry_path(wheel: Path, member: zipfile.ZipInfo) -> PurePosixPath:
+    """Return the path of a wheel entry, whose stored name must be in normal form."""
+
+    # `filename` ends at the first null character of the stored name.
+    name = member.orig_filename
+    path = entry_path(wheel, name)
+    normal_name = f"{path}/" if member.is_dir() else str(path)
+    if name != normal_name or "\\" in name or "\0" in name:
+        raise ValueError(f"{wheel}: archive path {name!r} is not in normal form")
+    return path
 
 
 def read_wheel(path: Path) -> dict[str, Entry]:
@@ -41,21 +56,24 @@ def read_wheel(path: Path) -> dict[str, Entry]:
     entries: dict[str, Entry] = {}
     with zipfile.ZipFile(path) as archive:
         for member in archive.infolist():
-            name = member.filename
+            name = member.orig_filename
+            entry_name = wheel_entry_path(path, member)
             content = archive.read(member)
             # The POSIX mode, or zero if the archiver did not store one.
             mode = member.external_attr >> 16
             file_type = stat.S_IFMT(mode)
             # Extractors tell directories by the trailing slash alone.
             if member.is_dir() and file_type in (0, stat.S_IFDIR) and not content:
-                entry = Entry(EntryType.DIRECTORY)
+                permissions = permission_bits(path, name, mode or 0o755)
+                entry = Entry(EntryType.DIRECTORY, permissions=permissions)
             elif not member.is_dir() and file_type in (0, stat.S_IFREG):
-                entry = file_entry(path, name, content, mode)
+                permissions = permission_bits(path, name, mode or 0o644)
+                entry = Entry(EntryType.FILE, content, permissions)
             elif not member.is_dir() and file_type == stat.S_IFLNK:
                 entry = Entry(EntryType.SYMLINK, content)
             else:
                 raise ValueError(f"{path}: unsupported archive entry {name!r}")
-            add_entry(path, entries, entry_path(path, name), entry)
+            add_entry(path, entries, entry_name, entry)
     check_parents(path, entries)
     return entries
 

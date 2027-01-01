@@ -6,8 +6,8 @@ Cargo embeds the source commit (`.cargo_vcs_info.json`) and a freshly resolved
 registry overlay, and a later single-crate `cargo publish`, which resolves them
 from crates.io. The release jobs therefore compare the parsed, normalized
 `Cargo.toml` and every other file byte for byte, as well as the type of every
-entry, the targets of symlinks and the executable permissions of files. A crate is
-accepted exactly when its published sources are unchanged.
+entry, the targets of symlinks and the permissions of files and directories. A crate
+is accepted exactly when its published sources are unchanged.
 
 Usage: compare_crate_archives.py EXPECTED ACTUAL
 """
@@ -44,16 +44,16 @@ class Entry:
     type: EntryType
     # The bytes of a file or the target of a symlink.
     content: bytes = b""
-    # Installers only keep this permission, and only files have it.
-    executable: bool = False
+    # The POSIX permission bits. Those of a symlink have no meaning.
+    permissions: int = 0
 
 
-def file_entry(archive: Path, name: str, content: bytes, mode: int) -> Entry:
-    """Return a regular file with the given POSIX mode."""
+def permission_bits(archive: Path, name: str, mode: int) -> int:
+    """Return the read, write and execute bits of a mode without special bits."""
 
     if mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX):
         raise ValueError(f"{archive}: special permission bits of {name!r}")
-    return Entry(EntryType.FILE, content, executable=mode & 0o111 != 0)
+    return mode & 0o777
 
 
 def entry_path(archive: Path, name: str) -> PurePosixPath:
@@ -104,14 +104,16 @@ def read_archive(path: Path) -> tuple[str, dict[str, Entry]]:
                     continue
                 raise ValueError(f"{path}: {member.name!r} is outside the archive root")
             if member.isdir():
-                entry = Entry(EntryType.DIRECTORY)
+                permissions = permission_bits(path, member.name, member.mode)
+                entry = Entry(EntryType.DIRECTORY, permissions=permissions)
             elif member.issym():
                 entry = Entry(EntryType.SYMLINK, os.fsencode(member.linkname))
             elif member.isfile():
                 stream = archive.extractfile(member)
                 if stream is None:
                     raise ValueError(f"{path}: cannot read {member.name!r}")
-                entry = file_entry(path, member.name, stream.read(), member.mode)
+                permissions = permission_bits(path, member.name, member.mode)
+                entry = Entry(EntryType.FILE, stream.read(), permissions)
             else:
                 raise ValueError(f"{path}: unsupported archive entry {member.name!r}")
             add_entry(path, entries, PurePosixPath(*name.parts[1:]), entry)
@@ -140,19 +142,26 @@ def entry_differences(
 ) -> list[str]:
     """Describe how the entries of two archives differ.
 
-    The contents of regenerated files can differ, and either archive can lack them.
+    The contents of regenerated files can differ, and either archive can lack them. An
+    entry of another type is never a regenerated file.
     """
 
     expected_names = expected_entries.keys()
     actual_names = actual_entries.keys()
+    optional = {
+        name
+        for entries in (expected_entries, actual_entries)
+        for name, entry in entries.items()
+        if name in regenerated and entry.type == EntryType.FILE
+    }
     found = [
         *(
             f"only in {expected}: {name}"
-            for name in sorted(expected_names - actual_names - set(regenerated))
+            for name in sorted(expected_names - actual_names - optional)
         ),
         *(
             f"only in {actual}: {name}"
-            for name in sorted(actual_names - expected_names - set(regenerated))
+            for name in sorted(actual_names - expected_names - optional)
         ),
     ]
     for name in sorted(expected_names & actual_names):
@@ -165,8 +174,11 @@ def entry_differences(
             continue
         if name not in regenerated and expected_entry.content != actual_entry.content:
             found.append(f"contents differ: {name}")
-        if expected_entry.executable != actual_entry.executable:
-            found.append(f"executable permissions differ: {name}")
+        if expected_entry.permissions != actual_entry.permissions:
+            found.append(
+                f"permissions differ: {name} "
+                f"({expected_entry.permissions:04o} != {actual_entry.permissions:04o})"
+            )
     return found
 
 

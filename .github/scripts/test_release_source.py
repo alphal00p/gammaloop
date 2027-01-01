@@ -195,49 +195,158 @@ class DocumentationRegistryTests(unittest.TestCase):
         self.assertEqual(sorted(documented - registered), [])
 
 
-# A plain, single-quoted or double-quoted YAML key `uses` and its value, in a block
-# or flow mapping. The value is empty if it is on another line.
-USES_KEY = re.compile(
-    r"""(?:^|[\s{,\[])(?P<quote>["']?)uses(?P=quote)\s*:(?:\s+|$)
-    (?P<value>"[^"]*"|'[^']*'|[^\s,}\]]*)""",
-    re.VERBOSE,
-)
-# The header of a literal or folded block scalar, such as `run: |`.
-BLOCK_SCALAR = re.compile(
-    r"^(?P<indent>\s*(?:-\s+)*)(?P<key>[^\s#].*?:\s+)?(?:[!&]\S+\s+)*[|>][-+1-9]*\s*(?:#.*)?$"
-)
 PINNED_ACTION = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
+QUOTED_SCALAR = re.compile(
+    r""" "(?:[^"\\]|\\.)*" | '(?:[^']|'')*' """, re.VERBOSE | re.DOTALL
+)
+# A plain scalar ends before a comment or the colon of a mapping key. In a flow
+# collection, it also ends at the punctuation of the collection.
+PLAIN_SCALAR = re.compile(r"(?:(?!\s#|:(?:\s|$)).)*", re.MULTILINE)
+FLOW_PLAIN_SCALAR = re.compile(
+    r"(?:(?!\s#|:(?:[\s,\[\]{}]|$))[^,\[\]{}])*", re.MULTILINE
+)
+BLOCK_SCALAR = re.compile(r"[|>][-+1-9]*(?=[ \t]*(?:[ \t]#.*)?$)", re.MULTILINE)
+# Anchors and tags before a node.
+NODE_PROPERTIES = re.compile(r"(?:[&!][^\s,\[\]{}]*(?:[ \t]+|$))+", re.MULTILINE)
+LIST_ITEM = re.compile(r"-(?=\s|$)", re.MULTILINE)
+EXPLICIT_KEY = re.compile(r"\?(?=\s|$)", re.MULTILINE)
+COLON = re.compile(r"\s*:")
+BLANKS = re.compile(r"[ \t]*")
+SPACES_AND_COMMENTS = re.compile(r"(?:\s+|(?<!\S)#.*)*")
+
+
+class WorkflowScanner:
+    """Finds the value of every `uses` key of a workflow.
+
+    Like `release_source`, this does not depend on a YAML parser. It reads block and
+    flow collections with scalars of any style, and raises `ValueError` for syntax that
+    it does not understand, so that no action is overlooked.
+    """
+
+    def __init__(self, workflow: str):
+        self.text = workflow
+        self.position = 0
+        self.flow_depth = 0
+        # Column of the innermost block key or list item. Its scalar continues on
+        # the lines that are indented further.
+        self.parent_column = -1
+        self.references: list[str] = []
+
+    def take(self, pattern: re.Pattern[str]) -> str:
+        """Consume and return the match of a pattern, which can be empty."""
+
+        match = pattern.match(self.text, self.position)
+        if match is None:
+            return ""
+        self.position = match.end()
+        return match.group()
+
+    def column(self) -> int:
+        return self.position - (self.text.rfind("\n", 0, self.position) + 1)
+
+    def error(self, problem: str) -> ValueError:
+        line = self.text.count("\n", 0, self.position) + 1
+        return ValueError(f"line {line}: {problem}")
+
+    def continuation(self) -> str:
+        """Consume the other lines of a block or plain scalar in a block collection."""
+
+        start = self.text.find("\n", self.position)
+        self.position = len(self.text) if start < 0 else start + 1
+        lines = []
+        while self.position < len(self.text):
+            line = self.text[self.position :].split("\n", 1)[0]
+            if line.strip() and len(line) - len(line.lstrip()) <= self.parent_column:
+                break
+            lines.append(line)
+            self.position += len(line) + 1
+        return " ".join(" ".join(lines).split())
+
+    def scalar(self) -> tuple[str, bool]:
+        """Consume a scalar and return its value and whether it is a mapping key."""
+
+        if self.text[self.position] in "\"'":
+            quoted = self.take(QUOTED_SCALAR)
+            if not quoted:
+                raise self.error("unterminated quoted scalar")
+            if quoted[0] == "'":
+                value = quoted[1:-1].replace("''", "'")
+            else:
+                try:
+                    value = json.loads(quoted, strict=False)
+                except ValueError:
+                    raise self.error(f"unsupported escape in {quoted}") from None
+            # The colon after a quoted key needs no space in a flow mapping.
+            return value, bool(self.take(COLON))
+        if self.flow_depth:
+            value = self.take(FLOW_PLAIN_SCALAR)
+            return " ".join(value.split()), bool(self.take(COLON))
+        if header := self.take(BLOCK_SCALAR):
+            self.continuation()
+            return header, False
+        value = self.take(PLAIN_SCALAR)
+        if self.take(COLON):
+            return value.strip(), True
+        return f"{value} {self.continuation()}".strip(), False
+
+    def scan(self) -> list[str]:
+        """Return the values in the order of their keys.
+
+        A value that is not on the line of its key, or has an anchor or a tag, is
+        returned such that it never looks like a pinned action.
+        """
+
+        is_action = False
+        while True:
+            # The value of `uses` must follow on the same line.
+            self.take(BLANKS)
+            line_start = self.position
+            self.take(SPACES_AND_COMMENTS)
+            at_end = self.position == len(self.text)
+            properties = "" if at_end else self.take(NODE_PROPERTIES)
+            character = self.text[self.position : self.position + 1]
+            if is_action and (
+                "\n" in self.text[line_start : self.position]
+                or character in ("", "\n", *",[]{}")
+            ):
+                self.references.append("")
+                is_action = False
+            if at_end:
+                break
+            if character in ("", "\n"):
+                continue
+            if character in "[{":
+                self.flow_depth += 1
+                self.position += 1
+            elif self.flow_depth and character in "]}":
+                self.flow_depth -= 1
+                self.position += 1
+            elif self.flow_depth and character == ",":
+                self.position += 1
+            elif EXPLICIT_KEY.match(self.text, self.position):
+                raise self.error("unsupported explicit mapping key")
+            elif not self.flow_depth and LIST_ITEM.match(self.text, self.position):
+                self.parent_column = self.column()
+                self.position += 1
+            else:
+                start, column = self.position, self.column()
+                value, is_key = self.scalar()
+                if self.position == start:
+                    raise self.error(f"unexpected {character!r}")
+                if is_action:
+                    self.references.append(properties + value)
+                is_action = is_key and value == "uses"
+                if is_key and not self.flow_depth:
+                    self.parent_column = column
+        if self.flow_depth:
+            raise self.error("unterminated flow collection")
+        return self.references
 
 
 def action_references(workflow: str) -> list[str]:
-    """Return the value of every `uses` key of a workflow.
+    """Return the value of every `uses` key of a workflow."""
 
-    Like `release_source`, this does not depend on a YAML parser. Comments and block
-    scalars, such as scripts, are skipped. A value that is not on the line of its
-    key is returned as it is there, so that it never looks like a pinned action.
-    """
-
-    references = []
-    scalar_indent = None
-    for line in workflow.splitlines():
-        if not line.strip():
-            continue
-        indent = len(line) - len(line.lstrip())
-        if scalar_indent is not None and indent > scalar_indent:
-            continue
-        scalar_indent = None
-        if line.lstrip().startswith("#"):
-            continue
-        if header := BLOCK_SCALAR.match(line):
-            # The content is indented further than the key, or than the last dash.
-            prefix = header["indent"]
-            scalar_indent = len(prefix) if header["key"] else prefix.rfind("-")
-        # A comment starts with a number sign after a space.
-        content = re.sub(r"\s#.*$", "", line)
-        references.extend(
-            match["value"].strip("\"'") for match in USES_KEY.finditer(content)
-        )
-    return references
+    return WorkflowScanner(workflow).scan()
 
 
 def publishing_workflows() -> list[Path]:
@@ -287,6 +396,21 @@ class PinnedActionTests(unittest.TestCase):
             f"- run: >- # uses: comment\n\n    uses: script\n- uses: {self.PIN}",
             f"- |\n  uses: script\n- uses: {self.PIN}",
             f"# uses: actions/checkout@v4\n- uses: {self.PIN}",
+            f'- {{"uses":"{self.PIN}"}}',
+            f"- {{'uses':'{self.PIN}'}}",
+            f'- {{name: "Step #1", uses: {self.PIN}}}',
+            f"- {{name: 'Step #1', uses: {self.PIN}}} # uses: comment",
+            f'- {{name: "a, uses: b",\n   uses: {self.PIN}}}',
+            f"- [{{uses: {self.PIN}}}]",
+            f"- name: 'It''s uses: script # 1'\n  uses: {self.PIN}",
+            f'- name: "Say \\"uses: script\\""\n  uses: {self.PIN}',
+            f'- "\\u0075ses": {self.PIN}',
+            f"- run: echo \"it's\" # '\n  uses: {self.PIN}",
+            f'- run: echo\n    "unterminated\n  uses: {self.PIN}',
+            f"- if: ${{{{ a != 'uses: b' }}}}\n  uses: {self.PIN}",
+            f'- {{if: "${{{{ a }}}}", uses: {self.PIN}}}',
+            f"steps: &steps\n  - &step\n    uses: {self.PIN}",
+            f"- &step uses: {self.PIN}",
         ):
             with self.subTest(step=step):
                 self.assertEqual(action_references(f"{step}\n"), [self.PIN])
@@ -304,10 +428,32 @@ class PinnedActionTests(unittest.TestCase):
             f"- uses: &checkout {self.PIN}",
             "- uses: ./.github/actions/local",
             "- uses: docker://alpine:latest",
+            '- {"uses":"actions/checkout@v4"}',
+            '- {name: "Step #1", uses: actions/checkout@v4}',
+            f"- {{uses:\n   {self.PIN}}}",
+            f"- {{uses, name: {self.PIN}, 'uses' : , with: {{}}}}",
+            f"- uses: {self.PIN}\n    continued",
+            f"- uses: !!str {self.PIN}",
+            f"- uses: *checkout # {self.PIN}",
+            f"- uses: # {self.PIN}",
+            "- uses:",
         ):
             with self.subTest(step=step):
                 (action,) = action_references(f"{step}\n")
                 self.assertIsNone(PINNED_ACTION.fullmatch(action))
+
+    def test_rejects_unsupported_yaml(self):
+        for step, message in (
+            ('- "uses: actions/checkout@v4', "line 1: unterminated quoted scalar"),
+            ('- "\\x75ses": actions/checkout@v4', "line 1: unsupported escape"),
+            (
+                "- a: b\n- ? uses\n  : a/b@v4",
+                "line 2: unsupported explicit mapping key",
+            ),
+            ("- {uses: a/b@v4", "unterminated flow collection"),
+        ):
+            with self.subTest(step=step), self.assertRaisesRegex(ValueError, message):
+                action_references(f"{step}\n")
 
 
 class TagFilterTests(unittest.TestCase):
