@@ -4,6 +4,7 @@
 #import "../src/lib.typ" as kurvst
 #import "@preview/cetz:0.5.1" as cetz
 #import "rosette.typ": night, paper, rule, subtitle, rosette
+#import "wordmark.typ": wordmark
 
 #let emerald = rgb("#087860")
 #let amber = rgb("#b4601d")
@@ -55,7 +56,7 @@
 
 #let specimens = block(width: 100%, height: 100%, inset: (x: 19pt, y: 16pt), {
   let title = text.with(font: ("Hanken Grotesk", "Libertinus Serif"))
-  place(top + left, title(size: 36pt, weight: 800, tracking: -0.015em)[Kurvst])
+  place(top + left, title(size: 36pt, wordmark))
   place(top + left, dy: 37pt, title(size: 14pt, weight: 500, fill: emerald, subtitle))
   place(top + left, dy: 61pt, line(length: 100%, stroke: rule + 0.6pt))
   place(bottom + left, dy: 6pt, grid(

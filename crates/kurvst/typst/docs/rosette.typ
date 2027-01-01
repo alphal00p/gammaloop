@@ -4,7 +4,7 @@
 #let night = rgb("#0b2d37")
 #let paper = rgb("#f4f8f4")
 #let rule = rgb("#c6d9ce")
-#let subtitle = [2D curve geometry in Typst]
+#let subtitle = [Kurbo 2D curve geometry in Typst]
 
 // Hobby splines are open. Fit repeated turns and take the middle loop so
 // the handles meet at the top of the knot with the same tangent.

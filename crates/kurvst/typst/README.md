@@ -1,9 +1,30 @@
 # Kurvst
 
-Kurvst uses Rust's [Kurbo](https://github.com/linebender/kurbo) in WebAssembly to bring fast path patterns to Typst.
-Join curves, cut by arc length, find intersections, and draw parallel offsets.
+Kurvst wraps Rust's [Kurbo](https://github.com/linebender/kurbo) library
+(`kurbo` crate) in a WebAssembly plugin for Typst. Use it to build 2D Bézier
+curves, measure and trim them by arc length, find intersections, create
+parallel offsets, fit patterns and turn strokes into outlines.
 
 ![A woven cinquefoil knot beside a fitted coil, a wave, a custom pulse and a momentum arrow](docs/showcase.png)
+
+## Kurvst and CeTZ
+
+[CeTZ](https://typst.app/universe/package/cetz) provides a 2D and 3D canvas
+with coordinate systems, anchors, transforms, labels, styles and marks such
+as arrowheads. Use `cetz.draw.boolean` for the union, difference or
+intersection of closed paths, including compound paths.
+
+Kurvst complements CeTZ with 2D path operations. It fits Hobby splines,
+finds transverse intersections and builds parallel offsets along the local
+normal. It measures and trims curves by arc length to a specified tolerance.
+Fitted waves, coils and custom patterns keep their phase when split at
+chosen distances along the curve.
+
+Use `to-cetz` to draw on the canvas, `to-cetz-data` to access the subpaths,
+or `to-native` to draw a standalone Typst `curve`. For filled vector artwork,
+`kurvst.outline` expands a stroke into a closed path. The
+[knot logo](examples/knot-logo.typ) uses `cetz.draw.boolean` with
+`op: "difference"` to cut transparent gaps around the crossing stroke.
 
 ## Quickstart
 

@@ -71,9 +71,22 @@
 #let (segment, base, rail, knots) = bindings
 
 // Let Tidy split display-only and preview-only lines for both targets.
-// The website takes the cleaned code without placing a paged drawing.
+// The website frames the drawing as an SVG after the cleaned code. Documentation
+// cells replace it with their live output after a run.
 #let example-layout(code, preview, stacked: false, zoom: 100%) = context {
-  if target() != "paged" { return code }
+  if target() != "paged" {
+    // A frame has no page width. Stacked galleries need one for their `1fr`
+    // columns, which would otherwise collapse and overlap the drawings.
+    let width = if stacked { 150mm } else { auto }
+    return {
+      code
+      html.elem(
+        "div",
+        attrs: (class: "documentation-static-output"),
+        html.frame(block(width: width, scale(zoom, reflow: true, preview))),
+      )
+    }
+  }
   set text(font: "Libertinus Serif", size: 10pt)
   set par(justify: false)
   let source = {
@@ -114,12 +127,14 @@
     }
   }
 
-  Kurvst uses Rust's `kurbo` geometry library in WebAssembly for fast path
-  editing and pattern fitting in Typst. Join lines and curves, cut and trim
-  paths by arc length, and locate transverse intersections. Fit coils to a
-  curve or carry a wave across joins and gaps without losing phase. Derive
-  parallel offsets, layers, and stroke outlines from the same path, then
-  draw them natively in Typst or with CeTZ.
+  Kurvst brings #link("https://github.com/linebender/kurbo")[Kurbo], Rust's
+  2D curve engine, to Typst through WebAssembly. The plugin uses Kurbo's
+  `BezPath` and arc-length parameterization to trim Bézier paths by distance
+  and fit patterns without losing phase across joins and gaps. It also finds
+  transverse intersections, builds parallel offsets and expands strokes into
+  closed outlines. Use `to-cetz` to draw on a
+  #link("https://typst.app/universe/package/cetz")[CeTZ] canvas or
+  `to-native` to draw a standalone Typst `curve`.
 
   == Choose an import path
 
@@ -785,14 +800,13 @@
   #stack(dir: ttb, spacing: 5pt, draw(18pt), draw(36pt))
   ```)
 
-  The positive y axis points down in native Typst and up in CeTZ, so the
-  same coordinates produce vertically reflected curves. Doubling `unit`
-  from `18pt` to `36pt` doubles the dimensions of the curve while leaving
-  the stroke width unchanged.
+  Positive y points down in native Typst and up in CeTZ, so the same curve
+  appears vertically flipped. Doubling `unit` from `18pt` to `36pt` doubles
+  the curve's dimensions and leaves the stroke width unchanged.
 
-  `to-cetz` draws in the canvas coordinate system and forwards style
-  options to CeTZ's `merge-path`. A label placed with `cetz.draw.content`
-  can use the same coordinates as the path and its decorations.
+  CeTZ provides coordinate systems, anchors and transforms for 2D and 3D
+  drawings. `to-cetz` forwards styles and marks such as arrowheads to
+  CeTZ's `merge-path`. The label and coil share the canvas coordinates.
 
   #manual-example(```typ
   #cetz.canvas({
@@ -802,15 +816,48 @@
     let path = kurvst.pattern(
       base,
       pattern: kurvst.coil(longitudinal-scale: 1.6),
-      amplitude: 0.12,
-      wavelength: 0.45,
+      amplitude: 0.12, wavelength: 0.45,
     )
     kurvst.to-cetz(path, stroke: rgb("#355c9a") + 0.8pt)
     cetz.draw.content((1.5, 1.6), [$k$])
   })
   ```)
 
-  Use `to-cetz-data` to inspect the CeTZ path data before drawing.
+  Use `to-cetz-data` to inspect each subpath's origin, closure flag and segments.
+
+  === Transparent crossings
+
+  `cetz.draw.boolean` computes the union, difference or intersection of closed
+  paths in one plane. `kurvst.outline` sets each ribbon's width, so both use
+  `stroke: none`. CeTZ subtracts a wider copy of the green ribbon from the blue
+  one. The gold disk shows through a gap of `(0.6 - 0.4) / 2 = 0.1` units on
+  each side.
+
+  #manual-example(```typ
+  #cetz.canvas({
+    let strand(y) = kurvst.cubic(
+      (0, y), (1.6, y), (1.4, -y), (3, -y),
+    )
+    let (under, over) = (strand(0.8), strand(-0.8))
+    let band(path, width, fill: none) = kurvst.to-cetz(
+      kurvst.outline(path, width: width, cap: "round"),
+      close: true, fill: fill, stroke: none,
+    )
+    cetz.draw.circle(
+      (1.5, 0), radius: 0.8,
+      fill: rgb("#ffe2a0"), stroke: none,
+    )
+    cetz.draw.boolean(
+      band(under, 0.4), band(over, 0.6),
+      op: "difference", fill: rgb("#355c9a"), stroke: none,
+    )
+    band(over, 0.4, fill: rgb("#1f6f50"))
+  })
+  ```)
+
+  The cover's braided cinquefoil uses the same cut at each crossing.
+  In `examples/knot-logo.typ`, CeTZ groups the contours of each letter
+  into a compound path so the holes stay open when the letters are joined.
 
   == Path Wire Format
 
@@ -1007,6 +1054,7 @@
 
 #{
   import "rosette.typ" as art
+  import "wordmark.typ": wordmark
   set par(justify: false)
   set text(size: 12pt, fill: art.night)
   set align(center)
@@ -1022,15 +1070,15 @@
     ),
     14pt, rule,
     1fr,
-    text(font: title-font, size: 80pt, weight: 800, tracking: -0.015em)[Kurvst],
+    text(font: title-font, size: 80pt, wordmark),
     16pt,
     text(font: title-font, size: 21pt, weight: 500, fill: slate, art.subtitle),
     1fr,
     art.rosette(280pt),
     0.4fr,
     [
-      Two waves braid between the parallel edges of a closed spline. \
-      Kurvst cuts a gap in the filled outlines at each of the five crossings.
+      Kurvst fits two waves between the parallel edges of a closed spline. \
+      CeTZ cuts a gap in the filled outlines at each of the five crossings.
     ],
     1.2fr,
     rule, 14pt,
