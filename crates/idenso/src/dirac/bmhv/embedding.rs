@@ -5,6 +5,7 @@ use crate::dirac::AGS;
 use crate::epsilon::EPSILON_SYMBOL;
 use crate::tensor::SymbolicTensor;
 use crate::tensor::composition::{self, SeparatedDummies};
+use crate::tensor::inference::InterfaceInference;
 use spenso::network::library::symbolic::ETS;
 use spenso::network::parsing::ParseState;
 use spenso::network::tags::SPENSO_TAG;
@@ -17,7 +18,7 @@ use symbolica::atom::representation::FunView;
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 
 #[derive(Clone, Copy)]
-enum LinearPort {
+pub(super) enum LinearPort {
     Lorentz,
     Matrix,
 }
@@ -37,6 +38,22 @@ impl LinearPort {
         } else {
             None
         }
+    }
+
+    /// Whether `head` is linear in its `argument` at `position`: a port
+    /// [`Self::at`], the index or the compact vector of a tensor, or a bracket.
+    /// No other argument is known to be linear, such as the label of a tensor.
+    pub(super) fn holds(
+        spaces: &BmhvSpaces,
+        head: Symbol,
+        position: usize,
+        argument: AtomView<'_>,
+    ) -> bool {
+        let port = spaces.representation_space(argument).is_some()
+            || spaces.vector_space(argument).is_some();
+        Self::at(head, position).is_some()
+            || head == SPENSO_TAG.bracket
+            || port && InterfaceInference::structural_port_position(head, position)
     }
 }
 
