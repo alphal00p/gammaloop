@@ -749,7 +749,7 @@ anchor = "pub struct Model {"
 # Rebased 2026-12-29 (pending owner confirmation): reconciled with main through #430;
 # Particle::symbolic_parameter (masses and #426 widths) reads the cached parameter_symbol;
 # model ownership, serialization and fingerprints are unchanged.
-digest = "971822ca579d36ad326b9e7a33610291e65d1a1d"
+digest = "14947a0623ae53024b78559f99af01e81fa91984"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"

@@ -2,6 +2,7 @@
 
 use feynkit_model::{Model, ModelError, ModelValidationError};
 use serde_json::{Value, json};
+use symbolica::atom::AtomView;
 
 /// The phi^4 model, with the parameters `ZERO`, `mass` and `lam`, the coupling `SCALAR_COUPLING`
 /// and the propagator `phi_prop`.
@@ -208,5 +209,88 @@ fn a_parameter_does_not_replace_the_momentum_of_a_propagator() {
         let mut file = with(field, expression, external("P"));
         file["particles"][0]["mass"] = json!("P");
         assert!(read(&file).is_ok(), "{expression}");
+    }
+}
+
+#[test]
+fn an_expression_gives_no_attributes_to_a_name_of_the_model() {
+    let call = "misread_double(lam+2*mass)";
+    let attributed = "UFO::{linear}::misread_double(lam+2*mass)";
+    let mut plain = file();
+    push(
+        &mut plain,
+        "functions",
+        function("misread_double", "z", Some("z^2")),
+    );
+    let places = [
+        ("couplings", "expression"),
+        ("propagators", "numerator"),
+        ("propagators", "denominator"),
+        ("lorentz_structures", "structure"),
+    ];
+    for (list, field) in places {
+        let mut file = plain.clone();
+        file[list][0][field] = json!(attributed);
+        let message = refusal(&file);
+        assert!(
+            message.contains(&format!("`{field}` of "))
+                && message.contains("has '{linear}', but an expression cannot give attributes"),
+            "{message}"
+        );
+    }
+    let mut file = plain.clone();
+    file["vertex_rules"][0]["color_structures"][0] = json!(attributed);
+    refusal(&file);
+    for entry in [
+        ("functions", function("other", "z", Some(attributed))),
+        ("parameters", internal("other", attributed)),
+        (
+            "form_factors",
+            json!({"name": "other", "type": "real", "value": attributed}),
+        ),
+    ] {
+        let mut file = plain.clone();
+        push(&mut file, entry.0, entry.1);
+        refusal(&file);
+    }
+    // Behind empty braces, a number, a tag or the name of another namespace, inside of a function, and
+    // in a power as Python has it.
+    for text in [
+        "UFO::{}::lam*UFO::{linear}::misread_double(lam)",
+        "2UFO::{linear}::misread_double(lam)",
+        "UFO::{spenso::tensor,linear}::misread_double(lam)",
+        "misread_other::{linear}::g(lam)+UFO::{symmetric}::misread_double(lam)",
+        "sqrt(1+UFO::{linear}::misread_double(lam))",
+        "UFO::{linear}::misread_double(lam)**2",
+        "UFO::misread_part::{linear}::misread_double(lam)",
+    ] {
+        let mut file = plain.clone();
+        file["couplings"][0]["expression"] = json!(text);
+        refusal(&file);
+    }
+    for text in [
+        "misread_other::{linear}::g(lam)",
+        "UFO::{spenso::tensor}::misread_tagged(lam)",
+    ] {
+        let mut file = plain.clone();
+        file["lorentz_structures"][0]["structure"] = json!(text);
+        assert!(read(&file).is_ok(), "{text}");
+    }
+    // No refused file has changed the name, and empty braces change nothing.
+    for text in [call, "UFO::{}::misread_double(UFO::{}::lam+2*mass)"] {
+        let mut file = plain.clone();
+        file["couplings"][0]["expression"] = json!(text);
+        let model = read(&file).unwrap();
+        let expression = &model.couplings()[0].expression;
+        assert!(matches!(expression.as_view(), AtomView::Fun(_)), "{text}");
+        let written = model.to_json().unwrap();
+        assert!(
+            !written.contains('{') || !written.contains("::{"),
+            "{written}"
+        );
+        assert_eq!(
+            Model::from_json(&written).unwrap().fingerprint(),
+            model.fingerprint()
+        );
     }
 }

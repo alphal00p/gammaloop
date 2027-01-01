@@ -2,6 +2,7 @@
 
 use symbolica::atom::{Atom, AtomCore};
 use symbolica::id::Replacement;
+use symbolica::parser::{ParseSettings, Token};
 use symbolica::{function, symbol};
 
 use super::{Model, ModelDefinition, Parameter, ParameterNature, UFO_P};
@@ -99,4 +100,41 @@ pub(super) fn validate_momentum(
         reason: "a propagator has its momentum in this name: rename the parameter",
     }
     .into())
+}
+
+/// Symbolica gives a name the attributes in its braces, as in `UFO::{linear}::f`, for the rest of
+/// the process, also in files that are read later. [`Model::to_json`](super::Model::to_json) writes
+/// no attributes. Empty braces change nothing. A tag such as `spenso::tensor` changes no value, and
+/// the names of other namespaces are not those of a model.
+pub(super) fn validate_attributes(
+    kind: EntityKind,
+    name: &str,
+    field: &'static str,
+    expression: &str,
+) -> Result<(), ModelError> {
+    // Most expressions have no braces. The reader reports what cannot be parsed.
+    let has_braces = expression.contains('{');
+    let parsed = has_braces.then(|| Token::parse(expression, ParseSettings::default()));
+    let mut pending = Vec::from_iter(parsed.and_then(Result::ok));
+    while let Some(token) = pending.pop() {
+        // The parts of a name that are not in the braces have a `::`, and a tag has one too.
+        if let Token::Fn(_, _, parts) | Token::Op(_, _, _, parts) = token {
+            pending.extend(parts);
+        } else if let Token::ID(symbol) = token
+            && symbol.starts_with("UFO::")
+            && let Some(attribute) =
+                (symbol.split(['{', '}', ','])).find(|it| !it.is_empty() && !it.contains("::"))
+        {
+            return Err(ModelValidationError::MisplacedName {
+                kind,
+                name: name.to_owned(),
+                field,
+                target: format!("{{{attribute}}}"),
+                reason: "an expression cannot give attributes to a name of the model: remove what \
+                         is in the braces",
+            }
+            .into());
+        }
+    }
+    Ok(())
 }

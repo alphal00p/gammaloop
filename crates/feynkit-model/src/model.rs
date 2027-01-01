@@ -48,6 +48,7 @@ fn parse_expression(
         .replace("cmath.pi", "pi")
         .replace("math.sqrt", "sqrt")
         .replace("math.pi", "pi");
+    names::validate_attributes(kind, name, field, &normalized)?;
     Atom::parse(&normalized, "UFO", ParseSettings::default()).map_err(|message| {
         ModelError::SymbolicParse {
             kind,
@@ -1447,7 +1448,8 @@ impl Model {
     /// a parameter that is zero, and no coupling, function, argument or form factor has this name.
     /// No form factor has the name `complexconjugate`. With a parameter `P`, no numerator has
     /// `Slash(P)`, and no denominator is zero or has `P` without arguments, because that `P` is the
-    /// momentum.
+    /// momentum. No expression gives attributes to a name of the model, as `UFO::{linear}::f(x)`
+    /// does.
     ///
     /// ```
     /// use feynkit_model::Model;
