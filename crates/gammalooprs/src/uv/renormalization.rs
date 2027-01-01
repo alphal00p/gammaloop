@@ -53,9 +53,10 @@ pub enum RenormalizationPartError {
         requested: String,
         subtracted: String,
     },
-    /// ε stands in a denominator with other terms, in a non-integer power or inside a
-    /// function, or the value contains a rational polynomial that is stored as one number.
-    #[error("the value is no Laurent polynomial in ε")]
+    /// ε stands in a denominator with other terms or in a non-integer power, or ε, d or dh
+    /// in a function or in a power whose exponent is no number, or the value contains a
+    /// rational polynomial that is stored as one number.
+    #[error("cannot split this expression into Laurent coefficients")]
     NotLaurent,
     /// The value contains an infinity or an indeterminate such as `0/0`. Such a
     /// number can absorb a power of ε beside it.
@@ -314,9 +315,17 @@ impl RenormalizationPart {
     ///
     /// Fails if ε stands in a denominator with other terms, also if it would cancel. So
     /// a projector with 1/(d - 1) is refused, and a factor 1/ε is not. Fails too for a
-    /// non-integer power of ε, for ε, d or dh in a function, for a rational polynomial that
-    /// is stored as one number, and for an infinite or undefined number, also where a factor
-    /// that becomes zero stands beside it.
+    /// non-integer power of ε, for a rational polynomial that is stored as one number, for
+    /// an infinite or undefined number, and for ε, d or dh in a function or in a power whose
+    /// exponent is no number, also where the dimensions cancel.
+    ///
+    /// With d = 4 - 2ε a factor can become zero and take along what stands beside it. Zero
+    /// times something defined is zero, also in (d - 4 + 2ε)/(d - 1). Before the replacement
+    /// only these are looked for: infinite or undefined numbers, negative powers of a base
+    /// that becomes zero, rational polynomials in one number, and functions and powers with
+    /// ε, d or dh as above. An argument without ε, d and dh that vanishes only after an
+    /// expansion, such as log(0) written in this way, is not seen beside a factor that
+    /// becomes zero.
     pub fn laurent_coefficients(&self) -> Result<BTreeMap<i64, Atom>, RenormalizationPartError> {
         laurent_coefficients(&self.expression)
     }
@@ -493,16 +502,21 @@ pub(crate) fn laurent_coefficients(
     Ok(coefficients)
 }
 
-/// Refuses what could disappear before the split: with d = 4 - 2ε a factor can become
+/// Refuses what must not disappear before the split: with d = 4 - 2ε a factor can become
 /// zero, and it takes along what stands beside it.
 fn hidden_refusal(expression: &Atom) -> Option<RenormalizationPartError> {
     let slot = LibraryRep::from(Minkowski {}).symbol();
+    let replaced = |view: AtomView<'_>| {
+        let mut dimensions = [GS.dim, GS.dim_hat].into_iter();
+        dimensions
+            .any(|dimension| view.contains_symbol(dimension))
+            .then(|| Integrated::dimensionally_regularized(&view.to_owned()))
+    };
     let mut refusal = None;
     expression.visitor(&mut |view| {
         if refusal.is_some() || view.get_symbol() == Some(slot) {
             return false;
         }
-        let regular = || Integrated::dimensionally_regularized(&view.to_owned());
         // A replacement or a split does not look into a rational polynomial in one number.
         let packed = matches!(view, AtomView::Num(number)
             if matches!(number.get_coeff_view(), CoefficientView::RationalPolynomial(_)));
@@ -511,12 +525,23 @@ fn hidden_refusal(expression: &Atom) -> Option<RenormalizationPartError> {
             AtomView::Pow(power) => !matches!(power.get_exp(), AtomView::Num(_)),
             _ => false,
         };
-        let dimensional = || view.contains_symbol(GS.dim_epsilon) || regular().as_view() != view;
+        // A dimension in an index slot stays.
+        let dimensional = || {
+            view.contains_symbol(GS.dim_epsilon)
+                || replaced(view).is_some_and(|new| new.as_view() != view)
+        };
         if packed || opaque && dimensional() {
             refusal = Some(RenormalizationPartError::NotLaurent);
-        } else if matches!(view, AtomView::Pow(_)) && !is_finite(&regular().expand()) {
-            // A denominator can be zero only after the expansion.
-            refusal = Some(RenormalizationPartError::NotFinite);
+        } else if let AtomView::Pow(power) = view {
+            let (base, exponent) = power.get_base_exp();
+            // A denominator can be zero only after the expansion. A positive integer power is
+            // as finite as its base, which is visited next.
+            if !i64::try_from(exponent).is_ok_and(|exponent| exponent > 0) {
+                let base = replaced(base).unwrap_or_else(|| base.to_owned()).expand();
+                if !is_finite(&base.pow(exponent)) {
+                    refusal = Some(RenormalizationPartError::NotFinite);
+                }
+            }
         }
         true
     });
@@ -941,21 +966,45 @@ mod tests {
         // coefficient.
         let zero = Atom::var(GS.dim) - Atom::num(4) + Atom::num(2) * &epsilon;
         let four = Atom::var(GS.dim) - Atom::var(GS.dim_hat);
-        let late_zero = (&a + Atom::one()) * four - Atom::num(4) * &a - Atom::num(4);
+        let late_zero = (&a + Atom::one()) * &four - Atom::num(4) * &a - Atom::num(4);
         for vanishing in [&zero, &late_zero] {
             assert_eq!(
                 laurent_coefficients(&(vanishing.pow(-1) + &a / &epsilon)),
                 Err(RenormalizationPartError::NotFinite)
             );
         }
-        // A zero factor does not hide what stands beside it.
+        // Zero times something defined is zero.
+        for defined in [
+            (Atom::one() + &epsilon).pow(-1),
+            (Atom::var(GS.dim) - Atom::one()).pow(-1),
+            epsilon.pow(Atom::num((1, 2))),
+        ] {
+            assert_eq!(
+                laurent_coefficients(&(&zero * defined))?,
+                BTreeMap::from([(0, Atom::Zero)])
+            );
+        }
+        // A zero factor does not hide what is undefined beside it.
         let f = |argument: Atom| function!(symbol!("renormalization_test::f"), argument, 2);
+        // Also without a zero factor, the dimensions may not stand in a function or in a power
+        // whose exponent is no number, even if they cancel.
+        for cancelling in [f(four.clone()), a.pow(&four), four.pow(&a)] {
+            assert_eq!(
+                laurent_coefficients(&(cancelling / &epsilon)),
+                Err(RenormalizationPartError::NotLaurent)
+            );
+        }
         for (beside, refusal) in [
             (
                 f(Atom::num(Coefficient::Infinity(None))),
                 RenormalizationPartError::NotFinite,
             ),
             (late_zero.pow(-1), RenormalizationPartError::NotFinite),
+            // In the base of a positive power it is found too.
+            (
+                (&a + late_zero.pow(-1)).pow(2),
+                RenormalizationPartError::NotFinite,
+            ),
             (f(zero.pow(-1)), RenormalizationPartError::NotLaurent),
             (
                 late_zero.pow(&epsilon - Atom::one()),
