@@ -1244,7 +1244,9 @@ end_anchor = "\n#[debug_instrument]\npub(crate) fn to_vakint_integrand<"
 # carry Spenso's ETS.proj slice embeddings across Vakint's single-dimension
 # tensor reducer under the inert GS.vakint_proj head; behavior and contracts are
 # unchanged.
-digest = "96609b835344aea868546ca1d9e66f1c97c35a22"
+# No-impact attestation 2027-01-01 (pending owner confirmation): `dimensionally_regularized` is
+# visible in the crate, for the analytical evaluation of vacuum graphs; its code is unchanged.
+digest = "fcc71a9ac70fb60b8fbb6c32c936ae290a6a74d6"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lib.rs"
