@@ -370,6 +370,30 @@ fn uv_subtraction_refuses_an_energy_of_the_loop_outside_it() -> Result<()> {
     Ok(())
 }
 
+/// `BUBBLE` has the lines 0 to 3 and one loop momentum. The import checks only `Q` and `Q3`.
+#[test]
+fn uv_subtraction_names_an_unknown_line_or_loop_momentum() -> Result<()> {
+    for unknown in [
+        "gammalooprs::OSE(4)",
+        "gammalooprs::OSE(-1)",
+        "gammalooprs::E(4)",
+        "K(1,spenso::cind(1))",
+        "K(-1,spenso::cind(1))",
+    ] {
+        let outside = format!("e [num=\"{unknown}^2\"];");
+        let mut errors = vec![poles(graph(BUBBLE, &outside)?).err()];
+        if !unknown.starts_with('K') {
+            let graph = graph(BUBBLE, &outside)?;
+            errors.push(amplitude(graph, &generation(true), &runtime(MOMENTA)?).err());
+        }
+        for error in errors {
+            let error = format!("{:?}", error.expect(unknown));
+            assert!(error.contains("the graph does not have"), "{error}");
+        }
+    }
+    Ok(())
+}
+
 /// Without the numerator, the triangle converges. With it, there is a pole, `-i/(16 pi^2 eps)`.
 #[test]
 fn a_loop_momentum_outside_a_convergent_loop_is_refused_too() -> Result<()> {

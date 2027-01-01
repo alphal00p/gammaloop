@@ -2445,6 +2445,7 @@ mod tests {
             ("K", 0, vec![first], true),
             ("Q", 4, vec![first], false),
             ("K", 1, vec![first], false),
+            ("K", 2, vec![first], false),
             ("Q", 2, vec![first, second], false),
         ] {
             let found = wood(symbol, line, &cuts);

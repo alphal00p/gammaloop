@@ -475,9 +475,10 @@ impl Graph {
 
     /// Refuse the momentum or the energy of a line of `loops`, the loops that are left after the
     /// cuts, in [`Self::loose_numerator`]: the degree of a region would not count it, and no
-    /// counterterm would contain it.
+    /// counterterm would contain it. A line or a loop momentum that the graph does not have is
+    /// refused too; the import checks only the lines of `Q` and `Q3`.
     pub(crate) fn ensure_loop_momenta_inside_regions(&self, loops: &SuBitGraph) -> Result<()> {
-        let is_on_a_loop = |edge: EdgeIndex| loops.intersects(&self[&edge].1);
+        let n_edges = self.underlying.n_edges();
         let basis = &self.loop_momentum_basis.loop_edges.raw;
         let mut found = None;
         let loose = self.loose_numerator()?.state.expr;
@@ -488,20 +489,25 @@ impl Graph {
                 let edge = if symbol == GS.loop_mom {
                     index.and_then(|i| basis.get(i).copied())
                 } else if [GS.emr_mom, GS.emr_vec, GS.ose, GS.energy].contains(&symbol) {
-                    index.map(EdgeIndex)
+                    index.filter(|&i| i < n_edges).map(EdgeIndex)
                 } else {
-                    None
+                    return true;
                 };
-                if edge.is_some_and(is_on_a_loop) {
-                    found = Some(view.to_owned());
+                if edge.is_none_or(|edge| loops.intersects(&self[&edge].1)) {
+                    found = Some((view.to_owned(), edge.is_some()));
                 }
             }
             found.is_none()
         });
         match found {
             None => Ok(()),
-            Some(momentum) => Err(eyre!(
-                "graph '{}': the loop momentum {} is in the numerator of a dummy line, or of a vertex that no propagator touches. UV subtraction supports it only in the numerators of the loop",
+            Some((momentum, false)) => Err(eyre!(
+                "graph '{}': {} in the numerator of a dummy line, or of a vertex that no propagator touches, names a line or a loop momentum that the graph does not have",
+                self.name,
+                momentum.to_bare_ordered_string()
+            )),
+            Some((momentum, true)) => Err(eyre!(
+                "graph '{}': the loop momentum or energy {} is in the numerator of a dummy line, or of a vertex that no propagator touches. UV subtraction supports it only in the numerators of the loop",
                 self.name,
                 momentum.to_bare_ordered_string()
             )),
