@@ -99,12 +99,17 @@ impl LorentzTensor {
                 }
                 let left = function.get(0).to_owned();
                 let right = function.get(1).to_owned();
+                if Self::part_of_space(left.as_view()) != Self::part_of_space(right.as_view()) {
+                    return Err(VakintError::InvalidNumerator(format!(
+                        "the indices of the metric {view} are in different parts of the space"
+                    )));
+                }
                 let mut indices = BTreeMap::new();
                 *indices.entry(left.clone()).or_insert(0) += 1;
                 *indices.entry(right.clone()).or_insert(0) += 1;
                 Ok(Self {
                     expression: if left == right {
-                        dimension.clone()
+                        Self::trace(left.as_view(), dimension)
                     } else {
                         view.to_owned()
                     },
@@ -114,6 +119,11 @@ impl LorentzTensor {
             AtomView::Fun(function)
                 if [S.k, S.p].contains(&function.get_symbol()) && function.get_nargs() == 2 =>
             {
+                if function.get_symbol() == S.k && Self::part_of_space(function.get(1)).is_some() {
+                    return Err(VakintError::InvalidNumerator(format!(
+                        "the loop momentum {view} is in a part of the space, which the integral does not keep: write it in {dimension} dimensions"
+                    )));
+                }
                 Ok(Self {
                     expression: view.to_owned(),
                     indices: BTreeMap::from([(function.get(1).to_owned(), 1)]),
@@ -228,6 +238,12 @@ impl LorentzTensor {
             }
             _ => None,
         }
+    }
+
+    /// The trace of the metric over `space`.
+    fn trace(space: AtomView<'_>, dimension: &Atom) -> Atom {
+        Self::part_of_space(space)
+            .map_or_else(|| dimension.clone(), |part| part.len().to_symbolic())
     }
 
     /// Whether `function` is a dot of two vectors without an index in the same slice of the
@@ -447,7 +463,7 @@ impl LorentzTensor {
         };
         let expression = if left.get_symbol() == S.g && right.get_symbol() == S.g {
             if shared.len() == 2 {
-                dimension.clone()
+                Self::trace(shared[0].as_view(), dimension)
             } else {
                 FunctionBuilder::new(S.g)
                     .add_arg(
@@ -480,7 +496,13 @@ impl LorentzTensor {
                 )
                 .finish()
         } else {
-            // dot products
+            // A scalar product of this notation is one of full momenta.
+            if Self::part_of_space(shared[0].as_view()).is_some() {
+                return Err(VakintError::InvalidNumerator(format!(
+                    "{} and {} are contracted in a part of the space, which their scalar product does not keep",
+                    self.expression, other.expression
+                )));
+            }
             S.dot(
                 FunctionBuilder::new(left.get_symbol())
                     .add_arg(left.get(0))
@@ -638,6 +660,149 @@ mod tests {
         }
     }
 
+    /// These six ways refuse a contraction that would lose the slice, and take its size for a
+    /// trace.
+    #[test]
+    fn every_way_keeps_a_slice_or_refuses_it() {
+        use crate::{EvaluationOrder, TensorReductionMethod, Vakint, VakintSettings};
+        use std::collections::HashMap;
+
+        let vakint = Vakint::new().unwrap();
+        let settings = |evaluation_order, terms| VakintSettings {
+            evaluation_order,
+            tensor_reduction_method: TensorReductionMethod::AlphaLoop,
+            number_of_terms_in_epsilon_expansion: terms,
+            ..VakintSettings::default()
+        };
+        // The four-loop integral is finite: its first four terms are zero.
+        let four_loops = "I4L_H(m,1,1,1,1,1,1,1,1,1)";
+        let backends = [
+            (
+                "AlphaLoop",
+                EvaluationOrder::alphaloop_only(),
+                4,
+                "I1L(m,1)",
+            ),
+            ("MATAD", EvaluationOrder::matad_only(None), 4, "I1L(m,1)"),
+            ("FMFT", EvaluationOrder::fmft_only(None), 5, four_loops),
+        ]
+        .map(|(name, order, terms, topology)| (name, settings(order, terms), topology));
+        let form = &backends[0].1;
+        let momenta = HashMap::from([(3, (2., 1., 0., 0.)), (4, (3., 0., 1., 0.))]);
+        let momenta = vakint.externals_from_f64(form, &momenta);
+        let parse = |text: &str| vk_parse!(text).unwrap();
+        let on_one_loop = |numerator: &str| parse(&format!("({numerator})*topo(I1L(m,1))"));
+        // The results as text, since a number has no `Atom`.
+        let ways = |numerator: &str| {
+            let on = |topology: &str| parse(&format!("({numerator})*topo({topology})"));
+            let mut results = backends
+                .iter()
+                .map(|(name, settings, topology)| {
+                    let value = vakint.evaluate_integral(settings, on(topology).as_view());
+                    (*name, value.map(|value| value.expand().to_string()))
+                })
+                .collect::<Vec<_>>();
+            let value = vakint.tensor_reduce(form, on_one_loop(numerator).as_view());
+            results.push(("FORM", value.map(|value| value.expand().to_string())));
+            let value = vakint.scalar_numerator(form, parse(numerator).as_view());
+            results.push(("pySecDec", value.map(|value| value.expand().to_string())));
+            let (none, no_complex) = (HashMap::default(), HashMap::default());
+            let value = parse(numerator);
+            let value = vakint.numerical_evaluation(
+                form,
+                value.as_view(),
+                &none,
+                &no_complex,
+                Some(&momenta),
+            );
+            results.push(("number", value.map(|(value, _)| value.to_string())));
+            results
+        };
+        let [bar, hat] = ["slice(4-2*ε,0,4)", "slice(4-2*ε,4,-2*ε)"];
+        let gamma = "spenso::gamma(spenso::bis(4,a),spenso::bis(4,b)";
+        // An external momentum that meets no other one is a coefficient of the integral and
+        // keeps its slice. These sizes have no epsilon, which the expansion would refuse.
+        for slice in ["slice(D,0,4)", "slice(D,4,H)"] {
+            let [mu, nu] =
+                ["mu", "nu"].map(|index| format!("spenso::mink(spenso::{slice},{index})"));
+            let (open, contracted) = (format!("p(3,{mu})"), format!("{gamma},{mu})*p(3,{mu})"));
+            for (numerator, coefficient) in [
+                (open.clone(), open),
+                (contracted.clone(), contracted.clone()),
+                (format!("{gamma},{mu})*p(3,{nu})*g({mu},{nu})"), contracted),
+            ] {
+                // The metric may keep either of its two indices.
+                let keeps = |value: Atom, one: Atom| {
+                    let value = value.replace(parse("nu").to_pattern()).with(parse("mu"));
+                    assert_eq!(
+                        value.expand(),
+                        (one * parse(&coefficient)).expand(),
+                        "{numerator}"
+                    );
+                };
+                for (_, settings, topology) in &backends {
+                    let on = |numerator: &str| parse(&format!("({numerator})*topo({topology})"));
+                    let value = |numerator| {
+                        vakint
+                            .evaluate_integral(settings, on(numerator).as_view())
+                            .unwrap()
+                    };
+                    keeps(value(&numerator), value("1"));
+                }
+                let value = vakint.tensor_reduce(form, on_one_loop(&numerator).as_view());
+                keeps(value.unwrap(), on_one_loop("1"));
+            }
+        }
+        for (slice, other, size) in [(bar, hat, "4"), (hat, bar, "-2*ε")] {
+            let slot = |slice: &str, index: &str| format!("spenso::mink(spenso::{slice},{index})");
+            let (mu, nu, in_other) = (slot(slice, "mu"), slot(slice, "nu"), slot(other, "nu"));
+            let [space, other] =
+                [slice, other].map(|slice| format!("spenso::mink(spenso::{slice})"));
+            let full = "spenso::mink(4-2*ε,nu)";
+            let second_gamma = "spenso::gamma(spenso::bis(4,c),spenso::bis(4,d)";
+            let (part, open) = ("of the space", "open Lorentz indices");
+            for (numerator, reason) in [
+                (format!("k(1,{mu})^2"), part),
+                (format!("k(1,{mu})*k(1,{nu})*g({mu},{nu})"), part),
+                (format!("k(1,{mu})*{gamma},{mu})"), part),
+                // Zero, but the reduction gave on main the value of two matrices in one part.
+                (
+                    format!("k(1,{mu})*k(1,{in_other})*{gamma},{mu})*{second_gamma},{in_other})"),
+                    part,
+                ),
+                (format!("p(3,{mu})^2"), part),
+                (format!("p(3,{mu})*p(4,{mu})"), part),
+                (format!("g({mu},nu)^2"), part),
+                (format!("{gamma},{mu})*g({mu},{full})*p(3,{full})"), part),
+                // A representation without an index serves as one outside a dot.
+                (format!("k(1,{space})^2"), part),
+                (format!("p(3,{space})*p(4,{space})"), part),
+                (format!("g({space},{other})"), part),
+                (format!("dot(p(3,{space}),p(3,{other}))"), open),
+                (format!("dot(p(3,{space}),p(4))"), open),
+            ] {
+                let mut results = ways(&numerator);
+                results.retain(|(_, result)| {
+                    !matches!(result, Err(VakintError::InvalidNumerator(text))
+                        if text.contains(reason))
+                });
+                let others = results.iter().map(|(name, _)| name).collect::<Vec<_>>();
+                assert!(
+                    others.is_empty(),
+                    "{numerator}: not refused as a slice by {others:?}"
+                );
+            }
+            for trace in [
+                format!("g({mu},{mu})"),
+                format!("g({mu},{nu})^2"),
+                format!("g({space},{space})"),
+            ] {
+                for ((name, value), (_, expected)) in ways(&trace).into_iter().zip(ways(size)) {
+                    assert_eq!(value.unwrap(), expected.unwrap(), "{trace} by {name}");
+                }
+            }
+        }
+    }
     #[test]
     fn native_projector_markers_remain_lorentz_ports() {
         use spenso::structure::representation::RepName;

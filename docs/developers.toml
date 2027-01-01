@@ -2469,7 +2469,10 @@ end_anchor = "#[cfg(test)]"
 # Reviewed 2027-01-01: A closed dot admits two external vectors without an index in
 # one slice of the space, and keeps the slice. Loop momenta and open ports are still
 # refused there.
-digest = "3069f767b5bff2d2f81351977b6cf14411048c25"
+# Reviewed 2027-01-01: A loop momentum in a slice, the scalar product of two momenta
+# there and a metric between two parts of the space are refused; a trace over a slice
+# has its size.
+digest = "f8d09e4605f406caf91116416605ae9e438e9cc3"
 
 [[section.note.scope]]
 path = "crates/vakint/src/projection.rs"
