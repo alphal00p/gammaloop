@@ -76,7 +76,7 @@ impl Graph {
     /// Refuse a graph with a power of the regulator other than 0. Such a coupling has no number, and
     /// the pole part of a loop is taken before the couplings are put in: of (a/ε + b)(c/ε), the
     /// product b c/ε would be lost. A graph is checked when it is read, and again at both steps of a
-    /// generation and where it is renormalized, evaluated without lines or exported as UV forests,
+    /// generation and where it is renormalized, evaluated as a vacuum graph or exported as UV forests,
     /// because a program can change it in between.
     pub(crate) fn validate_regulator(&self) -> Result<()> {
         let Some(stated) = self.model.regularization() else {
