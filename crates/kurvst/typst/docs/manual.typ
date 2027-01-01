@@ -19,17 +19,17 @@
 // additional stroke gets its own ink. Controls and guides stay in the back.
 #let sketch(
   guide: none, controls: (), dots: (), vectors: (), normals: false,
-  length: 11mm, ..paths,
+  length: 13mm, ..paths,
 ) = cetz.canvas(length: length, {
-  if guide != none { kurvst.to-cetz(guide, stroke: guide-ink + 0.85pt) }
+  if guide != none { kurvst.to-cetz(guide, stroke: guide-ink + 0.7pt) }
   if controls.len() > 1 {
-    cetz.draw.line(..controls, stroke: (paint: guide-ink, thickness: 0.65pt, dash: "dashed"))
+    cetz.draw.line(..controls, stroke: (paint: guide-ink, thickness: 0.6pt, dash: "dashed"))
     for p in controls {
-      cetz.draw.circle(p, radius: 0.055, stroke: guide-ink + 0.8pt, fill: white)
+      cetz.draw.circle(p, radius: 0.055, stroke: guide-ink + 0.75pt, fill: white)
     }
   }
   for (i, path) in paths.pos().enumerate() {
-    kurvst.to-cetz(path, stroke: inks.at(calc.rem(i, 3)) + 1.5pt)
+    kurvst.to-cetz(path, stroke: inks.at(calc.rem(i, 3)) + 1.15pt)
   }
   for (p, vector) in vectors {
     let (x, y) = vector
@@ -43,7 +43,7 @@
     if normals { arrow(-y, x, inks.last()) }
   }
   for p in dots {
-    cetz.draw.circle(p, radius: 0.073, fill: rgb("#d72638"), stroke: white + 0.65pt)
+    cetz.draw.circle(p, radius: 0.075, fill: rgb("#d72638"), stroke: white + 0.55pt)
   }
 })
 // Pass plain values for simple cases or (caption, arguments...) for a
@@ -70,6 +70,27 @@
 // Website cells import this file, so they need the same names at top level.
 #let (segment, base, rail, knots) = bindings
 
+#let _example-code(code) = {
+  set par(justify: false, leading: 0.42em)
+  show raw.where(block: true): set block(
+    width: auto, inset: 0pt, outset: 0pt, fill: none, above: 0pt, below: 0pt,
+  )
+  show raw: set text(size: 8.5pt)
+  code
+}
+
+#let _example-listing(code) = block(
+  width: 100%,
+  outset: 0.5em,
+  radius: 4pt,
+  fill: gradient.linear(
+    dir: ltr,
+    (rgb("#f2f8f5"), 0%), (rgb("#f2f8f5"), 55%),
+    (white, 84%), (white, 100%),
+  ),
+  code,
+)
+
 // Let Tidy split display-only and preview-only lines for both targets.
 // The website frames the drawing as an SVG after the cleaned code. Documentation
 // cells replace it with their live output after a run.
@@ -87,31 +108,45 @@
       )
     }
   }
-  set text(font: "Libertinus Serif", size: 10pt)
-  set par(justify: false)
-  let source = {
-    set text(size: 9.3pt)
-    show raw.where(block: true, lang: "typ"): set block(fill: none, inset: 0pt)
-    code
-  }
-  let figure = align(center + horizon, scale(zoom, reflow: true, preview))
-  let rule = 0.5pt + rgb("#cfe0d8")
   block(
-    width: 100%, breakable: false, radius: 3pt, stroke: rule,
-    above: 0.9em, below: 1.1em,
-    grid(
-      columns: if stacked { (1fr,) } else { (1.5fr, 1fr) },
-      inset: (x: 8pt, y: 8pt),
-      grid.cell(fill: rgb("#f6f9f8"), source),
-      if stacked { grid.hline(stroke: rule) } else { grid.vline(stroke: rule) },
-      figure,
-    ),
+    width: 100%, breakable: false, above: 1.3em, below: 1.5em,
+    {
+      set text(font: "Libertinus Serif", size: 10pt)
+      set par(justify: false, leading: 0.42em)
+      let source = _example-code(code)
+      let figure = scale(zoom, reflow: true, preview)
+      layout(size => {
+        let gap = 1.2em.to-absolute()
+        let code-width = measure(source).width
+        let output-width = calc.max(
+          measure(figure).width,
+          measure(width: size.width, figure).width,
+        )
+        let beside = not stacked and output-width <= 0.52 * size.width and (
+          code-width + output-width + gap <= size.width
+        )
+        grid(
+          columns: if beside { (1fr, auto) } else { (1fr,) },
+          align: horizon,
+          gutter: gap,
+          _example-listing(source),
+          align(center, if output-width > size.width {
+            scale(size.width / output-width * 100%, reflow: true, figure)
+          } else { figure }),
+        )
+      })
+    },
   )
 }
 #let manual-example(code, stacked: false) = tidy.show-example.show-example(
   code, scope: bindings, mode: "markup",
-  layout: example-layout.with(stacked: stacked, zoom: if stacked { 100% } else { 145% }),
+  layout: example-layout.with(stacked: stacked, zoom: 100%),
 )
+
+#let _reference-parameter(render, name, ..args) = {
+  let entry = render(name, ..args)
+  block(width: 100%, inset: entry.inset, breakable: false, entry.body)
+}
 
 #let manual = [
   #let tip(title, body) = context {
@@ -128,18 +163,20 @@
   }
 
   Kurvst brings #link("https://github.com/linebender/kurbo")[Kurbo], Rust's
-  2D curve engine, to Typst through WebAssembly. The plugin uses Kurbo's
-  `BezPath` and arc-length parameterization to trim Bézier paths by distance
-  and fit patterns without losing phase across joins and gaps. It also finds
-  transverse intersections, builds parallel offsets and expands strokes into
-  closed outlines. Use `to-cetz` to draw on a
-  #link("https://typst.app/universe/package/cetz")[CeTZ] canvas or
-  `to-native` to draw a standalone Typst `curve`.
+  2D curve engine, into Typst through a bundled WebAssembly plugin. Using
+  Kurbo's `BezPath` representation and arc-length parameterization, Kurvst
+  trims Bézier paths by physical distance and decorates them with waves,
+  zigzags, and coils whose phase stays continuous across segment joins and
+  gaps. It also locates transverse intersections, constructs parallel
+  offsets, and expands strokes into closed outlines. Render any finished
+  path onto a #link("https://typst.app/universe/package/cetz")[CeTZ] canvas
+  with `to-cetz` or emit a standalone Typst `curve` with `to-native`.
 
   == Choose an import path
 
-  Use Typst 0.15.0 or newer. Import Kurvst from Typst Universe with an alias
-  to keep `kurvst.line` distinct from Typst's `line`. The examples use CeTZ.
+  Kurvst requires Typst 0.15.0 or newer. Import it from Typst Universe
+  under an alias so `kurvst.line` stays distinct from Typst's built-in
+  `line` (the examples throughout this manual also use CeTZ).
 
   #raw(
     "#import \"@preview/kurvst:" + package-version + "\" as kurvst\n"
@@ -148,20 +185,21 @@
     block: true,
   )
 
-  - *Local package.* For a local installation, change `@preview` to `@local`
-    in the Kurvst import.
-  - *Clinnet template.* From `build/templates/`, import
-    `"crates/kurvst/typst/src/lib.typ"`.
+  - *Local package.* For a local installation, replace `@preview` with
+    `@local` in the Kurvst import.
   - *GammaLoop checkout.* From the package's `examples/` directory, import
     `"../src/lib.typ"`.
 
-  Keep `typst.toml`, `src/`, and `kurvst.wasm` together when copying the package.
+  When copying the package by hand, keep `typst.toml`, `src/`, and
+  `kurvst.wasm` together in the same directory.
 
   == Building and Joining Paths
 
-  Use `path` to join a line, a quadratic Bézier, and a cubic Bézier into one
-  curve. Each fragment starts where the previous one ends. The circles mark
-  the endpoints returned by `points`, including the two joins.
+  Complex drawings rarely consist of a single primitive. `path` stitches
+  lines, quadratic Béziers, cubic Béziers, and circular arcs into one
+  continuous curve whenever each fragment starts where the previous one
+  ended. In the example below, the open circles mark the endpoints returned
+  by `points`, including the two internal joins.
 
   #manual-example(```typ
   #let custom = kurvst.path(
@@ -171,18 +209,21 @@
       (1.4, 0.3), (1.8, -0.4), (2.4, 1.0), (3.0, 0),
     ),
   )
-  #cetz.canvas({
-    kurvst.to-cetz(custom, stroke: rgb("#1f6f50") + 0.8pt)
+  #cetz.canvas(length: 14mm, {
+    kurvst.to-cetz(custom, stroke: rgb("#1f6f50") + 1.1pt)
     for point in kurvst.points(custom) {
-      cetz.draw.circle(point, radius: 0.05, fill: white)
+      cetz.draw.circle(
+        point, radius: 0.055,
+        fill: white, stroke: rgb("#1f6f50") + 0.75pt,
+      )
     }
   })
   ```)
 
-  When a fragment starts away from the previous endpoint, `path` starts a
-  separate subpath. Insert a line to bridge the gap. In this stadium,
-  `line` connects the two semicircles on the left and `close()` draws the
-  right side back to the starting point.
+  If a fragment starts away from the previous endpoint, `path` opens a
+  separate subpath; insert a straight `line` to bridge the gap instead. In
+  this stadium shape, `line` connects the two semicircles on the left and
+  `close()` closes the right side back to the starting point.
 
   #manual-example(```typ
   #let stadium = kurvst.path(
@@ -191,21 +232,23 @@
     kurvst.arc((1, -0.5), 1, 180deg, 360deg),
     kurvst.close(),
   )
-  #cetz.canvas(length: 7mm, kurvst.to-cetz(
+  #cetz.canvas(length: 10mm, kurvst.to-cetz(
     stadium,
     fill: rgb("#edf7f2"),
-    stroke: rgb("#1f6f50") + 0.8pt,
+    stroke: rgb("#1f6f50") + 1.1pt,
   ))
   ```)
 
-  `arc(center, radius, start, stop)` approximates an arc with cubic segments
-  spanning at most 90° each. In CeTZ, angles increase counterclockwise from
-  the positive x axis. For a clockwise arc, use `stop < start`.
+  `arc(center, radius, start, stop)` approximates any circular arc with
+  cubic segments spanning at most 90° each. On CeTZ's y-up canvas, angles
+  increase counterclockwise from the positive x axis, so choosing
+  `stop < start` traces the arc clockwise.
 
   #block(sticky: true)[
-    Use `append` to extend an existing path. The examples below share a
-    cubic Bézier segment with two endpoints and two control points, each
-    specified as a numeric pair `(x, y)`.
+    To extend an existing path without rebuilding it from scratch, use
+    `append`. The next several examples share a single cubic Bézier
+    `segment` defined by two endpoints and two control points as numeric
+    `(x, y)` pairs:
   ]
 
   ```typ
@@ -217,8 +260,8 @@
   )
   ```
 
-  #context if target() == "paged" {
-    block(width: 100%, breakable: false, inset: 10pt, gallery(
+  #context {
+    let body = gallery(
       ("Control polygon", "On the curve", "Directions"), name => {
         let ts = (0.2, 0.5, 0.8)
         let points = ts.map(t => kurvst.cubic-point(demo-segment, t))
@@ -231,33 +274,44 @@
           } else { () },
         )
       },
-    ))
+    )
+    if target() != "paged" {
+      html.elem(
+        "div",
+        attrs: (class: "documentation-static-output"),
+        html.frame(block(width: 150mm, body)),
+      )
+    } else {
+      block(width: 100%, breakable: false, inset: 10pt, body)
+    }
   }
 
-  The first edge of the control polygon, from `start` to `control-start`,
-  sets the initial tangent. The last edge, from `control-end` to `end`,
-  sets the final tangent.
-
-  `from-cubic` turns `segment` into a path. Here `append` joins a line
-  at `segment.end`. For a smooth join, align the line with the final
-  tangent. Each operation returns a new path, so the original stays intact.
+  The first leg of the control polygon (`start` to `control-start`) sets
+  the initial tangent, while the final leg (`control-end` to `end`) sets
+  the exit tangent. Converting `segment` with `from-cubic` and extending it
+  with `append` joins a straight tail at `segment.end`—aligned with the
+  exit tangent for a smooth transition—and because every Kurvst operation
+  is pure, the original `base` remains unchanged.
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
   #let extended = kurvst.append(
-    base, kurvst.line(segment.end, (3.4, 0.58)),
+    base, kurvst.line(segment.end, (3.425, 0.55)),
   )
   #let trimmed = kurvst.trim(extended, start-outset: 0.3)
   #let shifted = kurvst.parallel(trimmed, distance: 0.15)
 
-  #cetz.canvas({
-    kurvst.to-cetz(extended, stroke: gray + 0.5pt)
-    kurvst.to-cetz(shifted, stroke: rgb("#1f6f50") + 1pt)
+  #cetz.canvas(length: 14mm, {
+    kurvst.to-cetz(extended, stroke: gray + 0.6pt)
+    kurvst.to-cetz(shifted, stroke: rgb("#1f6f50") + 1.15pt)
   })
   ```)
 
-  `hobby-spline` fits an open curve through two or more knots in order.
-  The green offset and the blue wave both follow the same spline.
+  When you know the points a curve should pass through rather than its
+  Bézier handles, `hobby-spline` fits a smooth open curve through two or
+  more knots in order. Once fitted, any downstream transform—such as the
+  green parallel offset and blue wave below—operates directly on the
+  spline.
 
   #manual-example(```typ
   #let points = (
@@ -271,24 +325,29 @@
     amplitude: 0.1,
     wavelength: 0.4,
   )
-  #cetz.canvas({
-    kurvst.to-cetz(spline, stroke: gray + 0.45pt)
-    kurvst.to-cetz(shifted, stroke: rgb("#1f6f50") + 0.8pt)
-    kurvst.to-cetz(wiggle, stroke: rgb("#355c9a") + 0.8pt)
+  #cetz.canvas(length: 14mm, {
+    kurvst.to-cetz(spline, stroke: gray + 0.55pt)
+    kurvst.to-cetz(shifted, stroke: rgb("#1f6f50") + 1.1pt)
+    kurvst.to-cetz(wiggle, stroke: rgb("#355c9a") + 1.05pt)
     for point in points {
-      cetz.draw.circle(point, radius: 0.05, fill: white)
+      cetz.draw.circle(
+        point, radius: 0.055,
+        fill: white, stroke: rgb("#1f6f50") + 0.75pt,
+      )
     }
   })
   ```)
 
-  For three knots, `hobby-through(start, through, end)` returns a path
-  with two cubic segments that meet at `through`. Use `segments` to
-  retrieve their control points.
+  For the common three-point case, `hobby-through(start, through, end)`
+  builds a two-cubic path meeting smoothly at `through`, whose individual
+  control points you can inspect with `segments`.
 
   == Cutting, Trimming, and Intersections
 
-  `trim` removes an arc length from either end of a path. To retain the
-  middle half, set both outsets to one quarter of the total length.
+  Because diagram edges rarely run all the way to vertex centers, `trim`
+  removes a specified arc length within the configured tolerance from
+  either end of a path. Setting both outsets to one quarter of
+  `kurvst.length(base)` isolates the middle half cleanly.
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
@@ -296,21 +355,21 @@
   #let middle = kurvst.trim(
     base, start-outset: quarter, end-outset: quarter,
   )
-  #cetz.canvas({
-    kurvst.to-cetz(base, stroke: gray + 0.5pt)
+  #cetz.canvas(length: 14mm, {
+    kurvst.to-cetz(base, stroke: gray + 0.6pt)
     kurvst.to-cetz(middle, stroke: rgb("#1f6f50") + 1.2pt)
   })
   ```)
 
   #tip[Arc-length coordinates.][
-    Equal increments of the Bézier parameter generally cover unequal
-    distances. Use `kurvst.length(base) / 4` to locate the quarter point
-    by arc length.
+    Equal steps in the Bézier parameter $t$ generally traverse unequal
+    distances along the curve. Measure with `kurvst.length(...)` to obtain
+    uniform geometric fractions.
   ]
 
-  To offset only the retained section, pass the result of `trim` to `parallel`.
-  The outsets apply to the gray curve. The green curve follows the remaining
-  red section at a distance of `0.2` units.
+  Composing `trim` before `parallel` measures the outsets along the
+  original gray curve and then offsets only the retained red span by `0.2`
+  units.
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
@@ -319,17 +378,18 @@
   )
   #let shifted = kurvst.parallel(trimmed, distance: 0.2)
 
-  #cetz.canvas({
-    kurvst.to-cetz(base, stroke: gray + 0.5pt)
-    kurvst.to-cetz(trimmed, stroke: rgb("#d72638") + 1pt)
-    kurvst.to-cetz(shifted, stroke: rgb("#1f6f50") + 1pt)
+  #cetz.canvas(length: 14mm, {
+    kurvst.to-cetz(base, stroke: gray + 0.6pt)
+    kurvst.to-cetz(trimmed, stroke: rgb("#d72638") + 1.1pt)
+    kurvst.to-cetz(shifted, stroke: rgb("#1f6f50") + 1.1pt)
   })
   ```)
 
-  `split-through` fits the entire spline and returns a path for each pair
-  of consecutive knots. Only the outer ends are trimmed, so adjacent spans
-  remain continuous at interior knots. The spans can then be drawn as
-  separate graph edges, for example in Linnest.
+  When a multi-segment route needs to be styled span by span—for example,
+  consecutive edges in Linnest—`split-through` fits one unified Hobby
+  spline across all knots and returns a separate path per span, trimming
+  only the outer endpoints so interior joins maintain $G^1$ tangent
+  continuity.
 
   #manual-example(```typ
   #let knots = ((0, 0), (0.9, 0.8), (1.8, -0.3), (3, 0.4))
@@ -338,11 +398,19 @@
     start-outset: 0.35, end-outset: 0.2,
   )
   #let (first, middle, last) = pieces.parts
-  >>>#sketch(first, middle, last, guide: pieces.curve, dots: knots)
+  <<<#cetz.canvas(length: 14mm, {
+  <<<  kurvst.to-cetz(first, stroke: rgb("#147356") + 1.15pt)
+  <<<  kurvst.to-cetz(middle, stroke: rgb("#385fa2") + 1.15pt)
+  <<<  kurvst.to-cetz(last, stroke: rgb("#c84536") + 1.15pt)
+  <<<})
+  >>>#sketch(first, middle, last, guide: pieces.curve, dots: knots, length: 14mm)
   ```)
 
-  `intersections(a, b)` returns transverse crossings in order of increasing
-  arc distance along `a`, excluding tangencies and path endpoints.
+  #block(sticky: true)[
+    To detect crossings between two curves, `intersections(a, b)` finds all
+    transverse hits in order of increasing arc distance along `a`, ignoring
+    tangencies and shared endpoints.
+  ]
 
   #manual-example(```typ
   #let a = kurvst.hobby-spline(
@@ -351,37 +419,35 @@
   #let b = kurvst.cubic(
     (0, 0.9), (1, 0), (2, 1.2), (3, 0.2),
   )
-  #cetz.canvas({
-    kurvst.to-cetz(a, stroke: rgb("#1f6f50") + 0.9pt)
-    kurvst.to-cetz(b, stroke: rgb("#355c9a") + 0.9pt)
+  #cetz.canvas(length: 14mm, {
+    kurvst.to-cetz(a, stroke: rgb("#1f6f50") + 1.1pt)
+    kurvst.to-cetz(b, stroke: rgb("#355c9a") + 1.1pt)
     for hit in kurvst.intersections(a, b) {
       cetz.draw.circle(
-        hit.point, radius: 0.07,
-        fill: rgb("#d72638"), stroke: white + 0.6pt,
+        hit.point, radius: 0.075,
+        fill: rgb("#d72638"), stroke: white + 0.55pt,
       )
     }
   })
   ```)
 
-  Each hit gives the crossing `point`, segment indices `segment-a` and
-  `segment-b`, and local Bézier parameters `t-a` and `t-b`. Kurvst refines
-  the crossing on both curves to the requested tolerance (`accuracy: 0.001`
-  by default).
+  Each crossing record supplies the intersection `point`, segment indices
+  `segment-a` and `segment-b`, local parameters `t-a` and `t-b`, and arc
+  distances `distance-a` and `distance-b`, refined to `accuracy: 0.001` by
+  default. Because arc distances match `trim` directly, calling
+  `kurvst.trim(a, start-outset: hit.distance-a)` immediately yields the
+  portion of `a` beyond the crossing.
 
-  The arc distances `hit.distance-a` and `hit.distance-b` locate the same
-  crossing on each path. To keep the rest of `a` after the crossing, use
-  `kurvst.trim(a, start-outset: hit.distance-a)`.
-
-  `frames` samples positions and tangents at specified arc distances. For a
-  unit tangent `(x, y)` (blue), the left unit normal is `(-y, x)` (red).
-  Multiplying this normal by a fixed distance gives a consistent label
-  offset along the curve.
+  For placing labels, ticks, or custom marks along a curve, `frames`
+  evaluates positions and tangents at any list of arc distances. Given a
+  unit tangent `(x, y)` (blue), rotating by 90° gives the left unit normal
+  `(-y, x)` (red), letting you offset annotations uniformly along bends.
 
   #manual-example(```typ
   #let walk = range(6).map(i => 0.25 + i/2)
   #let base = kurvst.from-cubic(segment)
-  #cetz.canvas({
-    kurvst.to-cetz(base, stroke: rgb("#1f6f50") + 1pt)
+  #cetz.canvas(length: 14mm, {
+    kurvst.to-cetz(base, stroke: rgb("#1f6f50") + 1.15pt)
     for f in kurvst.frames(base, walk) {
       let (x, y) = cetz.vector.norm(f.tangent)
       let arrow(v, color) = cetz.draw.line(
@@ -395,24 +461,33 @@
   })
   ```)
 
-  === Endpoint curvature
+  #block(sticky: true)[
+    === Endpoint curvature
 
-  The Hobby parameter `omega` controls the endpoint curl while keeping
-  the knots fixed. The gray reference curve uses the default `omega: 1.0`.
+    Hobby's curl parameter `omega` tunes how sharply the spline bends near
+    its two ends without moving any knot; the gray reference below uses the
+    default `omega: 1.0`.
+  ]
 
   #manual-example(stacked: true, ```typ
   #let knots = ((0, 0), (0.9, 0.8), (1.8, -0.3), (3, 0.4))
   #let fit(w) = kurvst.hobby-spline(knots, omega: w)
   #let reference = fit(1.0)
+  <<<// Renders the "0.2" panel below.
+  <<<#cetz.canvas(length: 14mm, kurvst.to-cetz(fit(0.2), stroke: rgb("#1f6f50") + 1.15pt))
   >>>#gallery(("0.2", "1.0", "2.0"), w =>
   >>>  sketch(fit(float(w)), guide: reference, dots: knots, length: 13mm))
   ```)
 
-  == Path Patterns
+  #block(sticky: true)[
+    == Path Patterns
 
-  The WebAssembly plugin samples the path, or _carrier_, by arc length and
-  fits the pattern in a single call. Waves, zigzags, and coils keep their
-  phase across joins, even when the segments have different lengths.
+    Decorating a multi-segment curve segment by segment breaks wave phase at
+    every join. Instead, Kurvst's WebAssembly plugin samples the entire
+    underlying _carrier_ by arc length and fits the pattern in a single pass,
+    keeping waves, zigzags, and coils seamless even across segments of very
+    different lengths.
+  ]
 
   #manual-example(stacked: true, ```typ
   #let base = kurvst.from-cubic(segment)
@@ -421,21 +496,27 @@
     coil-longitudinal-scale: 1.6,
   )
   #let kinds = ("wave", "zigzag", "coil")
+  <<<// Renders the "coil" panel below.
+  <<<#cetz.canvas(length: 14mm, kurvst.to-cetz(pattern("coil"), stroke: rgb("#1f6f50") + 1.15pt))
   >>>#gallery(kinds, kind => sketch(pattern(kind), guide: base, length: 14mm))
   ```)
 
-  Waves and zigzags displace samples along the carrier's normal. A coil
-  also displaces them along the tangent, allowing each turn to double back.
+  Waves and zigzags displace points purely along the carrier's normal,
+  whereas a coil also adds a tangential displacement so each loop can curl
+  back across itself. Pass a pattern by name or construct a configured
+  pattern dictionary directly—such as `kurvst.wave(samples-per-period: 24)`
+  for higher sampling density or `kurvst.coil(fit-length: L)` to lock the
+  loops neatly to a carrier of length `L`.
 
-  Select a pattern by name or pass a pattern directly. For example,
-  `kurvst.wave(samples-per-period: 24)` sets the sampling density, and
-  `kurvst.coil(fit-length: L)` fits the turns to a carrier of length `L`.
+  #block(sticky: true)[
+    === Split a finished pattern
 
-  === Split a finished pattern
-
-  `split-at` divides a finished pattern without restarting its phase. Cut
-  on either side of the midpoint to recolor the middle section or leave a
-  gap for a label.
+    To change color mid-edge or open a gap for a crossing or label without
+    breaking phase, pass carrier arc distances to `split-at`. Kurvst
+    evaluates the full carrier, applies any endpoint taper, fits the
+    complete pattern (still returned in `decorated.path`), and subdivides
+    the finished curve cleanly into `decorated.parts`.
+  ]
 
   #manual-example(stacked: true, ```typ
   #let base = kurvst.from-cubic(segment)
@@ -445,14 +526,20 @@
     split-at: (L / 2 - 0.32, L / 2 + 0.32),
   )
   #let (left, gap, right) = decorated.parts
+  <<<// Renders the "Leave a gap" panel below.
+  <<<#cetz.canvas(length: 14mm, {
+  <<<  kurvst.to-cetz(left, stroke: rgb("#147356") + 1.15pt)
+  <<<  kurvst.to-cetz(right, stroke: rgb("#385fa2") + 1.15pt)
+  <<<  cetz.draw.content((1.63, 1), [$k$])
+  <<<})
   >>>#gallery(("Whole coil", "Three colors", "Leave a gap"), name => cetz.canvas(length: 14mm, {
   >>>  if name == "Whole coil" {
-  >>>    kurvst.to-cetz(decorated.path, stroke: inks.first() + 1.2pt)
+  >>>    kurvst.to-cetz(decorated.path, stroke: inks.first() + 1.15pt)
   >>>  } else {
-  >>>    kurvst.to-cetz(left, stroke: inks.first() + 1.2pt)
-  >>>    kurvst.to-cetz(right, stroke: inks.at(1) + 1.2pt)
+  >>>    kurvst.to-cetz(left, stroke: inks.first() + 1.15pt)
+  >>>    kurvst.to-cetz(right, stroke: inks.at(1) + 1.15pt)
   >>>    if name == "Three colors" {
-  >>>      kurvst.to-cetz(gap, stroke: inks.last() + 1.2pt)
+  >>>      kurvst.to-cetz(gap, stroke: inks.last() + 1.15pt)
   >>>    } else {
   >>>      cetz.draw.content((1.63, 1), [$k$])
   >>>    }
@@ -460,63 +547,69 @@
   >>>}))
   ```)
 
-  Kurvst samples the full carrier, applies the endpoint taper, and fits
-  the pattern before splitting it. Each entry in `parts` is an exact
-  subdivision of that fit. The complete path remains in `decorated.path`.
-
   #tip[Cut positions.][
-    The gap spans `0.64` units along the carrier. The corresponding section
-    of the coil is longer. Kurvst maps each carrier distance to the fitted
-    pattern by linear interpolation between sample positions.
+    Here the gap spans `0.64` units along the carrier, even though the
+    coiled arc itself is longer. Kurvst maps each carrier distance onto the
+    fitted pattern by linear interpolation between sample positions.
   ]
 
-  Cut distances must be finite. Kurvst sorts them and clamps them to
-  `[0, L]`. Duplicate cuts and cuts at the endpoints produce empty parts,
-  so the number of parts is always one greater than the number of cuts.
-  With no cuts, the single part contains the full pattern. A zero-length
-  carrier produces only empty parts.
+  All cut distances must be finite; Kurvst sorts and clamps them to
+  `[0, L]`, producing exactly one more part than the number of cuts
+  (duplicate or endpoint cuts yield empty parts, an empty cut list returns
+  the full pattern as one part, and a zero-length carrier yields empty
+  parts).
 
-  === Custom patterns
+  #block(sticky: true)[
+    === Custom patterns
 
-  A custom point pattern specifies one period in the local tangent and
-  normal coordinates of the carrier. The following pattern adds a
-  tangential displacement to each extremum of a zigzag.
+    Beyond the built-in styles, a custom point pattern defines one repeating
+    period in the carrier's local tangent (`x`) and normal (`y`) frame. The
+    `hook` pattern below tilts every peak of a zigzag strongly forward and
+    backward along the tangent, shown alongside a stock zigzag on the same
+    carrier.
+  ]
 
-  #manual-example(```typ
+  #manual-example(stacked: true, ```typ
   #let hook = (
     kind: "points",
     name: "hook",
     interpolation: "linear",
     points: (
       (at: 0, x: 0, y: 0),
-      (at: 0.25, x: 0.15, y: 1),
+      (at: 0.25, x: 0.8, y: 1),
       (at: 0.5, x: 0, y: 0),
-      (at: 0.75, x: -0.15, y: -1),
+      (at: 0.75, x: -0.8, y: -1),
       (at: 1, x: 0, y: 0),
     ),
   )
   #let base = kurvst.from-cubic(segment)
-  #cetz.canvas({
-    kurvst.to-cetz(base, stroke: gray + 0.45pt)
-    kurvst.to-cetz(kurvst.pattern(
-      base, pattern: hook,
-      amplitude: 0.15, wavelength: 0.5,
-    ), stroke: rgb("#1f6f50") + 0.8pt)
-  })
+  #let draw-pattern(pat) = kurvst.pattern(
+    base, pattern: pat, amplitude: 0.16, wavelength: 0.5,
+  )
+  <<<// Renders the "Custom hook" panel below.
+  <<<#cetz.canvas(length: 14mm, {
+  <<<  kurvst.to-cetz(base, stroke: gray + 0.55pt)
+  <<<  kurvst.to-cetz(draw-pattern(hook), stroke: rgb("#1f6f50") + 1.15pt)
+  <<<})
+  >>>#gallery(("Standard zigzag", "Custom hook"), label => sketch(
+  >>>  draw-pattern(if label == "Custom hook" { hook } else { "zigzag" }),
+  >>>  guide: base, length: 16mm,
+  >>>))
   ```)
 
-  `amplitude` scales both the tangential offset `x` and the normal offset
-  `y`. The optional `at` field specifies the position within a period as a
-  fraction from `0` to `1`. Omitting `at` spaces the samples evenly.
+  `amplitude` scales both `x` and `y` uniformly. The optional `at` field
+  places each sample as a fraction of the period in `[0, 1]` (omitting it
+  spaces samples evenly), while `interpolation` chooses between straight
+  `"linear"` segments and a `"smooth"` cubic spline.
 
-  With `interpolation: "linear"`, straight segments connect successive
-  samples. The `"smooth"` option fits a cubic spline through them.
+  #block(sticky: true)[
+    === Endpoint anchors
 
-  === Endpoint anchors
-
-  `anchor-start` and `anchor-end` constrain the two endpoints independently.
-  At a phase of $pi / 2$, the unanchored coil starts at a crest, offset from
-  the carrier by its full amplitude.
+    By default, decorated paths pull smoothly back onto both endpoints of
+    the carrier. Setting `anchor-start` and `anchor-end` independently
+    releases either end—for instance, at `phase: calc.pi / 2`, an
+    unanchored coil begins right on a crest offset by its full amplitude.
+  ]
 
   #manual-example(stacked: true, ```typ
   #let rail = kurvst.line((0, 0), (3, 0))
@@ -524,34 +617,69 @@
     rail, pattern: "coil", phase: calc.pi / 2, amplitude: 0.25,
     anchor-start: start, anchor-end: end,
   )
-  >>>#gallery(("Neither", "Start", "End", "Both"), label => {
+  <<<// Renders the "Start" panel below.
+  <<<#cetz.canvas(length: 14mm, kurvst.to-cetz(coil(true, false), stroke: rgb("#1f6f50") + 1.15pt))
+  >>>#let item(label) = {
   >>>  let p = coil(label in ("Start", "Both"), label in ("End", "Both"))
-  >>>  sketch(p, guide: rail, dots: kurvst.points(rail), length: 11mm)
-  >>>})
+  >>>  stack(dir: ttb, spacing: 5pt,
+  >>>    sketch(p, guide: rail, dots: kurvst.points(rail), length: 14mm),
+  >>>    text(size: 9pt, fill: inks.first(), label),
+  >>>  )
+  >>>}
+  >>>#grid(columns: (1fr, 1fr), column-gutter: 20pt, row-gutter: 12pt,
+  >>>  align: center + horizon,
+  >>>  ..("Neither", "Start", "End", "Both").map(item),
+  >>>)
   ```)
 
-  At a fixed phase, `endpoint-slope` controls the taper near each anchor
-  while preserving the endpoint positions.
+  #block(sticky: true)[
+    When an endpoint is anchored at a fixed phase, `endpoint-slope` tunes how
+    steeply the taper leaves the vertex without moving the endpoint itself;
+    the dashed blue rays mark the exit tangent at each endpoint.
+  ]
 
   #manual-example(stacked: true, ```typ
   #let turn(s) = kurvst.pattern(
     rail, pattern: "coil", phase: calc.pi / 2, amplitude: 0.37,
     wavelength: 1.5, endpoint-slope: s,
   )
-  >>>#gallery(("0", "1", "2.5"), s => sketch(turn(float(s)), guide: rail, dots: kurvst.points(rail), length: 14mm))
+  <<<// Renders the "1" panel below.
+  <<<#cetz.canvas(length: 14mm, kurvst.to-cetz(turn(1), stroke: rgb("#1f6f50") + 1.15pt))
+  >>>#gallery(("0", "1", "2.5"), s => {
+  >>>  let p = turn(float(s))
+  >>>  let L = kurvst.length(p)
+  >>>  let ends = kurvst.frames(p, (0, L))
+  >>>  cetz.canvas(length: 14mm, {
+  >>>    kurvst.to-cetz(rail, stroke: rgb("#a4b1b9") + 0.7pt)
+  >>>    for (i, f) in ends.enumerate() {
+  >>>      let (tx, ty) = f.tangent
+  >>>      let norm = calc.sqrt(tx * tx + ty * ty)
+  >>>      if norm > 0 {
+  >>>        let dir = if i == 0 { 0.85 } else { -0.85 }
+  >>>        let q = (f.point.first() + dir * tx / norm, f.point.last() + dir * ty / norm)
+  >>>        cetz.draw.line(f.point, q,
+  >>>          stroke: (paint: inks.at(1), thickness: 0.85pt, dash: "dashed"))
+  >>>      }
+  >>>    }
+  >>>    kurvst.to-cetz(p, stroke: inks.first() + 1.15pt)
+  >>>    for pt in kurvst.points(rail) {
+  >>>      cetz.draw.circle(pt, radius: 0.075, fill: rgb("#d72638"), stroke: white + 0.55pt)
+  >>>    }
+  >>>  })
+  >>>})
   ```)
 
   === Coil fitting and tapering
 
-  A periodic coil tapers at each anchored end. The taper can produce a
-  tangential or angled join. A fitted coil instead adjusts the spacing of
-  the turns to maintain full amplitude over the length of the carrier.
+  A periodic coil tapers smoothly into each anchored vertex (either
+  tangentially or at an angle), whereas a _fitted_ coil adjusts the spacing
+  of its loops so every turn keeps full amplitude right up to both ends.
 
   #tip[Endpoint slope.][
-    `endpoint-slope` sets the initial slope of the taper in the range `0`
-    to `3`. The resulting angle also depends on amplitude, wavelength, and
-    the normal displacement at the endpoint phase. The setting has no effect
-    on unanchored ends or on patterns without a ramp, including fitted coils.
+    `endpoint-slope` accepts values from `0` to `3`, though the visible
+    exit angle also depends on amplitude, wavelength, and the normal
+    displacement at the endpoint phase. It has no effect on unanchored ends
+    or patterns without a ramp, including fitted coils.
   ]
 
   #manual-example(stacked: true, ```typ
@@ -577,6 +705,8 @@
     samples-per-period: coil.points.len() - 1,
     phase: 0,
   )
+  <<<// Renders the "fitted" panel below.
+  <<<#cetz.canvas(length: 14mm, kurvst.to-cetz(fitted, stroke: rgb("#1f6f50") + 1.15pt))
 
   >>>#let results = (tapered: tapered, angled: angled, fitted: fitted)
   >>>#gallery(results.keys(), key => sketch(
@@ -584,52 +714,44 @@
   >>>))
   ```)
 
-  *Tapered.* A periodic coil uses `endpoint-ramp: true`. The taper extends
-  over 75% of a wavelength at each anchored end, up to half the carrier
-  length. The normal displacement scales with the taper and the tangential
-  displacement with its square.
+  - *Tapered.* A periodic coil enables `endpoint-ramp: true`, ramping over
+    75% of a wavelength at each anchored end (capped at half the carrier
+    length), scaling the normal displacement linearly with the ramp and the
+    tangential displacement with its square.
+  - *Angled.* Replacing the default `endpoint-slope: 0` (an approximately
+    tangential join, leaving only a small residual exit angle from discrete
+    sampling) with `phase: calc.pi / 2` and `endpoint-slope: 1` exits each
+    endpoint at a nonzero angle before settling to full amplitude.
+  - *Fitted.* `kurvst.coil(fit-length: L, ..size)` chooses inward-facing
+    endpoint phases with zero displacement (`endpoint-ramp: false`), so the
+    loops meet both vertices directly without a taper or end stubs.
 
-  *Angled.* The default `endpoint-slope: 0` gives a tangential join. With
-  `phase: calc.pi / 2` and `endpoint-slope: 1`, the normal displacement
-  has a nonzero initial slope. The taper flattens at full amplitude.
+  The two `wavelength` arguments play distinct roles in the fitted
+  case: `coil` uses the requested spacing to pick a half-integer number of
+  periods `P = max(1, round(L / wavelength)) - 0.5` and packs all `P`
+  periods into one normalized point pattern, so `pattern` must receive
+  `wavelength: L`, `phase: 0`, the same `amplitude`, and
+  `samples-per-period: coil.points.len() - 1` to apply it once at full
+  resolution. (By default, `kurvst.coil` uses `samples-per-period: 16`,
+  `longitudinal-scale: 1.25`, and `fit-length: none`; fitted coils also
+  default to `amplitude: 0.1` and `wavelength: 1.0`, requiring positive
+  finite length/wavelength and a nonnegative finite longitudinal scale.)
 
-  *Fitted.* `coil(fit-length: L, ..size)` selects inward-facing phases
-  with zero displacement at both endpoints. The resulting pattern uses
-  `endpoint-ramp: false` and requires no connecting segments.
+  To skip sending sample points back to Typst, pass a dictionary with
+  `kind: "fitted-coil"`, `fit-length: L`, and the fitting options straight
+  to `pattern` (keeping the matching outer `amplitude`, `wavelength: L`,
+  and `phase: 0`); the plugin picks the sample count using the same sampler
+  as `kurvst.coil(...).points`. On curved carriers, both tangent and normal
+  offsets are evaluated in the local frame of the original sample position.
 
-  The two `wavelength` arguments have different roles. In `coil`, the
-  requested spacing determines the number of periods,
-  `P = max(1, round(L / wavelength)) - 0.5`. The fitted coil stores all
-  `P` periods in one normalized point pattern. In `pattern`, use
-  `wavelength: L` to apply that pattern exactly once.
+  #block(sticky: true)[
+    == Parallel Paths
 
-  Set `phase: 0` and `samples-per-period: coil.points.len() - 1` to use
-  every fitted interval. Pass the same `amplitude` to both functions because
-  the fit depends on the tangential displacement.
-
-  The defaults for `kurvst.coil` are `samples-per-period: 16`,
-  `longitudinal-scale: 1.25`, and `fit-length: none`. Only fitted coils
-  use the additional options `amplitude: 0.1` and `wavelength: 1.0`.
-
-  Fitting requires finite values for `fit-length`, `wavelength`,
-  `amplitude`, and `longitudinal-scale`. The length and wavelength must
-  be positive, and the longitudinal scale must be nonnegative.
-
-  To avoid transferring the sample points to Typst, pass a dictionary with
-  `kind: "fitted-coil"`, `fit-length: L`, and the fitting options directly
-  to `pattern`. Keep the same outer `amplitude`, `wavelength: L`, and
-  `phase: 0`. The plugin selects the sample count and uses the same sampler
-  as `kurvst.coil(...).points`.
-
-  On a curved carrier, the plugin applies both offsets in the local frame
-  at the original sample position. A tangential offset leaves the arc
-  distance used to evaluate that frame unchanged.
-
-  == Parallel Paths
-
-  `parallel` fits a path at a signed distance along the normal. In CeTZ's
-  y-up coordinates, positive distances offset the curve to the left of its
-  direction of travel and negative distances to the right.
+    `parallel` constructs an offset curve at a signed distance along the
+    normal. On CeTZ's y-up canvas, positive distances shift the curve to
+    the left of its direction of travel and negative distances shift it to
+    the right.
+  ]
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
@@ -638,21 +760,27 @@
     start-outset: 0.5, end-outset: 0.5,
   )
   #let right = kurvst.parallel(base, distance: -0.2)
-  #cetz.canvas({
-    kurvst.to-cetz(base, stroke: gray + 0.5pt)
-    kurvst.to-cetz(left, stroke: rgb("#1f6f50") + 1pt)
-    kurvst.to-cetz(right, stroke: rgb("#355c9a") + 1pt)
+  #cetz.canvas(length: 14mm, {
+    kurvst.to-cetz(base, stroke: gray + 0.6pt)
+    kurvst.to-cetz(left, stroke: rgb("#1f6f50") + 1.15pt)
+    kurvst.to-cetz(right, stroke: rgb("#355c9a") + 1.15pt)
   })
   ```)
 
-  `parallel` measures `start-outset` and `end-outset` along the fitted
-  offset path. To measure the outsets along the original curve, apply
-  `trim` before `parallel`.
+  When you pass `start-outset` or `end-outset` to `parallel`, Kurvst
+  measures those distances along the newly fitted offset curve; if you
+  prefer to measure outsets along the original path, call `trim` before
+  `parallel`.
 
-  == Stroke Outlines
+  #block(sticky: true)[
+    == Stroke Outlines
 
-  `outline` converts a stroke into a closed path. Its interior fill and
-  boundary stroke can then be styled independently.
+    Sometimes a single stroke is not enough—for instance, when a ribbon
+    needs both a fill and an outline, or when cutting one curve out of
+    another with Boolean operations. `outline` expands any stroked path
+    into a closed contour whose interior and boundary can be styled
+    independently.
+  ]
 
   #manual-example(```typ
   #let base = kurvst.path(
@@ -662,28 +790,32 @@
   #let solid = kurvst.outline(
     base, width: 0.2, cap: "round",
   )
-  #cetz.canvas({
+  #cetz.canvas(length: 14mm, {
     kurvst.to-cetz(
       solid,
       fill: rgb("#edf7f2"),
-      stroke: rgb("#1f6f50") + 0.7pt,
+      stroke: rgb("#1f6f50") + 1pt,
     )
-    kurvst.to-cetz(base, stroke: gray + 0.4pt)
+    kurvst.to-cetz(base, stroke: gray + 0.55pt)
   })
   ```)
 
-  `join` controls the shape of corners and accepts `"miter"`, `"round"`,
-  or `"bevel"`. The `cap` option sets both ends of an open path. Use
-  `start-cap` and `end-cap` to override either end.
-
-  A butt cap stops at the endpoint. Square and round caps extend half a
-  stroke width beyond it. The dashed centerline marks the original path.
+  Corner shapes are set by `join` (`"miter"`, `"round"`, or `"bevel"`),
+  while `cap` sets both ends of an open path (or override each end with
+  `start-cap` and `end-cap`). A `"butt"` cap stops flush at the endpoint,
+  whereas `"square"` and `"round"` caps extend half a stroke width beyond
+  the dashed centerline.
 
   #manual-example(stacked: true, ```typ
   #let corner = kurvst.path(
     kurvst.line((0, 0), (1, 1.5)), kurvst.line-to((2, 0)),
   )
   #let ribbon(join, cap) = kurvst.outline(corner, width: 0.45, join: join, cap: cap)
+  <<<// Renders the "round · round" panel below.
+  <<<#cetz.canvas(length: 14mm, kurvst.to-cetz(
+  <<<  ribbon("round", "round"),
+  <<<  fill: rgb("#a9d8c6"), stroke: none,
+  <<<))
   >>>#gallery(("miter · butt", "round · round", "bevel · square"), label => {
   >>>  let (join, cap) = label.split(" · ")
   >>>  cetz.canvas(length: 14mm, {
@@ -693,23 +825,27 @@
   >>>})
   ```)
 
-  Kurbo produces one contour for each open subpath and an outer and inner
-  contour for each closed subpath. Use the default non-zero fill rule. At a
-  sharp corner the contour crosses itself inside the shape. The fill covers
-  this fold, but a boundary stroke would show it.
-  For a complete drawing, see `examples/outline-logo.typ`.
+  Kurbo emits one contour for each open subpath and an outer/inner pair for
+  each closed subpath, intended for the default non-zero fill rule. At
+  tight corners the expanded contour can fold across itself inside the
+  ribbon—invisible when filled, though visible if stroked. See
+  `examples/outline-logo.typ` for a complete drawing built this way.
 
   #tip[Stroking separate contours.][
-    CeTZ's `merge-path` connects subpaths with straight segments. These
-    segments leave the fill unchanged but become visible when stroked.
-    Use `to-native` to stroke the contours separately.
+    CeTZ's `merge-path` bridges disconnected subpaths with straight
+    segments—harmless for fills, but visible when stroked. Use `to-native`
+    to stroke multiple contours separately.
   ]
 
-  == Path Layers
+  #block(sticky: true)[
+    == Path Layers
 
-  `layer` offsets a path, selects a section of it, and shifts that section
-  along the offset. For an arrow alongside a spline, a fixed length limits
-  the size of the arrow on long paths and a ratio limits it on short paths.
+    Momentum arrows and callout brackets along curved edges need to stay
+    parallel to the edge, never grow longer than a fixed length on long
+    curves, and shrink gracefully on short curves. `layer` packages that
+    entire pipeline—offsetting a path, trimming a bounded span, and
+    shifting it along the offset—into one call.
+  ]
 
   #manual-example(```typ
   #let base = kurvst.hobby-spline(
@@ -720,121 +856,136 @@
     offset: 0.2, shift: 0.35,
     length: 1.6, ratio: 0.5, resolve-length: "min",
   )
-  #cetz.canvas({
-    kurvst.to-cetz(base, stroke: gray + 0.5pt)
+  #cetz.canvas(length: 14mm, {
+    kurvst.to-cetz(base, stroke: gray + 0.6pt)
     kurvst.to-cetz(
       layer,
-      stroke: rgb("#1f6f50") + 1pt,
+      stroke: rgb("#1f6f50") + 1.15pt,
       mark: (end: ">", fill: rgb("#1f6f50")),
     )
   })
   ```)
 
-  The fixed target `length` is an arc distance. The relative target `ratio`
-  is a fraction of the full offset path, measured before trimming. The
-  default `resolve-length: "min"` selects the shorter target.
-
-  `layer` centers the section between `start-outset` and `end-outset`.
-  A positive `shift` moves the section toward the end of the offset path.
-  Kurvst clamps the shift to keep the section within both outsets.
-
-  With `length: 2` and `ratio: 0.5`, the targets agree at four units.
-  Red dots mark the endpoints each rule selects.
+  Here `length` requests an absolute arc distance while `ratio` requests a
+  fraction of the full untrimmed offset path, and the default
+  `resolve-length: "min"` picks whichever is shorter. The resulting span is
+  centered between `start-outset` and `end-outset`, then slid forward by
+  `shift` (clamped so it never crosses either outset). With `length: 2` and
+  `ratio: 0.5`, the two targets meet at four units; red dots below mark the
+  endpoints chosen by each rule, with the resulting arc length labeled
+  under each bar.
 
   #manual-example(stacked: true, ```typ
   #let part(n, rule) = kurvst.layer(
     kurvst.line((0, 0), (n, 0)), length: 2, ratio: 0.5, resolve-length: rule,
   )
+  <<<// Renders the 3-unit "min" cell below.
+  <<<#cetz.canvas(length: 10mm, kurvst.to-cetz(part(3, "min"), stroke: rgb("#1f6f50") + 1.15pt))
   >>>#grid(columns: (auto,) + (1fr,) * 4, column-gutter: 8pt, row-gutter: 10pt,
   >>>  align: center + horizon, [], ..("min", "max", "length", "ratio").map(raw),
   >>>  ..(3, 5).map(n => (text(size: 9pt, [#n units]), ..("min", "max", "length", "ratio").map(rule => {
   >>>    let p = part(n, rule)
-  >>>    sketch(p, guide: kurvst.line((0, 0), (n, 0)), dots: kurvst.points(p), length: 6mm)
+  >>>    let len = calc.round(kurvst.length(p), digits: 1)
+  >>>    stack(dir: ttb, spacing: 3pt,
+  >>>      cetz.canvas(length: 6.6mm, {
+  >>>        kurvst.to-cetz(kurvst.line((0, 0), (n, 0)), stroke: rgb("#a4b1b9") + 0.8pt)
+  >>>        kurvst.to-cetz(p, stroke: inks.first() + 1.2pt)
+  >>>        for pt in kurvst.points(p) {
+  >>>          cetz.draw.circle(pt, radius: 0.14, fill: rgb("#d72638"), stroke: white + 0.5pt)
+  >>>        }
+  >>>      }),
+  >>>      text(size: 8pt, fill: rgb("#415962"))[#len],
+  >>>    )
   >>>  }))).flatten(),
   >>>)
   ```)
 
-  Pass a label's position as `side-point` to set the sign of `offset`
-  and place the layer on the same side as the label.
+  When a label's coordinates are known rather than the sign of `offset`
+  facing it, pass that coordinate as `side-point` and Kurvst chooses the
+  sign of `offset` automatically to place the layer on the label's side.
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
-  #cetz.canvas({
-    kurvst.to-cetz(base, stroke: gray + 0.5pt)
+  #cetz.canvas(length: 14mm, {
+    kurvst.to-cetz(base, stroke: gray + 0.6pt)
     for (label, paint) in (
       ((1.5, 1.7), rgb("#1f6f50")),
       ((1.5, 0.3), rgb("#355c9a")),
     ) {
       cetz.draw.circle(
-        label, radius: 0.06, fill: paint, stroke: none,
+        label, radius: 0.065, fill: paint, stroke: none,
       )
       kurvst.to-cetz(kurvst.layer(
         base, offset: 0.25, length: 1.4,
         side-point: label,
-      ), stroke: paint + 1pt)
+      ), stroke: paint + 1.15pt)
     }
   })
   ```)
 
-  Kurvst evaluates the tangent at `t = 0.5` on the middle cubic of the
-  original path and tests which side of that tangent contains `side-point`.
-  For an even number of segments it uses the second of the two middle
-  cubics.
+  To decide the side, Kurvst evaluates the tangent at `t = 0.5` on the
+  middle cubic of the original path (the second of the two middle cubics
+  when the segment count is even) and checks which half-plane contains
+  `side-point`.
 
   #tip[Consistent offsets across fragments.][
-    Even an empty layer records its signed `offset`. Compute the offset
-    once on the full carrier and reuse it with `side-point: none` on
-    each fragment to preserve the chosen side.
+    Even an empty layer records its resolved signed `offset`. Compute the
+    signed offset once on the full carrier and reuse it with
+    `side-point: none` on each fragment so every piece stays on the same
+    side.
   ]
 
-  == Native Drawing and CeTZ
+  #block(sticky: true)[
+    == Native Drawing and CeTZ
 
-  `to-native` draws a Kurvst path as a Typst `curve`. Set `unit` to the
-  physical length of one path unit.
+    For lightweight inline graphics without a CeTZ canvas, `to-native` emits
+    a native Typst `curve` where `unit` sets the physical length of one path
+    unit.
+  ]
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
   #let draw(unit) = kurvst.to-native(
-    base, unit: unit, stroke: rgb("#1f6f50") + 1pt,
+    base, unit: unit, stroke: rgb("#1f6f50") + 1.1pt,
   )
-  #stack(dir: ttb, spacing: 5pt, draw(18pt), draw(36pt))
+  #stack(dir: ttb, spacing: 6pt, draw(24pt), draw(48pt))
   ```)
 
-  Positive y points down in native Typst and up in CeTZ, so the same curve
-  appears vertically flipped. Doubling `unit` from `18pt` to `36pt` doubles
-  the curve's dimensions and leaves the stroke width unchanged.
+  Because positive y points downward in native Typst and upward in CeTZ,
+  the curve flips vertically; doubling `unit` from `24pt` to `48pt` doubles
+  its physical dimensions while keeping stroke thickness unchanged.
 
-  CeTZ provides coordinate systems, anchors and transforms for 2D and 3D
-  drawings. `to-cetz` forwards styles and marks such as arrowheads to
-  CeTZ's `merge-path`. The label and coil share the canvas coordinates.
+  For full figures with anchors, labels, and transforms, `to-cetz` forwards
+  strokes, fills, and arrowheads straight to CeTZ's `merge-path`, letting
+  Kurvst curves and CeTZ annotations share one coordinate system (use
+  `to-cetz-data` to inspect each subpath's origin, closure flag, and
+  segments programmatically).
 
   #manual-example(```typ
-  #cetz.canvas({
+  #cetz.canvas(length: 14mm, {
     let base = kurvst.from-cubic(segment)
-    kurvst.to-cetz(base, stroke: rgb("#d72638") + 0.6pt)
+    kurvst.to-cetz(base, stroke: rgb("#d72638") + 0.75pt)
 
     let path = kurvst.pattern(
       base,
       pattern: kurvst.coil(longitudinal-scale: 1.6),
       amplitude: 0.12, wavelength: 0.45,
     )
-    kurvst.to-cetz(path, stroke: rgb("#355c9a") + 0.8pt)
+    kurvst.to-cetz(path, stroke: rgb("#355c9a") + 1.05pt)
     cetz.draw.content((1.5, 1.6), [$k$])
   })
   ```)
 
-  Use `to-cetz-data` to inspect each subpath's origin, closure flag and segments.
-
   === Transparent crossings
 
-  `cetz.draw.boolean` computes the union, difference or intersection of closed
-  paths in one plane. `kurvst.outline` sets each ribbon's width, so both use
-  `stroke: none`. CeTZ subtracts a wider copy of the green ribbon from the blue
-  one. The gold disk shows through a gap of `(0.6 - 0.4) / 2 = 0.1` units on
-  each side.
+  Pairing `kurvst.outline` with `cetz.draw.boolean` produces clean
+  over-under crossings over any colored background—no white halo mask
+  needed. Below, CeTZ subtracts a `0.6`-unit green ribbon from the
+  `0.4`-unit blue strand, leaving a crisp `0.1`-unit transparent gap on
+  either side through which the gold disk remains visible.
 
   #manual-example(```typ
-  #cetz.canvas({
+  #cetz.canvas(length: 14mm, {
     let strand(y) = kurvst.cubic(
       (0, y), (1.6, y), (1.4, -y), (3, -y),
     )
@@ -855,19 +1006,20 @@
   })
   ```)
 
-  The cover's braided cinquefoil uses the same cut at each crossing.
-  In `examples/knot-logo.typ`, CeTZ groups the contours of each letter
-  into a compound path so the holes stay open when the letters are joined.
+  The braided cinquefoil on the cover uses this exact difference cut at all
+  five crossings, and `examples/knot-logo.typ` groups each letter's
+  contours into a compound path so interior counters stay open when joined.
 
-  == Path Wire Format
+  #block(sticky: true)[
+    == Path Wire Format
 
-  To inspect or emit paths directly, use the underlying command stream.
-  A _wire path_ is a dictionary with an `elements` array. Each element is a
-  drawing command, similar to those of Typst's `curve`. The WebAssembly
-  plugin converts this array to Kurbo's `BezPath`.
-
-  The following commands reproduce the first example in “Building and
-  Joining Paths” and close the contour for filling.
+    Underneath the high-level helpers, every Kurvst curve is a plain Typst
+    dictionary—a _wire path_—holding an `elements` array of drawing
+    commands analogous to Typst's `curve`, which the WebAssembly plugin
+    translates directly to Kurbo's `BezPath`. The wire path below recreates
+    the opening example from “Building and Joining Paths” and closes it for
+    filling.
+  ]
 
   #manual-example(```typ
   #let path = (
@@ -884,34 +1036,37 @@
       (kind: "close", mode: "straight"),
     ),
   )
-  #cetz.canvas(kurvst.to-cetz(
+  #cetz.canvas(length: 14mm, kurvst.to-cetz(
     path,
     fill: rgb("#edf7f2"),
-    stroke: rgb("#1f6f50") + 0.8pt,
+    stroke: rgb("#1f6f50") + 1.1pt,
   ))
   ```)
 
   - `move` starts a subpath at `start`.
   - `line` draws a straight segment to `end`.
-  - `quad` draws a quadratic Bézier to `end` with control point `control`.
-  - `cubic` draws a cubic Bézier to `end` using `control-start` and `control-end`.
-  - `close` returns to the start of the subpath. The optional `mode` defaults
-    to `"straight"` in paths that Kurvst emits.
+  - `quad` draws a quadratic Bézier to `end`, using `control` to determine
+    the endpoint tangents.
+  - `cubic` draws a cubic Bézier to `end` with handles `control-start` and
+    `control-end`.
+  - `close` closes the current subpath back to its start (the optional
+    `mode` defaults to `"straight"` in emitted paths).
 
-  Path operations accept either a wire path or a result dictionary with a
-  `path` field, such as the return value of `trim`.
+  Every path operation accepts either a raw wire path or a result
+  dictionary with a `path` field (such as the return value of `trim`), so
+  calls compose cleanly without unwrapping. Use `elements` and
+  `from-elements` to convert between paths and command arrays, or `points`
+  and `segments` for higher-level endpoint and cubic inspection. Both
+  `path` and `append` drop a fragment's leading `move` whenever it
+  coincides with the current point, starting a new subpath only when there
+  is a jump.
 
-  `elements` returns the raw commands. Use `from-elements` to turn an
-  array of commands back into a path. For higher-level inspection, `points`
-  returns the endpoints and `segments` returns the equivalent cubic segments.
+  #block(sticky: true)[
+    == Quick Reference
 
-  Both `path` and `append` omit a fragment's leading `move` when it starts
-  at the current point. Otherwise, the `move` starts a separate subpath.
-
-  == Quick Reference
-
-  The `kurvst` module exports the following functions. Path operations
-  accept the result dictionaries of other path operations directly.
+    The `kurvst` module exports the functions below; path operations accept
+    the result dictionaries of other path operations directly.
+  ]
 
   #table(
     columns: (auto, 1fr, 1fr),
@@ -947,7 +1102,9 @@
 
   Gray indicates the reference path. When several paths share a diagram,
   they appear in green, blue, and red, in that order. Red dots mark sample
-  points or endpoints.
+  points or endpoints. Each reference listing ends with a representative
+  rendering or evaluation call; where a figure shows multiple swatches or
+  panels, it compares variations of that displayed call.
 
   #context {
     set text(size: 10pt) if target() == "paged"
@@ -973,6 +1130,58 @@
         ..module.functions.map(function => raw(function.name + "()")),
         ..module.variables.map(variable => raw(variable.name)),
       ))
+      let _ = tidy-style.insert("show-parameter-block",
+        _reference-parameter.with(tidy-style.show-parameter-block))
+      let _ = tidy-style.insert("show-function", (fn, style-args) => {
+        if style-args.colors == auto { style-args.colors = tidy.styles.default.colors }
+        let desc = fn.description
+        let fence = desc.position("```")
+        let (lead, rest) = if fence != none and fence <= 450 {
+          (desc.slice(0, fence), desc.slice(fence))
+        } else {
+          let split = desc.position("\n\n")
+          if split == none or desc.len() <= 450 {
+            (desc, "")
+          } else {
+            (desc.slice(0, split), desc.slice(split))
+          }
+        }
+        block(sticky: true, width: 100%, above: 1.4em, below: 0.4em)[
+          #heading(fn.name, level: style-args.first-heading-level + 1)
+          #if style-args.enable-cross-references {
+            label(style-args.label-prefix + fn.name + "()")
+          }
+          #if lead.trim() != "" {
+            tidy.utilities.eval-docstring(lead, style-args)
+          }
+        ]
+        if rest.trim() != "" {
+          tidy.utilities.eval-docstring(rest, style-args)
+        }
+        block(breakable: style-args.break-param-descriptions, {
+          heading(
+            tidy.utilities.get-local-name("parameters", style-args: style-args),
+            level: style-args.first-heading-level + 2,
+          )
+          (style-args.style.show-parameter-list)(fn, style-args: style-args)
+        })
+        for (name, info) in fn.args {
+          if style-args.omit-private-parameters and name.starts-with("_") {
+            continue
+          }
+          let types = info.at("types", default: ())
+          let description = info.at("description", default: "")
+          if description == "" and style-args.omit-empty-param-descriptions { continue }
+          (style-args.style.show-parameter-block)(
+            name, types, tidy.utilities.eval-docstring(description, style-args),
+            style-args,
+            show-default: "default" in info,
+            default: info.at("default", default: none),
+            function-name: style-args.label-prefix + fn.name,
+          )
+        }
+        v(4.8em, weak: true)
+      })
     }
     let docs = tidy.parse-module(
       read("../src/lib.typ"),
@@ -1022,11 +1231,21 @@
 #show table: set par(justify: false)
 #show link: set text(fill: accent)
 #show raw: set text(font: "DejaVu Sans Mono")
+#show raw.where(block: true): set text(size: 8.5pt)
+#show raw.where(block: true): set par(justify: false, leading: 0.42em)
 #show raw.where(block: true, lang: "typ"): set block(
   width: 100%,
-  fill: luma(250),
-  inset: 8pt,
-  radius: 3pt,
+  breakable: false,
+  above: 1.2em,
+  below: 1.4em,
+  outset: 0.5em,
+  inset: 0pt,
+  radius: 4pt,
+  fill: gradient.linear(
+    dir: ltr,
+    (rgb("#f2f8f5"), 0%), (rgb("#f2f8f5"), 55%),
+    (white, 84%), (white, 100%),
+  ),
 )
 
 // The manual's sections start at level 2, below the website's page title.
@@ -1043,14 +1262,6 @@
   heading.where(level: 5),
 ): set heading(numbering: none, outlined: false, bookmarked: false)
 #let reference = heading.where(level: 2, body: [Generated Reference])
-// Keep these sections with their first drawing or table.
-#show selector.or(
-  heading.where(level: 3, body: [Endpoint anchors]),
-  heading.where(level: 2, body: [Stroke Outlines]),
-  heading.where(level: 2, body: [Path Layers]),
-  heading.where(level: 2, body: [Path Wire Format]),
-  heading.where(level: 2, body: [Quick Reference]),
-): it => pagebreak(weak: true) + it
 
 #{
   import "rosette.typ" as art

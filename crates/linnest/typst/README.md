@@ -8,17 +8,17 @@ plugin runs the Rust library [`linnet`](https://crates.io/crates/linnet) inside 
 
 ## Linnest, Fletcher, and CeTZ
 
-[Fletcher](https://typst.app/universe/package/fletcher) lets you place nodes
-on a grid and specify arrow bends directly in commutative diagrams and
-flowcharts. Linnest borrows Fletcher's declarative `node` and `edge` syntax
-for `graph.build`. You describe the topology in Typst or import Graphviz DOT
-with `graph.parse`. The Rust plugin computes the layout.
+[Fletcher](https://typst.app/universe/package/fletcher) places nodes on explicit
+grids with hand-specified arrow bends for commutative diagrams and flowcharts.
+Linnest borrows Fletcher's declarative `node` and `edge` syntax for
+`graph.build`, taking a topology in Typst or Graphviz DOT (`graph.parse`) and
+computing vertex coordinates and edge routes in its bundled Rust plugin.
 
-You can query cycles and spanning forests, select subgraphs, and cut edges
-before drawing. Linnest renders parallel curves, geometric gaps at crossings,
-overlays, and Kurvst patterns. Linnest and Fletcher both draw through
-[CeTZ](https://typst.app/universe/package/cetz), so you can use them together
-in one document.
+Before rendering, Linnest supports cycle bases, spanning forests, half-edge
+subgraph selections, and weighted directed cuts, then draws parallel curves,
+crossing gaps, overlays, and Kurvst patterns. Because both Linnest and Fletcher
+render through [CeTZ](https://typst.app/universe/package/cetz), diagrams from
+both packages compose in the same document.
 
 ## Quickstart
 
@@ -127,4 +127,4 @@ See [`LICENSE.ec-layout`](LICENSE.ec-layout) for their terms.
 
 Development takes place in [GammaLoop](https://github.com/alphal00p/gammaloop).
 See the [contribution guide](https://github.com/alphal00p/gammaloop/blob/main/CONTRIBUTING.typ)
-for Linnest, the Clinnet renderer, and the standalone mirror.
+for Linnest and the standalone mirror.

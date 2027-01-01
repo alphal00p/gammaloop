@@ -13,9 +13,9 @@
     let last = calc.min(first + count, values.len())
     cells += values.slice(first, last).map(render)
     cells += ([],) * (count - (last - first))
-    cells += titles.slice(first, last).map(t => text(size: 8pt, weight: "semibold", fill: rgb("#2e4f7e"), t))
+    cells += titles.slice(first, last).map(t => text(size: 9pt, weight: "semibold", fill: rgb("#2e4f7e"), t))
   }
-  grid(columns: count, column-gutter: 12pt, row-gutter: 3pt, align: center + horizon, ..cells)
+  grid(columns: count, column-gutter: 12pt, row-gutter: 5pt, align: center + horizon, ..cells)
 }
 
 // Keep matching ends on the same baseline before and after a join.
@@ -91,6 +91,23 @@
 })
 
 #let fork = graph.parse("digraph { a -> b; a -> c; c -> d; b -> d; c -> e }").first()
+#let branch-tree = graph.parse("digraph { a -> b; a -> c; b -> d; b -> e; c -> f }").first()
+#let compact-link = build({
+  node(<a>, label: [a], pos: pos(x: -0.85, y: 0))
+  node(<b>, label: [b], pos: pos(x: 0.85, y: 0))
+  edge(<e>, source(<a>, compass: "e"), sink(<b>, compass: "w"), pos: pos(x: 0, y: 0))
+})
+#let compact-diamond = build({
+  node(<a>, label: [a], pos: pos(x: -1.1, y: 0))
+  node(<b>, label: [b], pos: pos(x: 0, y: 0.65))
+  node(<c>, label: [c], pos: pos(x: 0, y: -0.65))
+  node(<d>, label: [d], pos: pos(x: 1.1, y: 0))
+  edge(<ab>, source(<a>, compass: "e"), sink(<b>))
+  edge(<ac>, source(<a>, compass: "e"), sink(<c>))
+  edge(<bd>, source(<b>), sink(<d>))
+  edge(<cd>, source(<c>), sink(<d>))
+  edge(<bc>, source(<b>), sink(<c>))
+})
 #let dense = graph.parse("digraph { a -> b; b -> c; c -> a; a -> d; b -> d; c -> d }").first()
 #let triangle = graph.parse(
   "digraph { i [style=invis]; i -> a; a -> b; a -> c; c -> b; b -> i; c -> i }",

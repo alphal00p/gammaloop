@@ -33,6 +33,55 @@
   body
 }
 
+#let _example-code(code) = {
+  set par(justify: false, leading: 0.42em)
+  // Measure the listing at its natural width, without the manual's raw panel.
+  show raw.where(block: true): set block(
+    width: auto, inset: 0pt, outset: 0pt, fill: none, above: 0pt, below: 0pt,
+  )
+  show raw: set text(size: 8.5pt)
+  code
+}
+
+#let _example-listing(code, above: 0pt, below: 0pt) = block(
+  width: 100%, above: above, below: below,
+  outset: 0.5em, radius: 4pt,
+  fill: gradient.linear(
+    dir: ltr,
+    (rgb("#f4f7fb"), 0%), (rgb("#f4f7fb"), 55%),
+    (white, 84%), (white, 100%),
+  ),
+  code,
+)
+
+#let _example-layout(source, output) = block(
+  width: 100%, breakable: false, above: 1.3em, below: 1.5em,
+  {
+    set text(font: "Libertinus Serif", size: 10pt)
+    set par(justify: false, leading: 0.42em)
+    let code = _example-code(raw(source, lang: "typ", block: true))
+    std.layout(size => {
+      let gap = 1.2em.to-absolute()
+      let code-width = measure(code).width
+      let output-width = calc.max(
+        measure(output).width,
+        measure(width: size.width, output).width,
+      )
+      let beside = output-width <= 0.52 * size.width and (
+        code-width + output-width + gap <= size.width
+      )
+      grid(
+        columns: if beside { (1fr, auto) } else { (1fr,) },
+        align: horizon, gutter: gap,
+        _example-listing(code),
+        align(center, if output-width > size.width {
+          scale(size.width / output-width * 100%, reflow: true, output)
+        } else { output }),
+      )
+    })
+  },
+)
+
 // Show a fenced example and the result of evaluating exactly that text with
 // the prelude bindings. Browser cells import the same prelude before running
 // it, so the displayed source is the complete runnable program.
@@ -42,20 +91,7 @@
     code
     _output(output)
   } else {
-    // Short examples and their results travel together. Longer listings can
-    // break, leaving their last lines beside the picture.
-    show raw.where(block: true): set block(above: 0.9em, below: 0pt, sticky: true)
-    code
-    block(
-      width: 100%,
-      inset: (x: 9pt, y: 10pt),
-      radius: 3pt,
-      stroke: 0.5pt + rule-color,
-      breakable: false,
-      above: 3pt,
-      below: 1.4em,
-      align(center, output),
-    )
+    _example-layout(code.text, output)
   }
 }
 
@@ -80,243 +116,320 @@
 #let linnest-guide = [
   == Linnet
 
-  Linnet represents a graph by a set of vertices $V$, a set of _half-edges_
-  $H$, and two maps. Each half-edge is incident to one vertex. Two paired
-  half-edges form an internal edge, while an unpaired half-edge represents
-  an external leg.
+  In an ordinary edge list, both parallel edges between $u$ and $y$ below
+  reduce to the same pair $(u, y)$, which leaves no clean way to address or
+  cut one without affecting the other. Moreover, cutting an edge leaves
+  free ends attached to only a single vertex—as in the external lines
+  carrying momentum into a diagram—which an edge list cannot naturally
+  represent.
+
+  Linnet resolves both problems by making each _half-edge_ a first-class
+  object that can carry its own port name, orientation, and drawing style.
+  Formally, a graph $(V, H, partial, iota)$ consists of a vertex set $V$, a
+  half-edge set $H$, and two maps:
+
+  - The _incidence map_ $partial : H --> V$ attaches each half-edge to a
+    single vertex. The half-edges incident to $v$ form its _crown_
+    $partial^(-1)(v)$.
+  - The _involution_ $iota : H --> H$ satisfies $iota(iota(h)) = h$. Each
+    two-cycle pairs two half-edges into an internal edge—allowing arbitrary
+    parallel edges between the same vertices—while each fixed point forms an
+    external leg.
 
   #figure(
     _output({
+      import _prelude: pos, nodes, edges, edge-halves, curve, cetz, subgraph
       let g = build({
-        node(<v>, label: [$v$], pos: _prelude.pos(x: 0, y: 0))
-        node(<w>, label: [$w$], pos: _prelude.pos(x: 5, y: 0))
-        edge(source(<v>), <e>, sink(<w>))
-        edge(source(<v>), <h3>, pos: _prelude.pos(x: -2, y: 1.2))
-        edge(source(<v>), <h4>, pos: _prelude.pos(x: -2, y: -1.2))
+        node(<v>, label: [$v$], pos: pos(x: 0, y: 2))
+        node(<w>, label: [$w$], pos: pos(x: 5.6, y: 2))
+        node(<x>, label: [$x$], pos: pos(x: 9, y: 0))
+        node(<y>, label: [$y$], pos: pos(x: 5.6, y: -2))
+        node(<u>, label: [$u$], pos: pos(x: 0, y: -2))
+        edge(source(<v>), <pair>, sink(<w>))
+        edge(source(<v>), pos: pos(x: -2.3, y: 3.2))
+        edge(source(<v>), sink(<u>))
+        edge(source(<w>), sink(<x>))
+        edge(source(<y>), sink(<x>))
+        edge(source(<w>), sink(<y>))
+        for rise in (-1.05, 1.05) {
+          edge(source(<u>), sink(<y>), pos: pos(x: 2.8, y: -2 + rise))
+        }
+        edge(source(<u>), pos: pos(x: -2.3, y: -3.2))
+        edge(source(<x>), pos: pos(x: 11.6, y: 0))
       })
-      draw(g, unit: 2.1, padding: 0.7,
-        node-stroke: accent + 1pt, node-fill: pale-accent,
-        source-style: (stroke: accent + 1.6pt),
-        sink-style: (stroke: rgb("#b45232") + 1.6pt),
-        draw-after: (_, _) => {
-          for (p, label) in (
-            ((1.25, 0.48), [$h_1$]), ((3.75, 0.48), [$h_2$]),
-            ((-1.4, 1.34), [$h_3$]), ((-1.4, -1.34), [$h_4$]),
+      let rust = rgb("#a84323")
+      let ink(n) = if n.name == <v> { accent } else { muted }
+      // Use the same arc-length gap for the strokes and the sockets.
+      let gap(e) = if e.sink == none { 0 } else if e.name == <pair> { 1.02 } else { 0.83 }
+      let join = (paint: rust, thickness: 1.05pt, dash: (array: (1.6pt, 1.1pt), phase: 0pt))
+      let socket(p, color) = cetz.draw.circle(p, radius: 0.14,
+        stroke: color + 1pt, fill: white)
+      draw(g, unit: 14.5pt, padding: 0.22,
+        node-style: n => (radius: 0.51, stroke: ink(n) + 1.05pt,
+          fill: if n.name == <v> { accent } else { white }),
+        node-label: n => text(size: 10pt, fill: if n.name == <v> { white } else { muted }, n.label),
+        subgraph: subgraph.select(g, nodes: (<v>,)),
+        subgraph-edge-style: (stroke: (paint: pale-accent.darken(3%), thickness: 7pt, cap: "round")),
+        edge-style: e => (stroke: muted + 1.15pt, split-gap: gap(e.edge)),
+        source-style: e => (stroke: ink(e.source-node) + 1.15pt),
+        draw-after: (g, _) => {
+          let vs = nodes(g)
+          for e in edges(g) {
+            let color = ink(vs.at(e.source.node))
+            if e.sink == none {
+              socket((e.pos.x, e.pos.y), color)
+            } else {
+              let halves = edge-halves(e, vs, split-gap: gap(e))
+              let a = curve.points(halves.source).last()
+              let b = curve.points(halves.sink).first()
+              cetz.draw.line(a, b, stroke: join)
+              socket(a, color)
+              socket(b, muted)
+              if e.name == <pair> {
+                cetz.draw.bezier((a.first(), 2.32), (b.first(), 2.32), (2.8, 3.23),
+                  stroke: rust + 0.8pt, mark: (start: "<", end: ">", fill: rust, scale: 0.52))
+              }
+            }
+          }
+          for (p, name, color) in (
+            ((2.8, 3.2), [$iota$], rust),
+            ((1.65, 2.61), [$h_1$], accent), ((3.95, 2.61), [$h_2$], muted),
+            ((-3, 3.2), [$h_3$], accent), ((-0.74, 0.96), [$h_4$], accent),
+            ((-3, -3.2), [$h_5$], muted), ((12.3, 0), [$h_6$], muted),
           ) {
-            _prelude.cetz.draw.content(p, label)
+            cetz.draw.content(p, text(size: 9.5pt, fill: color, name))
           }
         },
       )
     }),
-    caption: [The crown of $v$ consists of $h_1$, $h_3$, and $h_4$ (blue).
-      The pair $(h_1, h_2)$ connects $v$ to $w$.],
+    alt: "The crown of v contains h1, h3, and h4. A double arrow pairs h1 with h2. "
+      + "The external legs h3, h5, and h6 end in single circles. Two edges join u and y.",
+    caption: [The blue half-edges form the crown $partial^(-1)(v) = {h_1, h_3, h_4}$.
+      A dashed bridge marks a pair exchanged by $iota$, while a lone socket marks
+      a fixed point such as $iota(h_3) = h_3$.],
   )
 
-  - The incidence map $partial : H --> V$ assigns each half-edge to its
-    vertex. The _crown_ of $v$ is the preimage $partial^(-1)(v)$.
-  - The involution $iota : H --> H$ pairs half-edges. In the figure,
-    $iota(h_1) = h_2$ and $iota(h_2) = h_1$. Its fixed points, $h_3$ and
-    $h_4$, are _external half-edges_.
+  On the top edge, $partial(h_1) = v$ and $partial(h_2) = w$, with
+  $iota(h_1) = h_2$ and $iota(h_2) = h_1$. Cutting that edge leaves $V$, $H$,
+  and $partial$ untouched and changes only $iota$ so that $h_1$ and $h_2$
+  become fixed points—one external leg at $v$ and another at $w$.
 
   #_note("Subgraphs as half-edge sets", [
-    A subgraph is a subset of $H$ and can contain a single half of a paired
-    edge. A set of vertices induces a subgraph given by the union of their
-    crowns.
+    Any subset of $H$ is a valid subgraph. The crown of $v$, for instance,
+    includes $h_1$ without its partner $h_2$, and any set of vertices induces
+    the union of their crowns.
   ])
 
   == Linnest
 
-  Linnest exposes Linnet's graph model, DOT parser, layout algorithms, and
-  selected graph queries in Typst through WebAssembly. The plugin runs
-  inside Typst, and CeTZ renders the resulting diagrams.
+  Linnest brings Linnet's graph model to Typst through a bundled WebAssembly
+  plugin. Because comparing a cycle basis, a spanning tree, and a cut is much
+  easier when every vertex stays in the same place, Linnest separates graph
+  construction, coordinate layout, and CeTZ rendering into three composable
+  stages.
+
+  A workflow begins by creating a graph with `parse` (from Graphviz DOT) or
+  `build` (directly in Typst). Even before computing any coordinates,
+  Linnest can extract a cycle basis with `cycles`, enumerate spanning
+  forests with `forests`, select arbitrary half-edge sets with
+  `subgraph.select`, or open edges along a seam with `cut`. Passing the
+  graph to `layout` then assigns coordinates using `dot` or
+  `stable-layered` for directed layers, `tree` for hierarchies, or `force`
+  and `impred` for general diagrams. Finally, `draw` renders the positioned
+  graph on a CeTZ canvas, so multiple views can share one layout while
+  applying completely independent styles.
+
+  #block(sticky: true)[
+    `parse` accepts one or more DOT digraphs and returns an array, so
+    `.first()` extracts the single graph below. With `layout-algo: "dot"`,
+    Linnest arranges the DAG from left to right and routes $B --> E$ and
+    $C --> F$ cleanly around $D$.
+  ]
 
   #example(```typ
-  #let g = parse("digraph { a -> b; b -> c; c -> a; c -> d }").first()
-  #draw(layout(g))
+  #let g = parse("digraph {
+    A -> B -> E -> G; A -> C -> F -> G;
+    B -> D -> F; C -> D -> E
+  }").first()
+  #let (ink, teal) = (rgb("#24466c"), rgb("#007d7c"))
+  #let dag = layout(g, layout-algo: "dot",
+    layout-direction: "right", tree-dx: 2, tree-dy: 1.4)
+  #draw(dag, unit: 14pt, node-radius: 0.5,
+    node-label: n => text(white, strong(str(n.name))),
+    node-style: n => (stroke: none,
+      fill: if n.name in (<A>, <G>) { ink } else { teal }),
+    edge-style: (stroke: ink + 1.1pt,
+      mark: (end: ">", fill: ink, scale: 0.7),
+      mark-position: "center", mark-orientation: "edge"))
   ```)
 
-  `parse` accepts multiple DOT digraphs and always returns an array.
-  For a single graph, `.first()` extracts the graph object. Separating
-  `layout` from `draw` allows several figures to reuse the same positions.
-
-  #_note("Linnest and Fletcher", [
-    #link("https://typst.app/universe/package/fletcher")[Fletcher] lets you set
-    grid coordinates and arrow bends for commutative diagrams and flowcharts.
-    Linnest borrows Fletcher's `node` and `edge` syntax for `graph.build`.
-    You declare the vertices and half-edges, and the Rust plugin computes
-    positions from their connections. Both packages render through
-    #link("https://typst.app/universe/package/cetz")[CeTZ], so you can use
-    them together in one document.
-  ])
-
-  `build` accepts Typst content, including mathematical labels. An edge with
-  both `source` and `sink` connects two vertices. Omitting one endpoint creates
-  an external half-edge.
+  When a diagram needs mathematical labels, parallel edges, or programmatic
+  loops, `build` lets you declare vertices and half-edges directly in Typst.
+  Omitting either `source` or `sink` produces an external leg, which the
+  style callback below distinguishes via `e.ext` to draw as a wavy line.
 
   #example(```typ
   #let g = build({
-    node(<a>, label: [$v$])
-    node(<b>)
-    edge(source(<a>), <a-b>, sink(<b>), label: [$e$])
-    edge(source(<a>), <out-1>, label: [$h_1$])
-    edge(source(<a>), <out-2>, label: [$h_2$])
+    node(<a>, label: [$v_1$])
+    node(<b>, label: [$v_2$])
+    node(<c>, label: [$v_3$])
+    edge(sink(<a>), label: [$h_"in"$])
+    for (u, v) in ((<a>, <b>), (<b>, <c>)) {
+      edge(source(u), sink(v)); edge(source(v), sink(u))
+    }
+    edge(source(<c>), label: [$h_"out"$])
   })
-  #draw(layout(g), edge-label: edge => edge.label)
+  #let leg = (stroke: rgb("#b45232") + 1.1pt,
+    pattern: "wave", pattern-wavelength: 0.4)
+  #let arc = (stroke: navy + 1.1pt,
+    mark: (end: ">", fill: navy, scale: 0.7),
+    mark-position: "center", mark-orientation: "edge")
+  #let g = layout(g, layout-algo: "impred",
+    spacing: 0.75, edge-repulsion: 2.5)
+  #draw(g, unit: 15.5pt, node-radius: 0.46,
+    node-fill: rgb("#e2f4f1"), edge-label: e => e.label,
+    node-stroke: rgb("#007d7c") + 1pt,
+    edge-style: e => if e.ext { leg } else { arc })
   ```)
 
-  Both constructors represent each graph as a Typst dictionary. Rust stores
-  the topology, layout state, and statements in an archive. Typst retains
-  native data such as content and functions. Queries combine the two in
-  each record using opaque identifiers stored in the archive.
+  #_note("Linnest and Fletcher", [
+    Linnest borrows its declarative `node` and `edge` syntax from
+    #link("https://typst.app/universe/package/fletcher")[Fletcher].
+    Whereas Fletcher is suited for manual grid coordinates and explicit
+    arrow bends, Linnest computes positions and routing automatically from
+    the graph topology. Both packages render through
+    #link("https://typst.app/universe/package/cetz")[CeTZ], so they compose
+    cleanly in the same document.
+  ])
 
-  Domain-specific styles are ordinary Typst data and callbacks shared by
-  `graph.style` and `draw`. The Feynman diagram examples define these
-  styles in a separate template.
+  Internally, both `parse` and `build` return a Typst dictionary pairing
+  a serialized Rust archive (holding topology, layout state, and DOT
+  statements) with native Typst arrays for rich content and callbacks.
+  Opaque identifiers link the two sides directly, allowing domain
+  templates such as the Feynman style to share a single specification across
+  `graph.style` and `draw`.
 
   === Quick reference
 
-  #table(
-    columns: (auto, 1fr, 1fr),
-    table.header([*Module*], [*Purpose*], [*Functions and options*]),
-    [`graph`],
-    [Build, parse, inspect, cut, and join graphs.],
-    [`build`, `parse`, `node`, `edge`, `map`, `style`, `cut`],
-    [`layout`],
-    [Place nodes, edges, and labels in a separate pass.],
-    [`layout(g, layout-algo: ..)`, `layouts.options`],
-    [`draw`],
-    [Render positioned graphs with CeTZ and adjust label and arrow placement.],
-    [`draw(g, edge-label: ..)`, `edge-style`, `draw-after`],
-    [`subgraph`],
-    [Select, annotate, and inspect half-edges.],
-    [`select`, `compass`, `with-data`, `complement`],
-    [`overlays`],
-    [Add cut curves, seam rays, half-edge ticks, punctures, counterterms, and
-      annulus embeddings.],
-    [`cut-through`, `cut-edge-style`, `draw-annulus`],
-    [`legend`],
-    [Create legends from the styles used in a diagram.],
-    [`key`, `swatch`, `edge-swatch`],
-  )
-
-  The `layout-algo` argument to `layout` selects the placement algorithm.
-
-  #table(
-    columns: (auto, 1fr, 1fr),
-    table.header([*Algorithm*], [*Applications*], [*Method*]),
-    [`"force"` (default)],
-    [General graphs, pins, and partial layouts.],
-    [Deterministic spring and repulsion forces.],
-    [`"impred"`],
-    [Diagrams with external legs and few crossings.],
-    [Planarization followed by crossing-preserving relaxation.],
-    [`"anneal"`],
-    [Small graphs with persistent crossings.],
-    [Basin hopping between relaxed force layouts.],
-    [`"stochastic-fire"`],
-    [Reducing crossings in a single force simulation.],
-    [Force integration with decreasing thermal noise.],
-    [`"tree"`],
-    [Trees and selected spanning forests.],
-    [Traversal levels, without iteration.],
-    [`"dot"`],
-    [Directed acyclic graphs.],
-    [Ranked layers in the style of Graphviz.],
-    [`"stable-layered"`],
-    [Flowcharts whose input order matters.],
-    [Ranked layers that keep the input order.],
-  )
+  #block(breakable: false, table(
+    columns: (auto, 1fr, auto, 1fr),
+    stroke: none, fill: none, inset: (x: 3pt, y: 4pt),
+    table.header([*Module*], [*Common operations*], [*`layout-algo`*], [*Use for*]),
+    [`graph`], [Build, parse, query and cut], [`force`], [General graphs (default)],
+    [`layout`], [Position nodes and labels], [`impred`], [External legs, few crossings],
+    [`draw`], [Style edges and arrows], [`anneal`], [Persistent crossings],
+    [`subgraph`], [Select and annotate ends], [`stochastic-fire`], [Cooling a force layout],
+    [`overlays`], [Add cuts, seams and marks], [`tree`], [Trees and spanning forests],
+    [`legend`], [Create keys and swatches], [`dot`], [Directed acyclic graphs],
+    [], [], [`stable-layered`], [Layers in input order],
+  ))
 
   === Choose an import path
 
-  Linnest requires Typst 0.15.0 or later. For releases available on Typst
-  Universe, use the following imports. Typst also downloads Kurvst, the
-  package that constructs and decorates curves.
+  #block(sticky: true)[
+    Linnest requires Typst 0.15.0 or later. When you import it from Typst
+    Universe, Typst automatically downloads Kurvst to handle curve
+    construction and path decorations.
+  ]
 
-  #raw(
-    "#import \"@preview/cetz:0.5.1\" as cetz\n"
-      + "#import \"@preview/linnest:" + package-version + "\": *\n"
-      + "#import graph: *\n"
-      + "#let options = layouts.options",
-    lang: "typ",
-    block: true,
-  )
+  #[
+    #show raw.where(block: true): set block(width: auto, fill: none, inset: 0pt)
+    #show raw.where(block: true): it => context if target() == "html" {
+      it
+    } else {
+      _example-listing(_example-code(it), above: 1.1em, below: 1.3em)
+    }
 
-  The guide and API examples use these bindings. Importing `graph: *`
-  makes constructors and queries such as `build`, `parse`, `info`, and
-  `edges` available without the module prefix. The examples use `cetz`
-  for custom overlays and `options` as an alias for `layouts.options`.
+    #raw(
+      "#import \"@preview/cetz:0.5.1\" as cetz\n"
+        + "#import \"@preview/linnest:" + package-version + "\": *\n"
+        + "#import graph: *\n"
+        + "#let options = layouts.options",
+      lang: "typ",
+      block: true,
+    )
 
-  #_note("Wildcard imports", [
-    The Linnest wildcard import shadows Typst's built-in `layout` and
-    `curve` functions. Import individual names to avoid conflicts.
-  ])
+    Importing `graph: *` brings constructors and queries such as `build`,
+    `parse`, `info`, and `edges` into scope without the module prefix. The
+    examples throughout this guide also import `cetz` for custom overlays and
+    define `options` as shorthand for `layouts.options`.
 
-  In a GammaLoop checkout, the manual and live examples share the prelude
-  in `crates/linnest/typst/docs/example-scope.typ`. The equivalent imports
-  below assume the repository root as the project root (`typst compile --root .`).
+    #_note("Wildcard imports", [
+      The wildcard import shadows Typst's built-in `layout` and `curve`
+      functions. Import individual names from Linnest if you need both in the
+      same scope.
+    ])
 
-  ```typ
-  #import "@preview/cetz:0.5.1" as cetz
-  #import "/crates/linnest/typst/src/lib.typ": curve, draw, edge-halves, graph, layout, layout-sequence, layouts, legend, overlays, subgraph, to-cetz-edge-halves
-  #import graph: *
-  #let options = layouts.options
-  ```
+    Inside a GammaLoop checkout, the manual and live examples share the
+    bindings in `crates/linnest/typst/docs/example-scope.typ`. Compile from
+    the repository root with `typst compile --root .` using the local path
+    below.
 
-  #_note("Clinnet templates", [
-    Clinnet installs Linnest and Kurvst under `build/templates/`. Templates
-    in that directory import `"crates/linnest/typst/src/lib.typ"`. When
-    copying a template, include both package directories and their `.wasm`
-    files.
-  ])
+    ```typ
+    #import "@preview/cetz:0.5.1" as cetz
+    #import "/crates/linnest/typst/src/lib.typ": (
+      curve, draw, edge-halves, graph, layout, layout-sequence, layouts,
+      legend, overlays, subgraph, to-cetz-edge-halves,
+    )
+    #import graph: *
+    #let options = layouts.options
+    ```
+  ]
 
-  === Minimal build example
+  #block(sticky: true)[
+    === Selecting ports by direction
 
-  Compass points identify individual half-edges. In this example the
-  source faces east and the sink faces west. The selection depends only
-  on the compass point, independently of the colors in the edge statements.
+    Compass points attach directional tags to individual half-edges rather
+    than whole edges. Walking clockwise around the four-node loop below, the
+    east-facing port sits on the source at `a` along the outbound edge, but
+    on the sink at `d` along the return edge. Because `subgraph.compass`
+    operates directly on half-edges, a single query matches both.
+  ]
 
   #example(```typ
-  #let g = build(
-    {
-      node(<a>)
-      node(<c>)
-      edge(
-        source(<a>, compass: "e"),
-        <a-c>,
-        sink(<c>, compass: "w"),
-        label: [a-c],
-        statements: (color: "0055ff", source-color: "d72638", sink-color: "1b7f4c"),
-      )
-    },
-    name: "demo",
-  )
-  #let g = layout(g)
+  #let g = build({
+    node(<a>, pos: pos(x: 0, y: 3))
+    node(<b>, pos: pos(x: 6, y: 3))
+    node(<c>, pos: pos(x: 6, y: 0))
+    node(<d>, pos: pos(x: 0, y: 0))
+    edge(source(<a>, compass: "e"), <ab>,
+      sink(<b>, compass: "w"), statements: (label: "outbound →"))
+    edge(source(<b>, compass: "s"), <bc>, sink(<c>, compass: "n"))
+    edge(source(<c>, compass: "w"), <cd>,
+      sink(<d>, compass: "e"), statements: (label: "← return"))
+    edge(source(<d>, compass: "n"), <da>, sink(<a>, compass: "s"))
+  })
   #let east = subgraph.compass(g, "e")
-  #draw(
-    g,
-    unit: 1.5,
-    subgraph: east,
-    edge-label: edge => text(fill: rgb("#" + edge.color), edge.label),
-    edge-label-style: (anchor: "south"),
-    source-style: edge => (stroke: rgb("#" + edge.source-color) + 0.8pt),
-    sink-style: edge => (stroke: rgb("#" + edge.sink-color) + 0.8pt),
-  )
-  #edges(g, subgraph: east).map(edge => edge.name)
+  #let teal = rgb("#087e78")
+  #draw(g, unit: 18pt, node-radius: 0.4, padding: 0.2,
+    node-fill: navy, node-stroke: none,
+    node-label: n => text(white, strong(str(n.name))),
+    source-style: (stroke: navy + 1.2pt),
+    sink-style: (stroke: teal + 1.2pt), subgraph: east,
+    subgraph-edge-style: (stroke: rgb("#ffcf73") + 5pt),
+    edge-label: e => e.label,
+    edge-label-style: (anchor: "south", padding: 0.28))
+  #let hits = edges(g, subgraph: east).map(e => str(e.name))
+  #text(navy)[*Source*] · #text(teal)[*Sink*] ·
+  On #hits.join(" and ")
   ```)
 
-  The query returns `<a-c>` because `edges` includes a paired edge if
-  either half belongs to the selection.
+  The amber highlight stops halfway along each matched edge, marking only
+  the half-edge tagged `"e"`. Even so, `edges(g, subgraph: east)` returns
+  both `ab` and `cd`, because an edge query includes any paired edge
+  whenever at least one of its halves belongs to the selection.
 
   === Graph objects
 
-  Layout preserves the graph's topology and data. The
+  Layout preserves every piece of topology and user data attached to a graph.
+  The
   #context if target() == "html" {
     link("reference/typst/graph/#graph-object-api")[graph object reference]
   } else {
     link(<graph-object-api>)[graph object reference]
   }
-  covers construction, queries, and updates before and after layout.
+  summarizes the constructors, queries, and immutable update operations that
+  work identically before and after layout.
 ]
 
 #let graph-objects = [
@@ -379,325 +492,417 @@
 #let graph-concepts = [
   === Graph specs
 
-  `graph.build` accepts nodes and edges as separate arguments or as a
-  sequence of items in a Typst code block. Extra named arguments become
-  native data on the corresponding node, edge, source, or sink.
-
-  Both `graph.build` and `graph.parse` accept `default-node-data`,
-  `default-edge-data`, `default-source-data`, and `default-sink-data`.
-  Local values take precedence over defaults for the same field.
+  `graph.build` accepts nodes and edges either as separate positional
+  arguments or collected inside a Typst code block. Any extra named
+  argument becomes native data on that node, edge, source, or sink. Both
+  `graph.build` and `graph.parse` also accept `default-node-data`,
+  `default-edge-data`, `default-source-data`, and `default-sink-data`,
+  letting you define shared metadata once and override it selectively on
+  individual elements.
 
   #example(```typ
-  #let g = build(
-    {
-      node(<a>, label: [a])
-      node(<b>, label: [b])
-      edge(
-        source(<a>, style: (stroke: red + 0.7pt)),
-        <e>,
-        sink(<b>, style: (stroke: blue + 0.7pt)),
-        label: [connection],
-        kind: "dependency",
-      )
-    },
-    default-edge-data: (kind: "propagator"),
-  )
-  #let endpoint-style(edge, side) = {
-    let endpoint = edge.at(side + "-half-edge", default: none)
-    if endpoint == none { return (:) }
-    endpoint.data.at("style", default: (:))
-  }
-  #draw(
-    layout(g),
-    unit: 1.4,
-    source-style: edge => endpoint-style(edge, "source"),
-    sink-style: edge => endpoint-style(edge, "sink"),
-    edge-label: edge => edge.at("label", default: none),
-  )
+  #let g = build({
+    node(<a>, label: [a], pos: pos(x: 0, y: 0))
+    node(<b>, label: [b], pos: pos(x: 6, y: 1.5))
+    node(<c>, label: [c], pos: pos(x: 6, y: -1.5))
+    edge(source(<a>), sink(<b>))
+    edge(source(<a>, style: (stroke: navy + 1.2pt)),
+      sink(<c>, style: (stroke: rgb("#087e78") + 1.2pt)),
+      kind: "dependency")
+  }, default-edge-data: (kind: "propagator"))
+  #draw(g, unit: 18pt, node-radius: 0.4, node-stroke: navy + 1pt,
+    edge-stroke: gray + 1pt, edge-label: e => e.kind,
+    edge-label-style: e => (
+      anchor: if e.eid == 0 { "south" } else { "north" },
+      padding: 0.4))
   ```)
 
-  The edge's `kind: "dependency"` overrides the default `"propagator"`.
-  Each endpoint has its own `data.style`, so the source and sink callbacks
-  can assign independent strokes to a single edge.
+  Here the upper branch inherits the default `"propagator"` kind and gray
+  stroke, whereas the lower branch overrides `kind` with `"dependency"` and
+  attaches distinct endpoint strokes directly to its source and sink.
 
   ==== Names and indices
 
-  Typst labels such as `<a>`, `<h1>`, and `<e1>` name nodes, half-edges,
-  and edges. The queries `nodes(g)` and `edges(g)` return names as labels.
-  A numeric `id` specifies an index or ordering. Node IDs fix the actual
-  node indices and must be unique and in bounds.
-
-  Typst resolves names before passing the graph to Rust. An opaque payload
-  associates the assigned indices with entries in the native Typst data
-  arrays. The queries `graph.info`, `graph.nodes`, and `graph.edges` merge
-  those values into the corresponding records.
+  Nodes, half-edges, and edges are identified with Typst labels such as
+  `<a>`, `<h1>`, and `<e1>`, which queries like `nodes(g)` and `edges(g)`
+  return directly as labels. When you need deterministic numbering, an
+  explicit numeric `id` fixes the underlying index or ordering (node IDs
+  must be unique and in bounds). Before handing topology to Rust, Typst
+  resolves all labels to indices and links them through an opaque payload
+  to the native Typst data arrays, so `graph.info`, `graph.nodes`, and
+  `graph.edges` always present a unified record.
 
   #_note("Display labels and DOT statements", [
-    `label: [A]` supplies native display content, whereas
-    `statements: (label: "A")` stores a DOT attribute. Statements accept
-    strings, numbers, and booleans. Store nested values and Typst content
-    in native data.
+    `label: [A]` supplies native Typst display content, whereas
+    `statements: (label: "A")` stores a plain DOT attribute. Statements
+    accept strings, numbers, and booleans; use native data for nested
+    structures, callbacks, and formatted Typst content.
   ])
 
   ==== Turning DOT strings into labels
 
-  When importing DOT, Rust parses the topology and statements. Typst then
-  applies the data defaults and evaluates selected strings in the scope of
-  each record's merged `fields` dictionary.
+  Graphviz DOT files carry all metadata as plain strings, yet diagrams often
+  need typeset mathematics. When `parse` imports a DOT graph, Rust reads
+  the topology and statements while Typst merges your data defaults and
+  evaluates any fields listed in `eval-*-fields` inside each record's
+  merged `fields` scope.
 
   #example(```typ
-  #let g = parse(
-    "digraph g { a [label=\"A\"]; a -> b [label=\"$p$\", source=\"out\", sink=\"in\"] }",
-    eval-node-fields: ("label",),
-    eval-edge-fields: ("label",),
+  #let g = parse("digraph {
+    a [label=\"$A$\"]; b [label=\"$B_1$\"]; c [label=\"$B_2$\"]
+    a -> b [label=\"$p_1$\", source=\"out\", sink=\"in\"]
+    a -> c [label=\"$p_2$\", source=\"out\", sink=\"in\"]
+  }", eval-node-fields: ("label",), eval-edge-fields: ("label",),
     eval-source-fields: ("statement",),
     eval-sink-fields: ("statement",),
   ).first()
-  Node #nodes(g).first().data.label, edge #edges(g).first().data.label:
-  #draw(layout(g), unit: 1.4, edge-label: edge => edge.label)
+  #draw(layout(g, layout-algo: "dot", tree-dx: 2.4, tree-dy: 1.8),
+    unit: 16pt, node-radius: 0.52,
+    node-stroke: navy + 1pt, edge-stroke: rgb("#087e78") + 1.2pt,
+    edge-label: e => box(fill: white, inset: 2.5pt, e.label))
+  #let e = edges(g).first()
+  #let end(h) = [#nodes(g).at(h.node).data.label
+    (#h.data.statement)]
+  #end(e.source) $arrow.r$ #end(e.sink)
   ```)
 
-  Evaluating `label` typesets the edge momentum as $p$. At the endpoints,
-  `statement` supplies the strings `"out"` and `"in"`. To display a node's
-  name in an expression, convert its Typst label to text with `#str(name)`.
+  Evaluating `label` turns the DOT strings into mathematical subscripts for
+  $B_1$, $B_2$, $p_1$, and $p_2$, while evaluating `statement` exposes
+  `"out"` and `"in"` on the half-edge records inspected on the last line.
+  To interpolate a node's own label inside an expression, convert it to
+  text with `#str(name)`.
 
-  After construction, `graph.eval-fields` can evaluate a shared expression
-  against each edge's local fields.
-
-  #example(```typ
-  #let g = build(
-    {
-      node(<a>)
-      node(<b>)
-      node(<c>)
-      edge(source(<a>), sink(<b>), statements: (mom: "p"))
-      edge(source(<b>), sink(<c>), statements: (mom: "q"))
-    },
-    default-edge-statements: (display-label: "$#mom^2$"),
-  )
-  #let g = graph.eval-fields(g, eval-edge-fields: ("display-label",))
-  #draw(layout(g), unit: 1.4, edge-label: edge => edge.display-label)
-  ```)
-
-  The same `display-label` expression yields $p^2$ and $q^2$ because each
-  edge defines its own `mom`.
-
-  ==== Updating a single item
-
-  The named update functions accept either replacement data or a callback
-  of the form `(data, record) => ...`. A callback can retain fields from
-  the previous value or derive new data from the full record.
+  Fields can also be evaluated after construction with `graph.eval-fields`,
+  allowing one formatting formula to be shared across every edge and
+  instantiated against each edge's local statements.
 
   #example(```typ
   #let g = build({
-    node(<a>)
-    node(<c>)
-    edge(source(<a>), <e1>, sink(<c>))
+    for v in (<a>, <b>, <c>) { node(v, label: str(v)) }
+    edge(source(<a>), sink(<b>), statements: (mom: "p"))
+    edge(source(<b>), sink(<c>), statements: (mom: "q"))
+    edge(source(<c>), sink(<a>), statements: (mom: "r"))
+  }, default-edge-statements: (display-label: "$#mom^2$"))
+  #let g = graph.eval-fields(g,
+    eval-edge-fields: ("display-label",))
+  #draw(layout(g), unit: 16pt, node-radius: 0.45,
+    node-stroke: navy + 1pt,
+    edge-stroke: rgb("#087e78") + 1.1pt,
+    edge-label: e => e.display-label)
+  ```)
+
+  Because each edge supplies its own `mom` statement, the single default
+  template `"$#mom^2$"` expands cleanly to $p^2$, $q^2$, and $r^2$.
+
+  #block(sticky: true)[
+    ==== Updating a single item
+
+    Graphs in Linnest are immutable, so editing a node or edge returns a
+    derived graph while leaving the original intact for side-by-side
+    comparison. Both `update-node-data` and `update-edge-data` accept either
+    a replacement dictionary or a callback `(data, record) => ...` that can
+    inspect the current data alongside structural fields.
+  ]
+
+  #example(```typ
+  #let g = build({
+    node(<a>, label: [a], pos: pos(x: 0, y: 0))
+    node(<b>, label: [b], pos: pos(x: 4, y: 1.4))
+    node(<c>, label: [c], pos: pos(x: 4, y: -1.4))
+    edge(source(<a>), <ab>, sink(<b>), label: [$p$])
+    edge(source(<a>), <ac>, sink(<c>), label: [$q$])
   })
-  #let g = update-node-data(g, <a>, (label: [A]))
-  #let g = update-edge-data(g, <e1>, (data, edge) => (
-    label: [$p$],
-    source: edge.source.node,
+  #let next = update-node-data(g, <b>, (label: [B]))
+  #let next = update-edge-data(next, <ab>, (data, e) => (
+    label: [#data.label$'$], ink: rgb("#087e78"),
   ))
-  #node-data(g, <a>).label, #edge-data(g, <e1>)
+  #let panel(g) = draw(g, unit: 21pt, node-radius: 0.34,
+    node-stroke: navy + 1pt,
+    edge-style: e => (stroke: e.at("ink", default: navy) + 1.2pt),
+    edge-label: e => e.label, edge-label-style: (anchor: "south", padding: 0.4))
+  #grid(columns: 3, align: horizon, gutter: 1.5em, panel(g), [$arrow.r$], panel(next))
   ```)
 
-  ==== External half-edges
+  In `next`, the upper vertex displays `B` while keeping its identifier
+  `<b>`, and `<ab>` primes its original label to $p'$ and turns teal—while
+  `g` remains completely unchanged.
 
-  Both `source(..)` and `sink(..)` take a node reference and optional
-  `name`, `id`, `statement`, and `compass` arguments. The constructor
-  determines the flow, so no separate `flow` argument is required.
+  #block(sticky: true)[
+    ==== External half-edges
+
+    Both `source(..)` and `sink(..)` accept a node reference together with
+    optional `name`, `id`, `statement`, and `compass` arguments; because the
+    constructor itself records direction, no separate `flow` flag is needed.
+    Omitting one half creates an external leg whose missing endpoint appears
+    as `none` when you inspect `edges(g)`.
+  ]
 
   #example(```typ
   #let g = build({
-    node(<a>)
-    node(<c>)
-    edge(source(<a>, name: <h1>, id: 0), <e1>, sink(<c>, id: 1), label: [a-c])
-    edge(<incoming>, sink(<a>))
-    edge(source(<c>), <outgoing>)
+    node(<a>, pos: pos(x: 0, y: 0))
+    node(<b>, pos: pos(x: 4, y: 1.4))
+    node(<c>, pos: pos(x: 4, y: -1.4))
+    edge(<in>, sink(<a>), pos: pos(x: -2.4, y: 0))
+    edge(source(<a>, name: <h1>, id: 0), <ab>, sink(<b>, id: 1))
+    edge(source(<a>), <ac>, sink(<c>))
+    edge(source(<b>), <out>, pos: pos(x: 6.4, y: 1.4))
   })
-  #draw(layout(g), unit: 1.4, edge-label: edge => edge.label)
-  #let hedge(end) = if end == none [--] else [#end.hedge]
-  #table(
-    columns: 3,
-    [edge], [source hedge], [sink hedge],
-    ..edges(g).map(edge => (raw(str(edge.name)), hedge(edge.source), hedge(edge.sink))).flatten(),
-  )
+  #let id(h) = if h == none [–] else [$h_(#h.hedge)$]
+  #grid(columns: 2, gutter: 1em, align: horizon,
+    draw(g, unit: 18pt, node-radius: 0.4,
+      node-label: n => str(n.name), node-stroke: navy + 1pt,
+      edge-label: e => str(e.edge.name),
+      edge-label-style: e => if e.ext { (:) } else {
+        (anchor: "south", padding: 0.45)
+      },
+      source-style: (stroke: navy + 1.2pt),
+      sink-style: (stroke: rgb("#087e78") + 1.2pt)),
+    table(columns: 3, align: center, inset: 4pt, stroke: 0.4pt + silver,
+      [*Edge*], [*Source*], [*Sink*],
+      ..edges(g).map(e => (str(e.name), id(e.source), id(e.sink))).flatten()))
   ```)
 
-  A missing endpoint has the value `none`. An incoming leg has only a
-  sink, and an outgoing leg has only a source.
+  Reading across the table shows the exact correspondence: `<in>` arrives
+  at `a` with only a sink, `<out>` leaves `b` with only a source, and the
+  dashes mark the absent endpoints (`none`).
 
   ==== Edge-specific spring lengths
 
-  The `spring-length` factor scales the preferred length of an individual
-  edge. The two layouts below differ only in the factor on the edge from
-  `<a>` to `<b>`.
+  When a force layout needs extra room along one connection—for example to
+  accommodate a long momentum label or emphasize a bridge—the per-edge
+  `spring-length` factor multiplies that edge's preferred rest length
+  without altering the rest of the graph.
 
   #example(```typ
   #let ring(stretch) = build({
-    for v in (<a>, <b>, <c>, <d>) { node(v) }
-    edge(source(<a>), sink(<b>), spring-length: stretch)
+    for v in (<a>, <b>, <c>, <d>) { node(v, label: str(v)) }
+    edge(source(<a>), <ab>, sink(<b>), spring-length: stretch)
     edge(source(<b>), sink(<c>))
     edge(source(<c>), sink(<d>))
     edge(source(<d>), sink(<a>))
   })
-  #grid(
-    columns: 2,
-    gutter: 2em,
-    draw(layout(ring(1))), draw(layout(ring(2.5))),
-  )
+  #grid(columns: 2, column-gutter: 2em, row-gutter: 0.55em, align: center + horizon,
+    ..(1, 2.5).map(factor => draw(layout(ring(factor)), unit: 12pt, node-radius: 0.6,
+      node-stroke: navy + 1pt, edge-style: e => (
+        stroke: if e.edge.name == <ab> { rgb("#c46a10") + 1.2pt } else { navy + 1pt },
+      ))),
+    [Rest length × 1], [Rest length × 2.5])
   ```)
 
-  The factor `2.5` applies to the spring rest length. The equilibrium
-  length also depends on the other springs and repulsive forces.
+  Although the spring on `<ab>` prefers 2.5 times its baseline length, the
+  final separation reflects the balance between that spring, the three
+  neighboring edges, and repulsive forces.
 
   #_note("Spring length and precedence", [
-    In each force solver, `graph.edge(..., spring-length: 1.5)` multiplies
-    every node-to-control-point rest length on that edge by `1.5`, including
+    In every force solver, `graph.edge(..., spring-length: 1.5)` multiplies
+    each node-to-control-point rest length on that edge by `1.5`, including
     the doubled rest length on dangling edges. The factor must be positive,
-    finite, and dimensionless. It has no effect on the global `spring.length`
-    or on the `"tree"`, `"dot"`, and `"stable-layered"` layouts.
+    finite, and dimensionless, and leaves the global `spring.length` as well
+    as `"tree"`, `"dot"`, and `"stable-layered"` layouts unchanged.
 
-    An explicit factor overrides local and default `spring-length` statements.
-    With `none` (the default), the local statement takes precedence over
-    the default statement. In the absence of either, the factor is `1`.
+    An explicit factor takes precedence over a local `spring-length`
+    statement, which in turn overrides a default statement; when neither is
+    set, the factor defaults to `1`.
   ])
 
-  ==== Combining local and default statements
+  #block(sticky: true)[
+    ==== Combining local and default statements
 
-  `graph.build` preserves statement strings verbatim. Use `graph.eval-fields`
-  or `graph.map` to convert them to Typst content or structured data.
+    Like native data, DOT statements support graph-wide defaults that
+    individual edges can selectively override. `graph.build` preserves
+    statement strings verbatim until evaluated or transformed with
+    `graph.eval-fields` or `graph.map`.
+  ]
 
   #example(```typ
-  #let g = build(
-    {
-      node(<a>)
-      node(<c>)
-      edge(
-        source(<a>),
-        <a-c>,
-        sink(<c>),
-        statements: (color: "0055ff", label: "a-c"),
-      )
-    },
-    default-edge-statements: (color: "000000", display-label: "$#label$"),
-  )
-  #let g = graph.eval-fields(g, eval-edge-fields: ("display-label",))
-  #draw(
-    layout(g),
-    unit: 1.4,
-    edge-label: edge => text(fill: rgb("#" + edge.color), edge.display-label),
-  )
+  #let g = build({
+    for v in (<a>, <b>, <c>, <d>) { node(v, label: str(v)) }
+    edge(source(<a>), sink(<b>), statements: (label: "1"))
+    edge(source(<a>), sink(<c>),
+      statements: (label: "2", color: "087e78"))
+    edge(source(<a>), sink(<d>), statements: (label: "3"))
+  }, default-edge-statements: (
+    color: "183858", display-label: "$p_(#label)$",
+  ))
+  #let g = graph.eval-fields(g,
+    eval-edge-fields: ("display-label",))
+  #draw(layout(g, layout-algo: "dot", spacing: 1.5),
+    unit: 16pt, node-radius: 0.45, node-stroke: navy + 1pt,
+    edge-style: e => (stroke: rgb(e.color) + 1.2pt),
+    edge-label: e => box(fill: white, inset: (x: 4pt, y: 3pt),
+      text(fill: rgb(e.color), e.display-label)))
   ```)
 
-  The local `color` overrides the default for that field alone. Evaluation
-  uses the merged fields, so the default `display-label` expression can
-  refer to the local `label`.
+  All three branches inherit the shared `display-label` formula, while only
+  the middle edge overrides `color`, turning both its stroke and its label
+  teal.
 ]
 
 #let placement-concepts = [
   === Placements
 
-  `graph.pos` specifies absolute coordinates or offsets from another point.
-  The default `mode: "pin"` fixes the supplied coordinates. With
-  `mode: "start"`, the solver uses them as initial values.
+  Automatic layout is often most useful when combined with a few geometric
+  anchors. `graph.pos` attaches absolute coordinates or relative offsets to
+  any node or edge control point: by default (`mode: "pin"`), the solver
+  holds those coordinates fixed, whereas `mode: "start"` supplies an initial
+  guess that relaxation is free to move.
 
   #example(```typ
   #let g = build({
-    node(<a>, pos: graph.pos(x: -2, y: 0))
-    node(<c>, pos: graph.pos(ref: <a>, dx: 4, dy: 0))
-    node(<d>, pos: graph.pos(x: 0, y: -1.5, mode: "start"))
-    edge(source(<a>), <a-c>, sink(<c>), pos: graph.pos(x: 0, y: 1.2))
+    node(<a>, pos: pos(x: -2.5, y: 0))
+    node(<c>, pos: pos(ref: <a>, dx: 5, dy: 0))
+    node(<d>, pos: pos(x: -1, y: -1.5, mode: "start"))
+    edge(source(<a>), <ac>, sink(<c>), pos: pos(x: 0, y: 1.2))
     edge(source(<c>), sink(<d>))
     edge(source(<d>), sink(<a>))
   })
-  #draw(layout(g))
+  #let panel(g) = draw(g, unit: 18pt, node-radius: 0.4,
+    node-label: n => str(n.name),
+    node-stroke: navy + 1pt, edge-stroke: navy + 1pt,
+    node-style: n => (fill: if n.name == <d> { rgb("#ffcf73") } else { white }),
+    subgraph: subgraph.select(g, edges: (<ac>,)),
+    subgraph-edge-style: (stroke: rgb("#a3e4d7") + 5pt))
+  #grid(columns: 2, align: center + top, gutter: 1em,
+    [Initial positions], [After relaxation],
+    panel(layout(g, steps: 0, epochs: 0)), panel(layout(g)))
   ```)
 
-  A position on an edge constrains its control point. Here `<a-c>` has a
-  fixed control point even though the solver can move node `<d>`.
+  Because `c` is anchored five units right of `a` and `<ac>` has a pinned
+  control point, the upper arch stays locked in place while the force
+  solver centers the unpinned vertex `d` below it.
 
   #_note("Per-axis constraints", [
     `graph.pin(value)` and `graph.start(value)` override `mode` for one
-    axis at a time. Pinning both x and y supplies a position that `draw`
-    can use without a layout pass.
+    axis at a time. Pinning both x and y on every element supplies complete
+    coordinates that `draw` can render directly without a layout pass.
   ])
 
-  ==== Starting in three dimensions
+  #block(sticky: true)[
+    ==== Starting in three dimensions
 
-  An initial depth can separate points whose projections coincide.
-  Both `graph.build` and `graph.map` accept a `z` coordinate on nodes
-  and edge control points.
+    When two parts of a graph start on top of one another in the plane, a
+    force solver can get trapped in an unnecessary crossing. Giving vertices
+    or edge control points an initial `z` coordinate lets them pass over one
+    another in three dimensions before flattening smoothly back into the
+    plane.
+  ]
 
   #example(```typ
-  #let g = parse("digraph { a -> b; b -> c; c -> d; d -> a; a -> c }").first()
+  #let g = parse("digraph {
+    a [pos=\"-3,0\"]; b [pos=\"3,0\"]; c [pos=\"-2,-1\"]; d [pos=\"2,-1\"]
+    a -> b; b -> d; d -> c; c -> a
+  }").first()
+  #let upper(n) = n.name in (<a>, <b>)
   #let lifted = graph.map(g,
-    node: node => (pos: graph.pos(z: graph.start(if node.name in (<a>, <b>) { 2 } else { -2 }))),
-    edge: edge => (pos: graph.pos(z: graph.start(-1))),
-  )
-  #draw(layout(lifted, layout-algo: "force"))
+    node: n => (pos: pos(z: start(if upper(n) { 2 } else { -2 }))))
+  #let profile = graph.map(lifted, node: n => (
+    pos: pos(x: n.pos.x, y: float(n.statements.pos-z))))
+  #let panel(g) = draw(g, unit: 16pt, node-radius: 0.45,
+    node-label: n => str(n.name),
+    node-stroke: navy + 1pt, edge-stroke: navy + 1pt,
+    node-style: n => (fill: if upper(n) { rgb("#a3e4d7") } else { rgb("#ffcf73") }))
+  #grid(columns: 2, align: center + horizon, gutter: 1em,
+    panel(layout(profile, steps: 0, epochs: 0)), panel(layout(lifted)),
+    [Profile at $z = plus.minus 2$], [Final $x,y$ view])
   ```)
 
-  A patch containing only `z` preserves the x and y coordinates, constraints,
-  partial-position flags, and automatic midpoint estimates. A patch that
-  omits `z` preserves the existing depth.
+  To visualize the starting depth, the left panel plots `pos-z` along the
+  vertical axis, while the solver itself runs on `lifted` and flattens the
+  teal ($z = +2$) and amber ($z = -2$) pairs cleanly into a single plane.
 
-  `graph.pos(z: graph.pin(2))` fixes the raw depth, while
-  `graph.pos(z: graph.start(2))` specifies a movable initial value.
-  A bare `graph.pos(z: 2)` follows `mode`, which defaults to `"pin"`.
-  All three axes require finite numbers in layout units.
+  A patch specifying only `z` preserves existing x and y coordinates,
+  constraints, partial-position flags, and automatic midpoint estimates;
+  conversely, a patch omitting `z` leaves depth untouched. Use
+  `graph.pos(z: graph.pin(2))` to fix the raw depth or
+  `graph.pos(z: graph.start(2))` for a movable initial value—a bare
+  `graph.pos(z: 2)` follows `mode`, which defaults to `"pin"`. All three
+  axes require finite numbers in layout units.
 
-  Node and edge statements store depth as `"pos-z"` (numeric text) and
-  `"pos-z-mode"` (`"pin"` or `"start"`). The options `ref`, `dx`, and
-  `dy` apply only to x and y. Depth groups, relative depth references,
-  and `dz` are unsupported.
+  In DOT statements, depth is stored as `"pos-z"` (numeric text) and
+  `"pos-z-mode"` (`"pin"` or `"start"`). Relative options (`ref`, `dx`,
+  `dy`) apply only to x and y; depth groups, relative depth references, and
+  `dz` are unsupported.
 
   #_note("Effective depth", [
-    During relaxation the force solver reduces the global depth scale to
-    zero, even for fixed raw depths. The final `pos` contains only x and y.
-    Depth has no effect on drawing order or crossing styles. Other layout
-    backends ignore `z`.
+    During relaxation the force solver smoothly scales the effective depth
+    down to zero, even for pinned raw depths, so the final `pos` always
+    contains only x and y. Depth never affects drawing order or crossing
+    styles, and non-force layout backends ignore `z`.
   ])
 
-  ==== Coordinate groups
+  #block(sticky: true)[
+    ==== Coordinate groups
 
-  `graph.group` constrains nodes or edge control points to share a coordinate
-  without fixing its value. Separate x and y groups can organize incoming
-  and outgoing legs into columns and align corresponding legs by row.
+    Diagrams frequently require vertices or external legs to line up
+    horizontally or vertically without hard-coding exact coordinates.
+    `graph.group` ties nodes or edge control points together on a single
+    axis while leaving the shared coordinate free for the solver to
+    optimize—suited for aligning incoming and outgoing scattering legs into
+    aligned columns and rows.
+  ]
 
   #example(```typ
-  #let leg(column, row) = graph.pos(
-    x: graph.group(column, side: if column == "in" { "-" } else { "+" }),
-    y: graph.group(row),
+  #let leg(col, row) = pos(
+    x: group(col, side:
+      if col == "in" { "-" } else { "+" }),
+    y: group(row),
   )
   #let g = build({
     for v in (<a>, <b>, <c>, <d>) { node(v) }
-    edge(<p1>, sink(<a>), pos: leg("in", "top"))
-    edge(<p2>, sink(<b>), pos: leg("in", "bottom"))
-    edge(source(<c>), <p3>, pos: leg("out", "top"))
-    edge(source(<d>), <p4>, pos: leg("out", "bottom"))
+    edge(<p1>, sink(<a>), pos: leg("in", "top"),
+      label: [$p_1$])
+    edge(<p2>, sink(<b>), pos: leg("in", "bottom"),
+      label: [$p_2$])
+    edge(source(<c>), <p3>, pos: leg("out", "top"),
+      label: [$p_3$])
+    edge(source(<d>), <p4>, pos: leg("out", "bottom"),
+      label: [$p_4$])
     edge(source(<a>), sink(<c>))
     edge(source(<b>), sink(<d>))
     edge(source(<a>), sink(<b>))
     edge(source(<c>), sink(<d>))
   })
-  #draw(layout(g, external-pull: 1))
+  #draw(layout(g, external-pull: 1, spacing: 0.5),
+    unit: 15pt, node-radius: 0.48,
+    node-label: n => str(n.name),
+    node-stroke: navy + 1pt,
+    edge-style: e => (
+      stroke: if e.ext { rgb("#087e78") + 1.2pt }
+        else { navy + 1pt },
+    ), draw-after: (g, _) => {
+      let tips = edges(g).filter(e =>
+        e.source == none or e.sink == none)
+      for e in tips {
+        let side = if e.source == none { "east" }
+          else { "west" }
+        cetz.draw.content((e.pos.x, e.pos.y),
+          e.data.label, anchor: side, padding: 0.35)
+      }
+      let (a, b) = (tips.first().pos, tips.last().pos)
+      cetz.draw.rect((a.x, a.y), (b.x, b.y),
+        stroke: (paint: rgb("#c46a10"),
+          dash: "dotted", thickness: 0.7pt))
+    })
   ```)
 
-  The sign constraint `side: "-"` restricts a group to non-positive values
-  and `side: "+"` to non-negative values. An endpoint can belong to
-  different groups on its two axes.
+  The dotted rectangle highlights the alignment: both incoming legs share
+  one x coordinate on the left (`side: "-"` restricts the group to
+  non-positive values), both outgoing legs share one on the right
+  (`side: "+"` restricts it to non-negative values), and each matching pair
+  ($p_1, p_3$ and $p_2, p_4$) shares a horizontal row.
 
-  In force and annealing layouts each group has one degree of freedom
-  along its axis. Springs and repulsion act on the group as a whole. If
-  several members specify `start`, their mean sets the initial coordinate.
+  In force and annealing layouts each group contributes a single degree of
+  freedom along its axis, so springs and repulsion act on the group as a
+  whole. When several members specify a `start` value, their mean sets the
+  group's initial position.
 
-  ==== Specifying positions in DOT
+  #block(sticky: true)[
+    ==== Specifying positions in DOT
 
-  In DOT, `pos="x,y"` sets an initial position and `pos="x,y!"` pins it.
-  Linnest extends this notation with relative references and independent
-  constraints on each axis.
+    In Graphviz DOT, `pos="x,y"` provides a starting coordinate and
+    `pos="x,y!"` pins it. Linnest extends this syntax with relative
+    references and independent per-axis pins or groups:
+  ]
 
   ```dot
   digraph {
@@ -707,17 +912,18 @@
     b -> c [id=1 pos="ref(edge:0)+1,0!"]
     c [id=2 pos="x:2!"]
     d [id=3 pos="x:2!,y:1"]
+    ext [style=invis]
     ext -> a [id=2 pos="x:@-left!,y:@edge0!"]
   }
   ```
 
-  In the per-axis form, `!` pins only the coordinate it follows. Thus
-  `x:2!,y:1` fixes x at 2 and initializes y at 1.
+  In the per-axis form, `!` pins only the coordinate it immediately
+  follows, so `x:2!,y:1` fixes x at 2 while leaving y free to relax from 1.
 
   #_note("DOT references and groups", [
-    `ref(node:0)` and `ref(edge:0)` require explicit numeric IDs. Names
-    and implicit edge order cannot serve as references. A group such as
-    `@edge0` requires the constraint marker `!`. The prefixes `@+name`
+    `ref(node:0)` and `ref(edge:0)` require explicit numeric IDs; neither
+    names nor implicit edge order can serve as references. A group such as
+    `@edge0` requires the constraint marker `!`, and the prefixes `@+name`
     and `@-name` restrict the group to one side of zero.
   ])
 
@@ -735,633 +941,645 @@
 #let drawing-concepts = [
   === Drawing
 
-  `draw` accepts a style dictionary for a uniform appearance or a callback
-  for styles that depend on individual records. Source and sink strokes can
-  vary independently of the label color.
+  Every style option on `draw` accepts either a static dictionary for a
+  uniform look or a callback that computes styles from each node or edge
+  record. Because source and sink half-edges have separate style hooks,
+  their strokes can vary independently of the edge label and its color.
 
   #example(```typ
   #let g = build({
-    node(<a>)
-    node(<b>)
-    node(<c>)
-    edge(source(<a>), sink(<b>), label: [$p$], statements: (color: "d72638"))
-    edge(source(<b>), sink(<c>), label: [$q$], statements: (color: "1b7f4c"))
+    node(<a>, pos: pos(x: 0, y: 0))
+    node(<b>, pos: pos(x: 4, y: 1.8))
+    node(<c>, pos: pos(x: 4, y: -1.8))
+    node(<d>, pos: pos(x: 8, y: 0))
+    edge(source(<a>), sink(<b>), label: [$p$],
+      statements: (color: "ae5608"))
+    edge(source(<b>), sink(<d>), label: [$p'$],
+      statements: (color: "ae5608"))
+    edge(source(<a>), sink(<c>), label: [$q$],
+      statements: (color: "6743a5"))
+    edge(source(<c>), sink(<d>), label: [$q'$],
+      statements: (color: "6743a5"))
   })
-  #let edge-label(edge) = text(fill: rgb("#" + edge.color), edge.label)
-  #let source-style(edge) = (stroke: red + 0.7pt)
-  #let sink-style(edge) = (stroke: blue + 0.7pt)
-  #draw(
-    layout(g),
-    unit: 1.4,
-    edge-label: edge-label,
-    source-style: source-style,
-    sink-style: sink-style,
-  )
+  #draw(g, unit: 16pt, node-radius: 0.45,
+    node-stroke: navy + 1pt,
+    node-label: n => str(n.name),
+    source-style: (stroke: navy + 1.2pt),
+    sink-style: (stroke: rgb("#087e78") + 1.2pt),
+    edge-label: e => text(fill: rgb(e.color), e.label),
+    edge-label-style: e => (
+      anchor: if e.eid < 2 { "south" } else { "north" },
+      padding: 0.4,
+    ))
   ```)
 
-  The drawing record combines `scope`, edge statements, source and sink
-  half-edge records, and the edge index. This makes the `color` statement
-  available to `edge-label` as `edge.color`.
-
-  CeTZ aligns the label's anchor with the position computed by layout.
-  For instance, `edge-label-style: (anchor: "south")` places the bottom
-  of the label at that point. A callback can also return the style for
-  each edge.
+  Every edge record merges `scope`, DOT statements, half-edge records, and
+  the edge index `eid`, so `edge-label` can read the `color` statement
+  directly as `e.color` while the source and sink callbacks color the
+  two halves of each edge navy and teal. CeTZ aligns each label's `anchor`
+  with its layout position, so returning `"south"` for the upper path and
+  `"north"` for the lower path keeps both pairs outside the diamond.
 
   ==== Drawing bounds and overlays
 
-  A `draw-after` callback receives the positioned graph and its bounds
-  before overlays and canvas padding. These bounds allow a frame to adapt
-  to the size of the diagram.
+  To frame a diagram or attach annotations that adapt automatically to the
+  solved layout, pass a callback to `draw-after`. Linnest calls it with
+  the positioned graph and its bounding box before applying overlays or
+  canvas padding.
 
   #example(```typ
-  #let g = parse("digraph { a -> b; b -> c; c -> a; c -> d }").first()
-  #draw(layout(g), draw-after: (g, bounds) => {
-    cetz.draw.rect(
-      (bounds.left - 0.2, bounds.bottom - 0.2),
-      (bounds.right + 0.2, bounds.top + 0.2),
-      stroke: (paint: gray, dash: "dashed"),
-      radius: 0.15,
-    )
-  })
+  #let g = parse("digraph { a -> b; a -> c; b -> d; c -> d }").first()
+  #let frame(g, bounds) = cetz.draw.rect(
+    (bounds.left - 0.4, bounds.bottom - 0.4),
+    (bounds.right + 0.4, bounds.top + 0.4),
+    stroke: (paint: rgb("#087e78"), thickness: 1pt, dash: "dashed"),
+    radius: 0.25,
+  )
+  #grid(columns: 2, gutter: 1em, align: center + horizon,
+    ..("dot", "force").map(algo => draw(layout(g, layout-algo: algo),
+      unit: 14pt, node-radius: 0.51,
+      node-label: n => str(n.name), node-stroke: navy + 1pt,
+      edge-stroke: navy + 1pt, draw-after: frame)),
+    [Ranked], [Force-directed])
   ```)
 
-  The fields `left`, `right`, `top`, `bottom`, `width`, and `height` use
-  graph units, with `top` equal to the greatest y coordinate. The bounds
-  include shapes, curves, and label boxes but exclude extra stroke thickness.
-  For an empty drawing, all six values are zero.
-
-  `draw-after` also accepts an array of CeTZ elements or `none`. Overlays
-  share the graph's `unit` and can enlarge the canvas without moving the graph.
+  The fields `left`, `right`, `top`, `bottom`, `width`, and `height` are
+  measured in graph units with `top` at the largest y coordinate. They
+  enclose all node shapes, edge curves, and label boxes (excluding extra
+  stroke thickness), and all six fields are zero for an empty drawing.
+  `draw-after` also accepts an array of CeTZ elements or `none`; overlays
+  share the graph's `unit` and may enlarge the canvas without shifting the
+  diagram.
 
   #_note("Overlay clearance", [
-    Pass the same callback to `label-avoid` and `draw-after` to reserve space
-    for cuts, seam rays, punctures, and counterterms during label and momentum
-    arrow placement. `label-avoid` also accepts an obstacle dictionary.
+    Pass the same callback to `label-avoid` and `draw-after` to reserve
+    space for cuts, seam rays, punctures, and counterterms during label and
+    momentum arrow placement. `label-avoid` also accepts an explicit
+    obstacle dictionary.
   ])
 
   For coils and waves, automatic placement of labels and momentum arrows
-  uses a default offset of `0.48 + amplitude`. Two edge style fields
-  control the search for clear positions.
+  defaults to an offset of `0.48 + amplitude`. Two additional edge-style
+  fields refine the search for uncluttered positions:
 
   - `label-arrow-avoid-edges` checks arrow shafts against neighboring edge
-    strokes. It defaults to `false`.
-  - `label-gap-tiers` lists additional offsets along the normal to try
-    before accepting an overlap. It defaults to `()`.
+    strokes (default `false`).
+  - `label-gap-tiers` lists fallback normal offsets tested before accepting
+    an overlap (default `()`).
 
   The physics edge style enables both for momentum arrows.
 
-  ==== Mark orientation
+  #block(sticky: true)[
+    ==== Mark orientation
 
-  With `mark-orientation: "edge"`, a single mark style applies to edges
-  of any orientation. Use the same layer on both halves of a paired edge.
+    In a half-edge graph, an edge can be directed forward, reversed, or left
+    undirected. Setting `mark-orientation: "edge"` lets a single mark
+    definition adapt automatically to all three cases when applied to both
+    halves of a paired edge.
+  ]
 
   #example(```typ
   #let g = build({
-    node(<a>, pos: graph.pos(x: 0, y: 0))
-    node(<b>, pos: graph.pos(x: 3, y: 0.8))
-    node(<c>, pos: graph.pos(x: 3, y: -0.8))
-    edge(source(<a>), <default>, sink(<b>), orientation: "default")
-    edge(source(<a>), <reversed>, sink(<c>), orientation: "reversed")
-    edge(source(<b>), <undirected>, sink(<c>), orientation: "undirected")
-    edge(source(<b>), <out>, pos: graph.pos(x: 4.4, y: 1.4))
+    node(<a>, pos: pos(x: 0, y: 0))
+    node(<b>, pos: pos(x: 5, y: 2))
+    node(<c>, pos: pos(x: 5, y: -2))
+    edge(source(<a>), <default>, sink(<b>),
+      orientation: "default")
+    edge(source(<a>), <reversed>, sink(<c>),
+      orientation: "reversed")
+    edge(source(<b>), <undirected>, sink(<c>),
+      orientation: "undirected")
+    edge(source(<b>), <out>, pos: pos(x: 8, y: 2))
   })
-  #let oriented-arrow = (
-    stroke: black + 0.7pt,
-    mark: (end: (symbol: ">", fill: black, anchor: "center", shorten-to: auto), scale: 0.75),
+  #let arrow = (
+    stroke: rgb("#087e78") + 1.2pt,
+    mark: (end: (symbol: ">", fill: navy,
+      anchor: "center"), scale: 0.85),
     mark-position: "center-if-dangling",
     mark-orientation: "edge",
   )
-  #draw(g, unit: 1.4, source-style: oriented-arrow, sink-style: oriented-arrow)
+  #draw(g, unit: 15pt, node-radius: 0.48,
+    node-label: n => str(n.name), node-stroke: navy + 1pt,
+    source-style: arrow, sink-style: arrow,
+    edge-label: e => str(e.edge.name),
+    edge-label-style: e => (
+      anchor: ("south", "north", "west", "west").at(e.eid),
+      padding: 0.55,
+    ))
   ```)
 
-  The default orientation places the mark on the source half. Reversing
-  the edge moves the mark to the sink half and reverses its direction.
-  Undirected edges omit the mark.
-
-  `mark-position: "center-if-dangling"` centers marks on external legs
-  and leaves marks on paired edges at the source/sink split. For a position
-  along a straight or patterned path, specify `"center"` or a ratio from
-  `0` to `1`. The signed arc length `mark-shift` displaces the mark along
-  the derived path.
+  Default edges place the arrowhead on the source half, reversed edges move
+  it onto the sink half pointing backward, and undirected edges suppress it
+  entirely. Using `mark-position: "center-if-dangling"` keeps paired-edge
+  marks at the midpoint split while centering marks on external legs; for
+  arbitrary placement along a straight or patterned path, pass `"center"`
+  or a ratio in `0..1`, optionally shifted by a signed arc length
+  `mark-shift`.
 
   #_note("Arrowheads on curved paths", [
-    An arrowhead spans a chord of the full underlying curve, or _carrier_.
-    For triangle and straight heads, the tip and the center of the base
-    lie on the curve. Other marks use their declared tip and base anchors.
-    A centered head straddles the requested arc position, so its chord
-    midpoint can lie off the curve.
+    Each arrowhead spans a chord of the underlying curve, or _carrier_. For
+    triangle and straight heads, the tip and base center lie directly on
+    the curve, while other marks use their declared tip and base anchors. A
+    centered head straddles the requested arc position, so its chord
+    midpoint can sit slightly off the curve on tight bends.
   ])
 
-  Near an endpoint the sampling interval shifts inward. On a short carrier,
-  the head compresses lengthwise while retaining its width and stroke
-  thickness. Interior marks use the unshortened curve. With shortening
-  enabled, the shaft ends at the inner contact of a filled head and at
-  the tip of a straight open head.
+  Near an endpoint the sampling window shifts inward, and on a very short
+  carrier the head compresses lengthwise while preserving its width and
+  stroke thickness. Interior marks draw over the unshortened curve; when
+  shortening is enabled, the shaft terminates at the inner contact of a
+  filled head or at the tip of a straight open head.
 ]
 
 #let domain-style-concepts = [
-  === Domain styles and templates
+  #block(sticky: true)[
+    === Domain styles and templates
 
-  A style callback can map application data to a consistent visual
-  convention across diagrams. The following example uses the edge field
-  `kind` to distinguish events from dependencies.
+    Rather than repeating stroke and arrow dictionaries on every figure, a
+    style callback can translate semantic domain data into a uniform visual
+    language across an entire document. In the pipeline below, a single
+    `kind` attribute separates triggering events from completion dependencies.
+  ]
 
   #example(```typ
   #let kinds = (
-    dependency: (stroke: rgb("#315f9f") + 0.8pt),
-    event: (
-      stroke: rgb("#a24b36") + 0.8pt,
-      mark: (end: ">"),
-      mark-position: "center",
-      mark-orientation: "edge",
-    ),
+    dependency: (stroke: (paint: navy, dash: "dashed",
+      thickness: 1pt)),
+    event: (stroke: rgb("#087e78") + 1.2pt, mark: (end: ">"),
+      mark-position: "center", mark-orientation: "edge"),
   )
-  #let edge-style(edge) = kinds.at(edge.fields.at("kind", default: "dependency"))
   #let g = build({
-    node(<queued>, label: [queued])
-    node(<running>, label: [running])
-    node(<done>, label: [done])
-    edge(source(<queued>), <starts>, sink(<running>), kind: "event", label: [starts])
-    edge(source(<running>), <needs>, sink(<done>), kind: "dependency", label: [needs])
+    for v in (<push>, <build>, <test>, <ship>) {
+      node(v, label: str(v))
+    }
+    edge(source(<push>), sink(<build>), kind: "event")
+    edge(source(<push>), sink(<test>), kind: "event")
+    edge(source(<build>), sink(<ship>), kind: "dependency")
+    edge(source(<test>), sink(<ship>), kind: "dependency")
   })
-  // Measuring labels needs the surrounding text style, hence `context`.
-  #context draw(
-    layout(
-      graph.style(g, edge-label: edge => edge.label),
-      layout-algo: "stable-layered",
-      spacing: 2,
-    ),
-    edge-style: edge-style,
-    edge-label-style: (anchor: "west", padding: 0.5),
-  )
+  #context {
+    let styled = graph.style(g, unit: 15pt,
+      node-style: (stroke: navy + 1pt),
+      edge-style: e => kinds.at(e.kind))
+    draw(layout(styled, layout-algo: "stable-layered",
+      tree-dx: 1.6, tree-dy: 1.1))
+  }
   ```)
 
-  The template defines the meaning of `"event"` and `"dependency"`.
-  Callbacks can use any node, edge, or half-edge data without changing
-  the graph's topology.
+  A `push` triggers both jobs along solid teal arrows, while `ship` waits
+  on both prerequisites along dashed navy lines. Because styling reads
+  directly from edge data, changing a relationship's `kind` updates its
+  visual role without touching the topology.
 
   ==== A style for Feynman diagrams
 
-  The Feynman template uses the `particle` field to select a propagator
-  style and the `momentum` field to typeset the momentum label.
+  Linnest's physics template maps a `particle` field to propagator curves
+  (fermions, wavy photons, coiled gluons, or dashed scalars) and turns a
+  `momentum` field into a parallel momentum arrow with an automatically
+  placed label.
 
   #_note("Feynman template imports", [
-    The Typst Universe bundle excludes the example styles. Copy
+    The Typst Universe bundle excludes the example templates. Copy
     `crates/linnest/typst/examples/map-style.typ` from the GammaLoop
-    repository into the document directory and import `"map-style.typ"`.
-    The manual uses `"../examples/map-style.typ"` relative to `docs/`.
+    repository next to your document and import `"map-style.typ"`. This
+    manual imports `"../examples/map-style.typ"` relative to `docs/`.
   ])
+
+  In the vertex correction below, a fermion enters with momentum $p$ and
+  leaves with $q$, while a wavy photon carrying $k$ bridges vertices `a`
+  and `c` across the emission of an external photon with momentum $p - q$
+  at `b`.
 
   #example(```typ
   #import "../examples/map-style.typ" as feynman
   #let g = build({
-    node(<a>)
-    node(<b>)
-    edge(<e-in>, sink(<a>), momentum: [$p$])
-    edge(source(<a>), <photon>, sink(<b>), particle: "a", momentum: [$k$])
-    edge(source(<a>), <electron>, sink(<b>), momentum: [$p - k$])
-    edge(source(<b>), <e-out>, momentum: [$p$])
+    for v in (<a>, <b>, <c>) { node(v) }
+    edge(<in>, sink(<a>), momentum: [$p$])
+    edge(source(<a>), sink(<b>), momentum: [$p - k$])
+    edge(source(<b>), sink(<c>), momentum: [$q - k$])
+    edge(source(<a>), sink(<c>), particle: "a", momentum: [$k$])
+    edge(source(<b>), <photon>, particle: "a",
+      momentum: [$p - q$])
+    edge(source(<c>), <out>, momentum: [$q$])
   })
   #context {
     let styled = graph.style(g, ..feynman.graph-style(
-      unit: 1.35, line-width: 0.7pt, node-radius: 0.2,
-      momentum-line-width: 0.4pt,
+      unit: 13pt, line-width: 1pt, node-radius: 0.54,
+      momentum-line-width: 0.6pt,
     ))
-    draw(layout(styled, layout-algo: "impred"), ..feynman.draw-style)
+    draw(layout(styled, layout-algo: "impred", spacing: 1.35),
+      node-label: n => text(white, str(n.name)),
+      ..feynman.draw-style, padding: 0.25)
   }
   ```)
 
-  `feynman.graph-style` configures measurements before layout, including
-  the line widths. The resulting graph retains this configuration for
-  `draw`. The dictionary `feynman.draw-style` supplies drawing callbacks
-  and defaults.
+  Calling `feynman.graph-style(...)` records measurements and stroke widths
+  on the graph before layout so that `draw` can reuse them alongside
+  `..feynman.draw-style`. Because `feynman.graph-style` is a function, the
+  parentheses are required even when accepting all defaults:
 
-  For the default configuration, spread `..feynman.graph-style()` into
-  `graph.style`. The parentheses are required because `feynman.graph-style`
-  is now a function.
-
-  - `unit: 1.35` sets one graph unit to `1.35em` in the current text style.
-    An absolute length such as `10pt` is also valid.
-  - `node-radius: 0.08` gives the visible radius in graph units.
-  - `line-width: 0.5pt` sets the thickness of ordinary particle lines.
-  - `node-line-width: auto` uses `line-width` for the node outline.
+  - `unit: 1.35` sets one graph unit to `1.35em` in the current text style
+    (an absolute length such as `13pt` also works).
+  - `node-radius: 0.08` sets the visible vertex radius in graph units.
+  - `line-width: 0.5pt` sets the stroke thickness of ordinary particle lines.
+  - `node-line-width: auto` matches `line-width` for vertex outlines.
   - `massive-line-width: auto` uses `2 * line-width` for scalars and ghosts.
-  - `fermion-arrow-line-width: auto` uses `0.4 * line-width` for the outline
-    of a fermion arrowhead.
-  - `momentum-line-width: auto` uses `0.8 * line-width` for both the momentum
-    shaft and its arrowhead.
+  - `fermion-arrow-line-width: auto` uses `0.4 * line-width` for the
+    fermion arrowhead outline.
+  - `momentum-line-width: auto` uses `0.8 * line-width` for both the
+    momentum shaft and its arrowhead.
 
-  Widths are Typst lengths independent of the graph unit and node radius.
-  The defaults give `0.5pt` node and ordinary edge strokes, `1pt` scalar
-  and ghost strokes, `0.2pt` fermion arrowheads, and `0.4pt` momentum strokes.
-
-  Each configuration stores its resolved `node-style`, `fermion`, `particles`,
-  `momentum-stroke`, and `momentum-mark` presets in `scope.feynman`. Direct
-  calls to `feynman.node-style` and `feynman.edge-style` without a scope
-  use the original defaults.
-
-  The pairs `"a"` and `"photon"`, `"g"` and `"gluon"`, and `"scalar"` and
-  `"ghG"` select the photon, gluon, and scalar presets, respectively.
-  All other names select the fermion preset. Hidden nodes have zero
-  radius and no fill or stroke.
+  Stroke widths are physical Typst lengths independent of `unit` and
+  `node-radius`, producing `0.5pt` ordinary strokes, `1pt` scalar/ghost
+  strokes, `0.2pt` fermion arrowheads, and `0.4pt` momentum strokes by
+  default. Each configuration stores its resolved presets (`node-style`,
+  `fermion`, `particles`, `momentum-stroke`, and `momentum-mark`) under
+  `scope.feynman`, while bare calls to `feynman.node-style` or
+  `feynman.edge-style` fall back to the defaults. Particle names `"a"` /
+  `"photon"`, `"g"` / `"gluon"`, and `"scalar"` / `"ghG"` select photon,
+  gluon, and scalar styles; all other names default to fermions, and hidden
+  nodes take zero radius with no fill or stroke.
 
   ==== Momentum annotations
 
-  The `momentum` helper overrides arrow and label placement on individual
-  edges. Unspecified fields retain their inherited values.
+  The `momentum` helper fine-tunes arrow and label geometry on individual
+  edges while inheriting every unspecified field. You can also toggle
+  `show-momentum: false` on an edge—or patch it after layout with
+  `graph.map`—to hide an annotation without disturbing the solved geometry,
+  since hidden labels still participate in layout.
 
   #example(```typ
   #import "../examples/map-style.typ" as feynman: momentum
   #let g = build({
-    node(<a>)
-    node(<b>)
+    for v in (<a>, <b>, <c>) { node(v) }
     edge(<in>, sink(<a>), momentum: [$p$])
-    edge(source(<a>), <gluon>, sink(<b>), particle: "g", momentum: [$k$],
-      ..momentum(offset: 0.45, length: 1.0, shift: 0.2, label: (gap: 0.2, slide: true)))
-    edge(source(<a>), <quark>, sink(<b>), momentum: [$p - k$], ..momentum(side: "right"))
-    edge(source(<b>), <out>, momentum: [$p$], show-momentum: false)
+    edge(source(<a>), sink(<b>), momentum: [$p - k$], ..momentum(side: "right"))
+    edge(source(<b>), sink(<c>), momentum: [$q - k$])
+    edge(source(<a>), sink(<c>), particle: "g", momentum: [$k$],
+      ..momentum(offset: 0.5, length: 1.2, label: (gap: 0.2)))
+    edge(source(<b>), particle: "a", momentum: [$p - q$])
+    edge(source(<c>), <out>, momentum: [$q$])
   })
-  #context draw(
-    layout(graph.style(g, ..feynman.graph-style()), layout-algo: "impred"),
-    ..feynman.draw-style,
-  )
+  #context {
+    let placed = layout(graph.style(g, ..feynman.graph-style(
+      unit: 13pt, line-width: 1pt, node-radius: 0.54, momentum-line-width: 0.6pt,
+    )),
+      layout-algo: "impred", spacing: 1.35)
+    let panel(g) = draw(g, node-label: n => text(white, str(n.name)),
+      ..feynman.draw-style, padding: 0.25)
+    let quiet = graph.map(placed, edge: (out: (show-momentum: false)))
+    grid(columns: 2, align: center + horizon, gutter: 1em,
+      panel(placed), panel(quiet),
+      [All momenta], [Hide the outgoing $q$])
+  }
   ```)
 
-  Setting `show-momentum: false` on an edge or in a `graph.map` edge patch
-  hides the momentum arrow and label. The propagator, fermion arrow, and
-  momentum data remain intact. Hidden labels still participate in layout,
-  so changing visibility preserves the solved geometry.
-
   #_note("Selective momentum labels", [
-    `show-momentum` defaults to `true`. To label only selected edges, pass
-    `default-edge-data: (show-momentum: false)` to `graph.build` and set
-    `show-momentum: true` on those edges. Cut fragments inherit this flag.
-    The flag belongs to the edge data. The `edge-style` callback in
-    `feynman.draw-style` no longer takes a `show-momentum` argument.
+    `show-momentum` defaults to `true`. To annotate only a few edges, set
+    `default-edge-data: (show-momentum: false)` on `graph.build` and enable
+    `show-momentum: true` on those edges. Cut fragments inherit the flag as
+    part of their edge data, and `feynman.draw-style`'s `edge-style`
+    callback no longer accepts a `show-momentum` parameter.
   ])
 
-  By default the shared physics renderer uses `momentum-arrow-offset: 0.35`,
-  `momentum-arrow-length: 1.4`, and `momentum-arrow-ratio: 0.5`. On a short
-  edge the arrow can therefore occupy at most half the arc length of the
-  offset curve. Set the ratio to `none` to request an absolute length
-  without that fractional cap.
+  By default the shared physics style uses `momentum-arrow-offset: 0.35`,
+  `momentum-arrow-length: 1.4`, and `momentum-arrow-ratio: 0.5`, capping
+  arrows on short edges at half the offset curve's arc length (pass
+  `ratio: none` for an uncapped absolute length). During label annealing,
+  each arrow and its text slide together along the carrier; the solver can
+  flip an automatic side or adjust neighboring annotations simultaneously,
+  subject to keeping the entire arrow on the carrier:
 
-  During label annealing, the arrow and text slide together along the
-  edge at a fixed offset and relative arc shift. The solver can switch
-  an automatic side or move neighboring annotations together. The arrow
-  must fit entirely on the carrier, which limits its displacement.
+  - Set `side: "left"` or `"right"` to fix the side while still allowing
+    the pair to slide.
+  - Set `label: (slide: false)` or specify an explicit label anchor to pin
+    both positions.
+  - Set `momentum-label-shift` independently of `momentum-arrow-shift` to
+    offset text relative to its arrow; unless `momentum-label-slide: false`
+    pins them, the search adds the same displacement to both.
 
-  - Choose `side: "left"` or `"right"` to fix the side and still allow sliding.
-  - Use `label: (slide: false)` or an explicit label anchor to pin the
-    requested positions.
-  - To move the label relative to its arrow, give `momentum-label-shift` a
-    value of its own. It defaults to `momentum-arrow-shift`. The search adds
-    the same displacement to both, unless `momentum-label-slide: false`
-    pins them.
-
-  Importing `momentum as mom` from `examples/map-style.typ` provides a
-  short form. For example, `mom(side: "right", length: .7, shift: -.4,
-  label: (gap: .2, shift: -.75, anchor: "south-west"))` expands to
-  `momentum-arrow-*` and `momentum-label-*` fields.
-
-  The arrow options are `side`, `offset`, `length`, `ratio`, and `shift`.
-  The `label` dictionary accepts `gap`, `shift`, `anchor`, `slide`, and `side`.
-  A patch such as `mom(label: (gap: .2))` changes only the label gap.
-  Merge it into a dictionary or spread it into `edge(..)`. Placement is
-  independent of stroke width.
+  Importing `momentum as mom` from `examples/map-style.typ` offers a
+  concise shorthand—for example,
+  `mom(side: "right", length: .7, shift: -.4, label: (gap: .2, shift: -.75, anchor: "south-west"))`
+  expands directly into the corresponding `momentum-arrow-*` and
+  `momentum-label-*` fields. Arrow options are `side`, `offset`, `length`,
+  `ratio`, and `shift`, while the nested `label` dictionary accepts `gap`,
+  `shift`, `anchor`, `slide`, and `side`. Partial patches such as
+  `mom(label: (gap: .2))` merge cleanly into `edge(..)` and compute
+  placement independently of stroke width.
 
   ==== Labels at free ends
 
-  For a dangling edge without a stored `label-pos`, Linnest measures the
-  label box with its anchor, padding, and rotation. It moves the box along
-  the outward tangent until the nearest projection clears the rendered
-  endpoint by `external-label-gap` (default `0.25` canvas units).
-
-  The gap must be non-negative. At zero the box still lies outside the
-  endpoint. Explicit positions, layout-generated positions, and labels
-  attached to paths take precedence.
-
-  The same rule applies to Python graphs, Feynman diagrams, and process
-  schematics. The native SVG renderer for these Python displays uses
-  the default clearance and rejects a custom `external-label-gap`.
+  On a dangling edge without an explicit `label-pos`, Linnest measures the
+  label box (accounting for anchor, padding, and rotation) and slides it
+  along the outward tangent until its nearest edge clears the rendered tip
+  by `external-label-gap` (default `0.25` canvas units). The gap must be
+  non-negative, and even at `0` the box remains outside the endpoint;
+  explicit positions, layout-generated coordinates, and path-attached
+  labels always take precedence. Python graphs, Feynman diagrams, and
+  process schematics follow the same rule, though the native SVG renderer
+  for Python displays uses the default clearance and rejects custom
+  `external-label-gap` values.
 
   ==== Multiple strokes on one edge
 
-  A style callback can return an array of dictionaries to draw several
-  layers on a single edge, in array order. Set `edge-offset` on `draw`
-  or `offset` in a `source-style` or `sink-style` dictionary to fit a
-  parallel path.
+  When an edge needs more than a single curve—such as a momentum arrow, a
+  highlight band, or a double-line propagator—an edge-style callback can
+  return an array of style dictionaries drawn in order. Setting `offset`
+  on a layer (or `edge-offset` globally on `draw`) builds a parallel
+  carrier along the bend.
 
   #example(```typ
   #let g = build({
-    node(<a>, pos: graph.pos(x: 0, y: 0))
-    node(<b>, pos: graph.pos(x: 4, y: 0))
-    edge(source(<a>), <ab>, sink(<b>), pos: graph.pos(x: 2, y: 0.6))
+    node(<a>, pos: pos(x: 0, y: 0))
+    node(<b>, pos: pos(x: 6, y: 0))
+    node(<c>, pos: pos(x: 3, y: -1.6))
+    edge(source(<a>), <ab>, sink(<b>), pos: pos(x: 3, y: 1.2))
+    edge(source(<a>), sink(<c>))
+    edge(source(<c>), sink(<b>))
   })
-  #let base-style(edge) = (
-    stroke: (paint: gray, thickness: 0.7pt, cap: "round"),
+  #let base = (stroke: navy + 1pt)
+  #let active = (
+    offset: 0.35, length: 2.8, ratio: 0.5,
+    resolve-length: "min", shift: 0.3,
+    stroke: rgb("#087e78") + 1.2pt, mark: (end: ">"),
+    label: [active], label-side: "left", label-gap: 0.25,
   )
-  #let offset-style(edge) = (
-    offset: 0.18,
-    length: 1.4,
-    ratio: 0.5,
-    resolve-length: "min",
-    shift: 0.2,
-    stroke: (paint: rgb("#2f6f4e"), thickness: 1pt, cap: "round"),
-    label: [active],
-    label-side: "left",
-    label-gap: 0.12,
-  )
-  #let source-style(edge) = (base-style(edge), offset-style(edge))
-  #let sink-style(edge) = (base-style(edge), offset-style(edge) + (mark: (end: ">")))
-  #draw(g, unit: 1.4, source-style: source-style, sink-style: sink-style)
+  #draw(g, unit: 18pt, node-radius: 0.4,
+    node-label: n => str(n.name), node-stroke: navy + 1pt,
+    edge-style: e => if e.edge.name == <ab> {
+      (base, active)
+    } else { base })
   ```)
 
-  Linnest offsets the base curve before applying patterns and decorations.
-  Node outsets trim the shifted path to clear the fitted node circles.
+  On the upper arc, the navy base curve runs from `a` to `b` while the
+  shorter teal arrow rides a parallel curve shifted toward `b` by
+  `shift: 0.3`. Linnest computes the parallel offset before applying
+  patterns or marks and trims the shifted path to clear the fitted node
+  circles.
 
   #_note("Arc length on offset paths", [
-    An offset changes the arc length of a bend. Linnest measures lengths
-    and shortening distances along the offset carrier, the path on which
-    it places the decoration.
+    Offsetting a curved edge changes its arc length. Linnest measures
+    trims, shifts, and shortening distances along the offset carrier—the
+    curve that actually carries the decoration.
   ])
 
-  `edge-length` (`length` on a layer) trims the path symmetrically to a
-  fixed arc length. `edge-ratio` (`ratio`) specifies a fraction of the
-  full offset path. When both are present, `edge-resolve-length`
-  (`resolve-length`) determines the result.
+  On any layer, `length` (global `edge-length`) trims symmetrically to a
+  fixed arc length while `ratio` (global `edge-ratio`) requests a fraction
+  of the full offset path. When both are set, `resolve-length` (global
+  `edge-resolve-length`) chooses between them:
 
-  - `"min"` or `"shorter"` takes the shorter length by default.
-  - `"max"` or `"longer"` takes the longer one.
+  - `"min"` or `"shorter"` takes the shorter target (the default).
+  - `"max"` or `"longer"` takes the longer target.
   - `"length"` or `"fixed"` uses the absolute length.
-  - `"ratio"` or `"relative"` uses the fraction.
-  - `"none"` or `"full"` keeps the full path.
-  - A function receives `(offset-path-length, length, ratio)`.
+  - `"ratio"` or `"relative"` uses the fractional length.
+  - `"none"` or `"full"` retains the entire offset path.
+  - A custom function receives `(offset-path-length, length, ratio)`.
 
-  On a finite layer, `shift` moves the stroke by a signed arc length along
-  the offset path. Positive values move it toward the end, up to the
-  endpoint. Compatible source and sink layers with a centered mark share
-  one mark that moves with `shift`.
-
-  With `offset-side: "label"`, the sign of `offset` places the parallel
-  stroke on the same side as the edge label.
+  A signed `shift` slides a finite layer along its offset carrier toward
+  the end (clamped at the endpoints), and compatible source and sink layers
+  with a centered mark share a single mark that moves with `shift`. Passing
+  `offset-side: "label"` chooses the sign of `offset` automatically so the
+  parallel stroke sits on the same side as the edge label.
 
   ==== Labels attached to strokes
 
-  A layer's `label-shift` (default `0`) moves its label independently of
-  the stroke. The reference point lies at arc length
-  `clamp(path-length / 2 + label-shift, 0, path-length)` from the start
-  of the derived path.
-
-  `label-side: "left"` and `"right"` are relative to the path direction
-  at the reference point. With `auto`, the side comes from ordinary
-  edge-label layout. The attached label replaces the visible edge label.
-  The ordinary label can still supply the size for layout and side
-  selection without introducing a second collision constraint.
+  A layer's `label-shift` (default `0`) moves its attached label along the
+  derived path independently of the stroke, placing the reference point at
+  arc length `clamp(path-length / 2 + label-shift, 0, path-length)`.
+  `label-side: "left"` and `"right"` are oriented relative to the path
+  direction at that point, while `auto` inherits the side selected by
+  ordinary edge-label layout. An attached label replaces the visible edge
+  label, though the ordinary label can still inform layout sizing and side
+  selection without introducing a duplicate collision constraint.
 
   #_note("Automatic clearance and explicit anchors", [
-    With `label-style.anchor` omitted, `auto`, or `"auto"`, Linnest centers
-    the label and moves it along the normal until its measured CeTZ box
-    clears the finite path by `label-gap`. Text bounds, wrapping, padding,
-    and rotation all count.
+    When `label-style.anchor` is omitted, `auto`, or `"auto"`, Linnest
+    centers the label and pushes it outward along the normal until its
+    measured CeTZ box clears the finite path by `label-gap`, accounting for
+    text bounds, wrapping, padding, and rotation.
 
-    An explicit anchor, including `"center"`, lies at the reference point
-    plus `label-gap` along the chosen normal. This bypasses box correction
-    and can allow overlap. Both modes clamp negative gaps to zero.
+    Supplying an explicit anchor (including `"center"`) places that anchor
+    directly at `label-gap` along the chosen normal, bypassing box
+    correction and potentially allowing overlap. Both modes clamp negative
+    gaps to zero.
   ])
 
-  CeTZ receives the remaining `label-style` settings directly. In the
-  Feynman style, `momentum-label-anchor` accepts the same choices. The
-  default `auto` accounts for box clearance, while an explicit anchor
-  such as `"east"` fixes the point of attachment. `momentum-label-gap`
-  sets the distance in graph units.
+  Remaining `label-style` entries pass straight to CeTZ. In the Feynman
+  template, `momentum-label-anchor` follows the same rules (`auto` for
+  measured box clearance, or an explicit anchor such as `"east"`), and
+  `momentum-label-gap` sets the clearance in graph units.
 
-  Clearance calculations use an adaptive approximation of each curve.
-  Momentum text must clear both the finite arrow and its parent edge.
-  If the parent edge limits placement, the gap to the arrow can exceed
-  the requested value. Extensions beyond the endpoints do not contribute.
-
-  Collision checks treat text boxes, shafts, and arrowheads separately
-  and include fixed offset arrows as obstacles. Momentum annotations
-  use the same collision padding and debug boxes as ordinary edge labels.
-
-  For an ordinary edge, only intersections of the painted path with the
-  measured text box count as collisions. The test excludes
-  `label-collision-padding` and adds no repulsion band. Node boxes,
-  neighboring labels, and self-loop bends retain their clearances. A
-  conservative envelope accounts for stroke width. Dashes count as
-  continuous strokes, so dash phase has no effect on label placement.
+  Clearance tests approximate each curve adaptively and ensure that
+  momentum text clears both its finite arrow and its parent edge (when the
+  parent edge dominates, the gap to the arrow may exceed the nominal
+  value; extensions past the endpoints are ignored). Collision checks treat
+  text boxes, shafts, and arrowheads separately, include fixed offset
+  arrows as obstacles, and share collision padding and debug boxes with
+  ordinary edge labels. For ordinary edges, only genuine intersections
+  between the painted stroke envelope and the measured text box count as
+  collisions—excluding `label-collision-padding` and adding no repulsion
+  band—while node boxes, neighboring labels, and self-loop bends keep their
+  clearances. Dashed strokes are treated as continuous so dash phase never
+  perturbs label placement.
 
   ==== Overriding a style locally
 
-  An edge accepts a local `style: (...)` patch or a callback on the full
-  post-layout drawing record. The value `auto` delegates to the `edge-style`
-  passed to `draw`, while `none` suppresses the stroke and preserves the
-  edge in the graph.
-
-  A custom template can collect these choices in its required `render(config)`
-  export. The application that selects the template defines the schema
-  and meaning of any extra options.
+  Individual edges accept a local `style: (...)` patch or a callback over
+  the full post-layout drawing record. Setting `style: auto` delegates to
+  the `edge-style` passed to `draw`, while `style: none` suppresses
+  rendering without removing the edge from the graph. Custom templates can
+  bundle these conventions inside a `render(config)` export, whose extra
+  options are interpreted by the calling application.
 
   ==== Keeping a pattern continuous
 
-  Linnest applies a pattern to the entire continuous path before splitting
-  the stroke by color or inserting gaps. Internal segment boundaries, color
-  changes, and crossing gaps preserve the phase, endpoint taper, and coil
-  fit. Split positions use arc length along the carrier even where the
-  coil doubles back.
-
-  Source and sink styles share a decoration when both carrier and pattern
-  geometry agree. Different patterns or offsets produce independent
-  decorations. For a shared pattern with `offset-side: "label"`, one signed
-  offset applies to both halves and their marks.
+  Linnest applies waves, zigzags, and coils to the entire continuous edge
+  before splitting by half-edge color or cutting crossing gaps. Because
+  split positions are measured in arc length along the carrier—even where
+  a coil loops backward—segment joins, color changes, and gaps all preserve
+  phase, endpoint taper, and coil fit. Source and sink halves share one
+  decoration whenever their carrier and pattern geometry match (including
+  a single shared sign for `offset-side: "label"`); differing patterns or
+  offsets generate independent curves.
 
   ==== Fitting a coil to its endpoints
 
-  The gluon preset in `examples/map-style.typ` enables `pattern-natural-endpoints`.
-  This option defaults to `false` in Linnest. Turn it on for a built-in
-  `"coil"`, `"helix"`, or `"spring"` on a complete, continuous path with both
-  ends anchored.
-
-  Typst builds a fitted `kurvst.coil` dictionary from the path length and
-  pattern settings and applies it once with `kurvst.pattern`. A half-integer
-  number of periods gives full amplitude, inward endpoint phases, and exact
-  endpoints without a taper, stubs, or connectors.
+  The gluon preset in `examples/map-style.typ` turns on
+  `pattern-natural-endpoints` (which defaults to `false` in Linnest). On
+  any complete, continuous `"coil"`, `"helix"`, or `"spring"` with both
+  ends anchored, Typst constructs a fitted `kurvst.coil` dictionary for the
+  path length and applies it in one pass: a half-integer number of periods
+  maintains full amplitude with inward-facing endpoint phases and exact
+  joins, requiring no taper, stubs, or connectors.
 
   #_note("Phase and endpoint constraints", [
-    Natural endpoints override `pattern-phase`, bypass integer `pattern-fit`
-    fitting, and ignore `pattern-endpoint-slope` (`endpoint-ramp: false`).
-    On curved carriers, the coil uses local tangent and normal offsets
-    without resampling at a corrected arc distance.
+    Natural endpoints override `pattern-phase`, bypass integer `pattern-fit`,
+    and ignore `pattern-endpoint-slope` (`endpoint-ramp: false`). On curved
+    carriers, the coil applies local tangent and normal offsets without
+    resampling at a corrected arc distance.
   ])
 
-  Automatic fitting requires a built-in pattern name. Alternatively, pass
-  a fitted dictionary directly as `pattern` with matching `pattern-*`
-  settings and leave the flag off. The Kurvst manual covers fitting and
-  applying a pattern in one pass under _Path Patterns_.
-
-  To restore the gluon preset's earlier taper, set `pattern-natural-endpoints: false`.
-  The taper covers 75% of a wavelength, capped at half the path length,
-  with a squared longitudinal envelope and no straight end sections.
-  With automatic fitting disabled, the following settings control the taper
-  and phase.
+  Automatic fitting requires a built-in pattern name; alternatively, leave
+  the flag off and pass a pre-fitted dictionary directly as `pattern` with
+  matching `pattern-*` settings (see _Path Patterns_ in the Kurvst manual).
+  To restore the older tapered gluon look, set
+  `pattern-natural-endpoints: false`: the taper spans 75% of a wavelength
+  (capped at half the path length) with a squared longitudinal envelope and
+  no straight end stubs, governed by three options:
 
   - `pattern-fit: true` adjusts `pattern-wavelength` to fit the nearest
-    whole number of periods on a complete edge.
-  - `pattern-phase` sets the phase in radians. A value of `calc.pi / 2`
-    gives matching coil phases at the endpoints.
-  - `pattern-endpoint-slope` ranges from `0` to `3`. The default `0` gives
-    a tangential endpoint and `1` an angled end. The final angle also
-    depends on phase, amplitude, and wavelength. The endpoints stay fixed.
+    whole number of periods along a complete edge.
+  - `pattern-phase` sets the starting phase in radians (`calc.pi / 2`
+    matches the coil phase at both endpoints).
+  - `pattern-endpoint-slope` ranges from `0` (tangential join, the default)
+    to `3` (`1` yields an angled join); the exact exit angle also depends
+    on phase, amplitude, and wavelength, while the endpoints stay fixed.
 
   ==== Opening a gap at a crossing
 
-  A paired edge is a Kurvst path split at `edge.pos`. To open a centered
-  arc-length gap there, set `edge-split-gap` on `draw`. A source or sink
-  layer can override it with `split-gap`. Waves and coils keep their phase
-  across the hidden span. Both `edge-halves` and `to-cetz-edge-halves`
-  accept `split-gap`. If either half is too short, read the effective gap
-  from the dictionary returned by `edge-halves`.
+  Because every paired edge is a Kurvst path split at `edge.pos`, setting
+  `edge-split-gap` on `draw` (or `split-gap` on a layer) opens a centered
+  gap at the midpoint while keeping waves and coils in phase across the
+  break. Both `edge-halves` and `to-cetz-edge-halves` accept `split-gap`,
+  and `edge-halves` reports the effective gap if either half is too short.
 
-  For crossings away from the split, `crossing-under` identifies the edge
-  that passes over the interrupted layer.
+  When two edges cross away from their midpoints, `crossing-under` names
+  the bridge edge that passes over the interrupted layer.
 
   #example(```typ
   #let g = build({
-    node(<a>, pos: graph.pos(x: 0, y: 0))
-    node(<b>, pos: graph.pos(x: 3, y: 1.5))
-    node(<c>, pos: graph.pos(x: 0, y: 1.5))
-    node(<d>, pos: graph.pos(x: 3, y: 0))
+    node(<a>, pos: pos(x: 0, y: 0))
+    node(<b>, pos: pos(x: 5, y: 2.5))
+    node(<c>, pos: pos(x: 0, y: 2.5))
+    node(<d>, pos: pos(x: 5, y: 0))
     edge(source(<a>), <bridge>, sink(<b>))
-    edge(source(<c>), <tunnel>, sink(<d>), under: <bridge>)
+    edge(source(<c>), <tunnel>, sink(<d>))
   })
-  #let line = (stroke: black + 0.8pt)
-  #let coil = line + (pattern: "coil", pattern-amplitude: 0.14, pattern-wavelength: 0.4)
-  #let crossed-style(edge) = {
-    let under = edge.at("under", default: none)
-    if under == none { line } else { coil + (crossing-under: under, crossing-gap: 0.55) }
-  }
-  #draw(g, unit: 1.4, edge-style: crossed-style)
+  #let panel(gap) = draw(g, unit: 18pt, node-radius: 0.4,
+    node-label: n => str(n.name), node-stroke: navy + 1pt,
+    edge-style: e => if e.edge.name == <bridge> { (stroke: navy + 1.2pt) }
+      else { (stroke: rgb("#087e78") + 1pt, pattern: "coil",
+        pattern-amplitude: 0.15, pattern-wavelength: 0.45,
+        crossing-under: <bridge>, crossing-gap: gap) })
+  #grid(columns: 2, align: center, gutter: 1em,
+    panel(0), panel(0.9), [No gap], [Coil passes underneath])
   ```)
 
-  Kurvst finds proper intersections of the carriers and removes the
-  corresponding intervals from the finished decoration. This preserves
-  the coil phase across each gap. A mark appears once on the uncut carrier.
-
-  `crossing-under` accepts an edge name such as `<bridge>` or a numeric
-  edge ID, independently of edge order. The default `crossing-gap` is
-  `0.55`. The interrupted layer may be dangling or paired. For paired
-  layers, both halves must share the carrier, pattern geometry, target,
-  and gap. Their paints may differ.
+  Kurvst locates each transverse intersection of the carriers and removes
+  the corresponding arc-length interval from the finished decoration,
+  keeping the coil phase uninterrupted across the gap while placing any
+  edge mark once on the uncut carrier. `crossing-under` accepts either an
+  edge label such as `<bridge>` or a numeric edge ID regardless of draw
+  order, with a default `crossing-gap` of `0.55`. Both dangling and paired
+  layers are supported; on a paired edge, the two halves may use different
+  paints as long as they share the carrier, pattern geometry, target, and
+  gap.
 
   #_note("Crossing requirements", [
-    A shared endpoint alone creates no gap. A self-reference, unknown
-    target, or invisible target raises an error. A layer with a crossing
-    gap cannot participate in a subgraph underlay.
+    A shared vertex alone never creates a gap. Self-references, unknown
+    targets, or invisible targets raise an error, and a layer with a
+    crossing gap cannot participate in a subgraph underlay.
   ])
 
   ==== Endpoint tangents
 
-  `edge-dangling-tangent` sets the tangent at the free end of an external
-  leg to `"horizontal"` or `"vertical"` without disabling `bend`.
-  The layer override is `dangling-tangent`. The default `auto` preserves
-  the usual bent route.
+  External legs follow a bent route by default (`edge-dangling-tangent: auto`),
+  but setting `edge-dangling-tangent` (or a layer's `dangling-tangent`) to
+  `"horizontal"` or `"vertical"` aligns the free tip cleanly with the axes
+  without disabling `bend`. Only dangling edges use `bend`; paired edges
+  follow a Hobby curve through source, `edge.pos`, and sink controlled by
+  `edge-omega`, with optional exit directions via `source-anchor` and
+  `sink-anchor` in `edge-style` and handle lengths via
+  `anchor-control-distance` (overridable per half in `source-style` and
+  `sink-style`, or `auto`).
 
-  Only dangling edges use `bend`. A paired edge follows its source node,
-  `edge.pos`, and sink node, with `edge-omega` controlling the Hobby curve.
-  For anchored ends choose the tangent directions with `source-anchor` and
-  `sink-anchor` in `edge-style`.
-
-  `anchor-control-distance` sets the constrained handle length in graph
-  units without moving the endpoint. A value in `edge-style` supplies the
-  default for both ends. Overrides in `source-style` and `sink-style`
-  apply independently, as does `auto`.
-
-  Tangent constraints and gaps are independent. In particular, a layer
-  can override a global `edge-split-gap` with `split-gap: 0`.
+  Tangent constraints and midpoint gaps act independently, so an individual
+  branch can suppress a global `edge-split-gap` with `split-gap: 0`.
 
   #example(```typ
   #let g = build({
-    node(<a>, pos: graph.pos(x: 0, y: 0))
-    node(<b>, pos: graph.pos(x: 3, y: 0))
-    edge(source(<a>), <wave>, sink(<b>), pos: graph.pos(x: 1.5, y: 0.7))
-    edge(source(<a>), <whole>, sink(<b>), pos: graph.pos(x: 1.5, y: -0.7), gap: 0)
-    edge(source(<b>), <leg>, pos: graph.pos(x: 4.4, y: 0.8))
+    node(<a>, pos: pos(x: 0, y: 0))
+    node(<b>, pos: pos(x: 4, y: 1.3))
+    node(<c>, pos: pos(x: 4, y: -1.3))
+    edge(source(<a>), <wave>, sink(<b>))
+    edge(source(<a>), <whole>, sink(<c>), gap: 0)
+    edge(source(<b>), pos: pos(x: 7, y: 0.6), bend: 0.6)
+    edge(source(<c>), pos: pos(x: 7, y: -0.6), bend: -0.6)
   })
-  #let wave = (stroke: black + 0.8pt, pattern: "wave", pattern-amplitude: 0.12, pattern-wavelength: 0.45)
-  #let half(edge) = if "gap" in edge { (stroke: black + 0.8pt, split-gap: edge.gap) } else { wave }
-  #draw(
-    g,
-    unit: 1.4,
-    edge-split-gap: 0.35,
-    edge-dangling-tangent: "horizontal",
-    source-style: half,
-    sink-style: half,
-  )
-  ```)
-
-  ==== Sharing defaults across a graph
-
-  `default-source-data` and `default-sink-data` provide separate defaults
-  for each side. A local `style` field overrides the default only at the
-  corresponding endpoint.
-
-  #example(```typ
-  #let g = build(
-    {
-      node(<a>)
-      node(<c>)
-      edge(source(<a>), <a-c>, sink(<c>), label: [a-c], kind: "highlight")
-      edge(source(<c>), <c-a>, sink(<a>, style: (stroke: green + 0.8pt)))
-    },
-    name: "demo",
-    default-source-data: (style: (stroke: red + 0.8pt)),
-    default-sink-data: (style: (stroke: blue + 0.8pt)),
-  )
-  #let endpoint-style(edge, side) = {
-    let endpoint = edge.at(side + "-half-edge", default: none)
-    if endpoint == none { return (:) }
-    endpoint.data.at("style", default: (:))
+  #let half(e) = if e.ext or "gap" in e {
+    (stroke: navy + 1.2pt, split-gap: e.at("gap", default: 0))
+  } else {
+    (stroke: rgb("#087e78") + 1pt, pattern: "wave",
+      pattern-amplitude: 0.13, pattern-wavelength: 0.5)
   }
-  #draw(
-    layout(g),
-    unit: 1.4,
-    source-style: edge => endpoint-style(edge, "source"),
-    sink-style: edge => endpoint-style(edge, "sink"),
-  )
+  #let panel(tangent) = draw(g, unit: 16pt, node-radius: 0.45,
+    node-label: n => str(n.name),
+    node-stroke: navy + 1pt, edge-split-gap: 0.6, edge-dangling-tangent: tangent,
+    source-style: half, sink-style: half)
+  #grid(columns: 2, align: center, gutter: 1em,
+    panel(auto), panel("horizontal"), [Free tangent], [Horizontal tangent])
   ```)
 
-  The same precedence applies to node and edge data. `graph.map` and
-  `graph.eval-fields` can update these values after construction.
+  Comparing the two forks isolates the effect: only the approach of the
+  right-hand legs changes, while the upper wavy branch keeps its midpoint
+  gap and the lower branch closes it with `gap: 0`.
 
-  DOT export preserves graph, node, and edge statements. Native Typst
-  values, including the result of evaluating a label expression, remain
-  in the Typst graph.
+  #block(sticky: true)[
+    ==== Sharing defaults across a graph
+
+    Setting `default-source-data` and `default-sink-data` styles all sources
+    and sinks consistently across a graph while allowing exceptional
+    endpoints to be overridden locally.
+  ]
 
   #example(```typ
-  #let g = build(
-    node(<a>),
-    node(<b>),
-    edge(
-      source(<a>, compass: "e"),
-      <ab>,
-      sink(<b>, compass: "w"),
-      statements: (color: "0055ff", label: "ab"),
-    ),
-    name: "demo",
-    statements: (full_num: "x + y"),
-    default-node-statements: (shape: "circle"),
-    default-edge-statements: (color: "000000", display-label: "$#label$"),
-  )
-  #let g = graph.eval-fields(g, eval-edge-fields: ("display-label",))
-  #draw(
-    layout(g),
-    unit: 1.4,
-    edge-label: edge => text(fill: rgb("#" + edge.color), edge.display-label),
-  )
-  #raw(dot(g), lang: "dot", block: true)
+  #let g = build({
+    node(<a>, pos: pos(x: 0, y: 0))
+    node(<b>, pos: pos(x: 5, y: 1.6))
+    node(<c>, pos: pos(x: 5, y: 0))
+    node(<d>, pos: pos(x: 5, y: -1.6))
+    edge(source(<a>), sink(<b>))
+    edge(source(<a>),
+      sink(<c>, style: (stroke: rgb("#c46a10") + 1.2pt)))
+    edge(source(<a>), sink(<d>))
+  }, default-source-data: (style: (stroke: navy + 1.2pt)),
+     default-sink-data: (
+       style: (stroke: rgb("#087e78") + 1.2pt)))
+  #draw(g, unit: 20pt, node-radius: 0.36,
+    node-stroke: navy + 1pt, node-label: n => str(n.name))
   ```)
+
+  All three branches inherit navy on their source half and teal on their
+  sink half, except for the sink at `c`, whose local `style` turns it
+  amber. The same precedence applies to node and edge data, and both
+  `graph.map` and `graph.eval-fields` can update these entries after
+  construction.
+
+  When exporting with `dot(g)`, graph, node, and edge statements survive
+  the round trip verbatim, whereas native Typst content—such as math labels
+  or evaluated fields—lives only in the Typst graph and falls back to the
+  underlying DOT statement strings upon re-import.
+
+  #example(```typ
+  #let g = build({
+    for v in (<a>, <b>, <c>) { node(v) }
+    edge(source(<a>), sink(<b>), statements: (label: "p"), label: [$p^2$])
+    edge(source(<a>), sink(<c>), statements: (label: "q"), label: [$q^2$])
+  }, name: "fork", default-edge-statements: (color: "087e78"))
+  #let copy = parse(dot(g)).first()
+  #let panel(g) = draw(layout(g, layout-algo: "dot", tree-dx: 2.4, tree-dy: 1.8),
+    unit: 16pt, node-radius: 0.45,
+    node-label: n => str(n.name), node-stroke: navy + 1pt,
+    edge-style: e => (stroke: rgb(e.color) + 1.2pt),
+    edge-label: e => box(fill: white, inset: 2.5pt, e.label))
+  #grid(columns: 2, align: center, gutter: 1em,
+    panel(g), panel(copy), [Native labels], [After DOT export and import])
+  ```)
+
+  Here the teal strokes persist across `dot(g)` and `parse` because `color`
+  is a DOT statement, while the superscripted Typst labels $p^2$ and $q^2$
+  revert to the plain DOT strings `"p"` and `"q"`.
 ]
 
 #let _selection-panel(g, s) = draw(g,
@@ -1373,56 +1591,55 @@
 #let graph-query-concepts = [
   === Graph queries
 
-  `edges(g, subgraph: sg)` returns an edge if either half belongs to `sg`.
-  Its record includes both available endpoints. `nodes(g, subgraph: sg)`
-  returns the nodes incident to selected half-edges.
-
-  Both queries return names as Typst labels when present. Filtering
-  preserves the graph's topology. Use `graph.info(g)` for graph metadata.
+  Filtering a graph by a subgraph preserves its full topology while
+  narrowing what you inspect: `edges(g, subgraph: sg)` includes every
+  edge with at least one half in `sg` (keeping both available endpoint
+  records), and `nodes(g, subgraph: sg)` returns the vertices incident to
+  those selected half-edges. Both queries report names as Typst labels when
+  present, while `graph.info(g)` returns graph-level metadata.
 
   ==== Cut origins and boundaries
 
-  After `graph.cut`, each node, edge, and half-edge has an `origin` relative
-  to the immediate input. Boundary nodes and dangling cut edges also have
-  a `boundary` record. `graph.boundaries(view)` returns the endpoints with
-  their current positions, including any changes made by layout.
+  After `graph.cut`, every node, edge, and half-edge carries an `origin`
+  pointing back to the immediate input graph, and boundary nodes or
+  dangling cut edges also carry a `boundary` record. Calling
+  `graph.boundaries(view)` returns every boundary endpoint along with its
+  current coordinates, reflecting any subsequent layout pass.
 
   #_note("Auxiliary nodes", [
-    `graph.nodes(view)` includes auxiliary nodes. Filter the result by
-    `node.boundary == none` to count only the original nodes.
+    `graph.nodes(view)` includes auxiliary boundary nodes. Filter by
+    `node.boundary == none` when counting or iterating over only the
+    original vertices.
   ])
 
   ==== Joining two graphs
 
-  `graph.join(left, right, key: "statement")` pairs dangling half-edges
-  with opposite flows and matching keys. Valid keys are `"statement"`,
-  `"compass"`, `"port-label"`, and `"id"`. Use `graph.join-edges` to
-  match a statement on the whole edge.
-
-  Matches must be unique within each input. Node and edge names must be
-  distinct across the two graphs. Unmatched half-edges remain open.
-
-  The join preserves graph, node, edge, and endpoint data. When merging
-  dictionaries, values from the left take precedence over conflicting
-  values from the right. The left graph supplies the name and layout
-  configuration.
+  `graph.join(left, right, key: "statement")` glues two graphs together by
+  pairing dangling half-edges that have opposite flows and matching keys
+  (any of `"statement"`, `"compass"`, `"port-label"`, or `"id"`); use
+  `graph.join-edges` to match a statement attached to the whole edge
+  instead. Matches must be unique within each input and node/edge names
+  must not collide across the two graphs, while unmatched half-edges stay
+  open. All graph, node, edge, and endpoint data survive the join, with
+  values from `left` winning on dictionary key conflicts and supplying the
+  resulting name and layout configuration.
 
   ==== Finding cycles and forests
 
-  `graph.cycles(g)` returns a cycle basis and `graph.forests(g)` returns
-  spanning forests. Both return arrays of subgraph dictionaries bound
-  to the graph's topology. Each element can be passed directly to queries,
-  `subgraph` functions, `layout`, or `draw`.
+  Topological queries return ready-to-use subgraph objects bound to the
+  graph's structure: `graph.cycles(g)` produces a cycle basis and
+  `graph.forests(g)` enumerates spanning forests. Pass any element directly
+  to queries, `subgraph` helpers, `layout`, or `draw`.
 
-  #context if target() == "paged" {
+  #{
     let g = _prelude.samples.diamond
     let loops = _prelude.cycles(g)
     let tree = _prelude.forests(g).first()
     figure(
-      _prelude.samples.compare((..loops, tree), _selection-panel.with(g),
-        captions: ("First cycle", "Second cycle", "Spanning tree")),
+      _output(_prelude.samples.compare((..loops, tree), _selection-panel.with(g),
+        captions: ("First cycle", "Second cycle", "Spanning tree"))),
       caption: [A cycle basis and a spanning tree of the same graph.
-        The tree connects all vertices without a cycle.],
+        The tree connects every vertex without closing a loop.],
     )
   }
 ]
@@ -1430,111 +1647,115 @@
 #let layout-concepts = [
   === Default diagram layout
 
-  In Typst, `layout(g)` defaults to `"force"`. Python diagrams, the shared
-  Feynman renderer, and `just draw` default to `"impred"`. To use the same
-  algorithm in Typst, specify `layout-algo: "impred"`.
+  In Typst, `layout(g)` defaults to the general-purpose `"force"` solver,
+  whereas Python diagrams, the shared Feynman renderer, and `just draw`
+  default to `"impred"`. Passing `layout-algo: "impred"` gives the same
+  planarization-first pipeline inside Typst: `linnest.wasm` first builds an
+  EC-constrained planar embedding and then runs constrained ImPrEd
+  relaxation to refine spacing without breaking crossings, pins, or
+  coordinate groups.
+
+  When two vertices are joined by multiple parallel propagators, naive
+  attraction pulls them artificially close together. ImPrEd scales the
+  attraction on each parallel internal edge by $m^(-b)$, where $m$ is the
+  multiplicity and $b$ is `impred-parallel-balance` (default `1`, so a
+  doubled edge shares the pull equally; `0` disables the balance).
 
   #example(```typ
-  // A two-loop self-energy with a doubled propagator between b and d.
   #let g = build({
-    for v in (<a>, <b>, <c>, <d>) { node(v) }
-    edge(<p-in>, sink(<a>))
+    for v in (<a>, <b>, <c>, <d>) { node(v, label: str(v)) }
+    edge(<in>, sink(<a>))
     edge(source(<a>), sink(<b>))
     edge(source(<a>), sink(<c>))
     edge(source(<b>), sink(<c>))
-    edge(source(<b>), sink(<d>))
-    edge(source(<b>), sink(<d>))
+    for i in range(2) { edge(source(<b>), sink(<d>), parallel: true) }
     edge(source(<c>), sink(<d>))
-    edge(source(<d>), <p-out>)
+    edge(source(<d>), <out>)
   })
-  #let g = layout(g,
-    layout-algo: "impred",
-    impred-parallel-balance: 1,
-    impred-pull: 0.45,
-  )
-  #draw(g)
+  #let panel(balance) = draw(layout(g, layout-algo: "impred",
+    impred-parallel-balance: balance, impred-pull: 0.45),
+    unit: 14pt, node-radius: 0.51,
+    node-stroke: navy + 1pt, edge-style: e => (
+      stroke: if "parallel" in e { rgb("#087e78") + 1.2pt } else { navy + 1pt },
+    ))
+  #grid(columns: 2, align: center + horizon, gutter: 1em,
+    panel(0), panel(1), [Full pull ($2 times 1$)], [Shared pull ($2 times 1/2$)])
   ```)
-
-  ImPrEd divides the attraction on each parallel internal edge by the
-  multiplicity raised to `impred-parallel-balance`. With the default
-  exponent `1`, the two propagators between `b` and `d` each contribute
-  half the usual attraction. Setting the exponent to `0` disables the
-  correction.
-
-  The bundled `linnest.wasm` plugin first computes an initial drawing by
-  EC-constrained planarization. Constrained ImPrEd relaxation then improves
-  spacing while preserving crossings, pins, and coordinate groups.
 
   ==== External ordering and crossings
 
-  The initial drawing places incoming and outgoing legs in separate groups
-  on the outer face. This ordering can force a crossing even in a planar
-  graph, as in the box below with incoming legs at opposite corners.
+  During planarization, ImPrEd groups incoming legs on one side of the
+  outer face and outgoing legs on the opposite side. Even when the internal
+  graph is planar, grouping mixed flows can force a crossing whenever
+  incoming legs attach at non-adjacent corners of the box.
 
   #example(```typ
-  #let g = build({
-    for v in (<a>, <b>, <c>, <d>) { node(v) }
-    edge(<p1>, sink(<a>))
-    edge(<p2>, sink(<d>))
-    edge(source(<b>), <p3>)
-    edge(source(<c>), <p4>)
+  #let box-graph(inputs) = build({
+    for v in (<a>, <b>, <c>, <d>) {
+      node(v, label: str(v))
+      if v in inputs { edge(sink(v), ink: rgb("#087e78")) }
+      else { edge(source(v), ink: rgb("#c46a10")) }
+    }
     edge(source(<a>), sink(<b>))
     edge(source(<b>), sink(<d>))
     edge(source(<d>), sink(<c>))
     edge(source(<c>), sink(<a>))
   })
-  #draw(layout(g, layout-algo: "impred"))
+  #let panel(inputs) = draw(layout(box-graph(inputs), layout-algo: "impred"),
+    unit: 14pt, node-radius: 0.51,
+    node-stroke: navy + 1pt, edge-style: e => if e.ext {
+      (stroke: e.ink + 1.2pt, mark: (end: ">", fill: e.ink, scale: 0.7),
+        mark-position: "center-if-dangling", mark-orientation: "edge")
+    } else { (stroke: navy + 1pt) })
+  #grid(columns: 2, gutter: 1em, align: center + horizon,
+    panel((<a>, <c>)), panel((<a>, <d>)), [Adjacent inputs], [Opposite inputs])
   ```)
 
-  Each edge insertion minimizes crossings for the current embedding.
-  The sequence of insertions is a heuristic for the crossing number of the
-  whole graph. If all legs have the same flow, Linnest places them radially.
-
-  During relaxation, a topology-dependent outward force can lengthen the
-  external legs. The solver may subdivide long external segments.
+  Both panels share the exact same internal cycle, yet routing the two teal
+  inputs together forces a crossing once they attach at opposite corners
+  `a` and `d`. Each edge insertion locally minimizes crossings for the
+  current embedding (a heuristic for the global crossing number), and when
+  all external legs share one flow direction, Linnest arranges them
+  radially instead. During relaxation, a topology-dependent outward pull
+  can lengthen external legs and subdivide long external routes.
 
   #_note("Crossing guarantees", [
-    ImPrEd certifies the crossings of the piecewise linear carrier.
-    The certificate does not extend to the Hobby curves fitted to the
-    routes or to decorations such as coils. The default pipeline proceeds
-    directly to particle styling and joint placement of momentum arrows
-    and labels, without a graph spring or annealing pass.
+    ImPrEd certifies the crossings of the piecewise-linear carrier rather
+    than the smooth Hobby curves or coil decorations fitted afterward. The
+    default pipeline passes straight from ImPrEd to particle styling and
+    joint placement of momentum arrows and labels, without a separate force
+    or annealing pass.
   ])
 
   ==== Making room for labels
 
-  By default, a separate annealing pass places internal particle labels
-  after ImPrEd. For every `label-layout` mode, the search slides each label
-  along its carrier and selects a side. It enforces at least `label-gap`
-  (default `0.15`) and clears a coil or wave band of `0.06` plus its amplitude.
-
-  With `impred-labels: true`, ImPrEd reserves space during relaxation by
-  modeling each measured internal label as a point tethered beside its
-  carrier. The annotation search then favors that side. The relaxation
-  models in `label-layout` apply only to the force solvers.
+  After ImPrEd finishes, a dedicated annealing pass places internal
+  particle labels by sliding each label along its carrier and choosing the
+  clearer side, enforcing at least `label-gap` (default `0.15`) and
+  clearing any coil or wave band of `0.06` plus its amplitude. Enabling
+  `impred-labels: true` asks ImPrEd to reserve space earlier during graph
+  relaxation by tethering a point beside each measured internal label so
+  the annotation pass can favor that side; the `label-layout` models apply
+  only to the force solvers.
 
   ==== Relaxation and cooling
 
-  `impred-steps` sets a nominal cooling budget of `500` ticks by default.
-  The solver uses fine steps for the first 20% of the budget. Afterward,
-  `impred-step-scale` scales both the force displacement and the movement
-  cap. The default `2` reduces the number of solves with small numerical
-  differences. A value of `1` reproduces the reference schedule.
+  ImPrEd runs for a nominal budget of `impred-steps` (default `500` ticks),
+  using fine steps over the first 20% before scaling displacement and the
+  movement cap by `impred-step-scale` (default `2` for faster convergence
+  with minor numerical differences; set `1` for the reference schedule).
+  Every move respects native constraints, with geometry and refinement
+  checkpoints every 25 ticks and progress checkpoints every 100 ticks (the
+  native report counts actual solves in `iterations`, while progress
+  callbacks report nominal ticks).
 
-  Steps end at geometry and refinement checkpoints every 25 ticks and at
-  progress checkpoints every 100 ticks. Every move must satisfy the native
-  constraints. The native report counts actual solves in `iterations`,
-  while progress callbacks count nominal ticks.
-
-  Distance-based forces exert no net torque on the drawing. For graphs
-  with both incoming and outgoing legs, `impred-level` accelerates horizontal
-  alignment when the outward pull is weak.
-
-  At each refinement checkpoint the solver attempts a rotation about the
-  vertex centroid that optimizes the external pull. It halves the angle
-  until directed coordinates and crossing witnesses remain valid. Pins
-  or aligned coordinates already define a frame and disable this rotation.
-  Set `impred-level: false` to disable it explicitly.
+  Because distance-based forces produce no net torque, `impred-level`
+  accelerates horizontal alignment on mixed-flow graphs when outward pull
+  is gentle: at each refinement checkpoint, the solver tests a rotation
+  about the vertex centroid that maximizes external pull, halving the angle
+  until all directed coordinates and crossing witnesses remain valid. Pins
+  or aligned coordinate groups already fix the frame and disable rotation
+  automatically, or you can pass `impred-level: false`.
 
   #table(
     columns: (auto, auto, 1fr),
@@ -1557,32 +1778,37 @@
     [`impred-level`], [`true`], [Rotate mixed-flow drawings to the external-pull optimum at checkpoints.],
   )
 
-  The `just draw` command accepts the same option names. This invocation
-  selects the reference schedule with the default balance and pull.
+  Inside a generated drawing directory, `just draw` accepts the same
+  option names—for instance, selecting the reference schedule with default
+  balance and pull:
 
   ```sh
-  just draw --input impred-parallel-balance=1 --input impred-pull=0.45 --input impred-step-scale=1
+  just draw \
+    --input impred-parallel-balance=1 \
+    --input impred-pull=0.45 \
+    --input impred-step-scale=1
   ```
 
   #_note("Subgraph layout", [
-    ImPrEd requires the full graph for layout. A subgraph can still be
-    highlighted in the resulting drawing. For partial layout with
-    `layout(..., subgraph: ...)`, use `"force"`, `"anneal"`,
+    ImPrEd always lays out the full graph (though you can still highlight
+    any subgraph when drawing). For partial layout with
+    `layout(..., subgraph: ...)`, choose `"force"`, `"anneal"`,
     `"stochastic-fire"`, `"tree"`, `"dot"`, or `"stable-layered"`.
   ])
 
   === Shared layout options
 
-  Several algorithms expose the same controls for spacing and forces.
-  For dimensionless multipliers, `1` preserves the solver's baseline
-  and `auto` leaves the underlying option unchanged.
+  To keep switching between algorithms consistent, Linnest exposes a common
+  set of high-level controls across solvers. For dimensionless multipliers,
+  `1` preserves the solver's baseline and `auto` leaves the underlying
+  parameter untouched.
 
   #table(
     columns: (auto, 1fr),
     table.header([Option], [Effect]),
     [`algorithm`], [Same selector as `layout-algo` and `solver.algorithm`.],
     [`spacing`], [Scales the characteristic spacing in iterative and layered layouts. A value of `1.3` increases it by 30%.],
-    [`external-length`], [Preferred length of external legs, without tightening the core.],
+    [`external-length`], [Preferred length of external legs; relaxation may adjust internal vertex positions in response.],
     [`attraction`], [Edge attraction or spring stiffness.],
     [`spread`], [Vertex-vertex repulsion.],
     [`pull`], [Outward pull on external legs.],
@@ -1592,14 +1818,15 @@
     [`iterations`], [Sets `impred-steps` on ImPrEd and `steps` on the force solvers.],
   )
 
-  Except for `spacing`, `label-room`, and `algorithm`, these options apply
-  to `"impred"`, `"force"`, `"anneal"`, and `"stochastic-fire"`. The example
-  varies one parameter at a time on a graph with three parallel edges.
+  Aside from `spacing`, `label-room`, and `algorithm`, these controls apply
+  across `"impred"`, `"force"`, `"anneal"`, and `"stochastic-fire"`. The
+  four panels below vary one parameter at a time on a sunset graph with
+  three parallel internal edges.
 
   #example(```typ
   #let g = build({
-    node(<l>)
-    node(<r>)
+    node(<l>, label: [L])
+    node(<r>, label: [R])
     edge(<in>, sink(<l>))
     for e in (<top>, <mid>, <bot>) { edge(source(<l>), e, sink(<r>)) }
     edge(source(<r>), <out>)
@@ -1608,98 +1835,110 @@
   #grid(
     columns: 2,
     gutter: 1.5em,
-    align: bottom,
+    align: center + bottom,
     ..knobs.map(knob => [
-      #draw(layout(g, layout-algo: "impred", ..knob))
+      #draw(layout(g, layout-algo: "impred", ..knob), unit: 14pt, node-radius: 0.51,
+        node-stroke: navy + 1pt, edge-stroke: navy + 1.1pt)
       #raw(if knob == (:) { "defaults" } else { repr(knob).slice(1, -1) })
     ]),
   )
   ```)
 
-  Increasing `edge-repulsion` separates the parallel edges, while `spacing`
-  scales the whole drawing. The `external-length` multiplier changes the
-  preferred length of the external legs independently of the internal edges.
+  Raising `edge-repulsion` widens the bubble of parallel edges, `spacing`
+  scales the diagram uniformly, and `external-length` sets the preferred
+  length of the incoming and outgoing legs, which can also adjust internal
+  vertex positions during relaxation.
 
   === Spring and annealing layout model
 
-  The `"force"`, `"anneal"`, and `"stochastic-fire"` solvers connect each
-  node to the control points of its incident edges by springs. Both nodes
-  and control points move under spring forces and repulsion.
+  #block(breakable: false)[
+    The `"force"`, `"anneal"`, and `"stochastic-fire"` solvers model each
+    edge as a pair of springs connecting its control point to its incident
+    nodes, allowing both vertices and edge bends to settle under spring
+    tension and mutual repulsion. Starting from a traversal tree with
+    characteristic length
 
-  The initial traversal tree has characteristic length
+    $ L = lambda sqrt((W H) / max(n, 1)), $
 
-  $ L = lambda sqrt((W H) / max(n, 1)). $
-
-  The horizontal spacing is $tau_x L$ and the vertical spacing is $tau_y L$.
-  Use `length-scale` for $lambda$, `viewport-w` and `viewport-h` for $W$
-  and $H$, and `tree-dx` and `tree-dy` for $tau_x$ and $tau_y$.
-  These settings determine the geometry scale for spring and annealing
-  layouts. For an isolated subgraph, $n$ counts nodes incident to the
-  selection. Otherwise it counts all nodes in the graph.
+    the initial horizontal and vertical spacings are $tau_x L$ and $tau_y L$,
+    governed by `length-scale` ($lambda$), `viewport-w` and `viewport-h`
+    ($W, H$), and `tree-dx` and `tree-dy` ($tau_x, tau_y$). For an isolated
+    subgraph layout, $n$ counts only the vertices incident to the selection;
+    otherwise it counts every vertex in the graph.
+  ]
 
   ==== Drawing by levels
 
-  The `"tree"`, `"dot"`, and `"stable-layered"` algorithms produce deterministic
-  placements without iterative relaxation. They differ in how they assign
-  levels and order nodes within a level.
+  When a graph is naturally hierarchical or acyclic, `"tree"`, `"dot"`, and
+  `"stable-layered"` assign deterministic level coordinates in one pass
+  without iterative relaxation, differing only in how they rank levels and
+  order siblings within each level.
 
   #example(```typ
   #let g = parse("digraph {
     a; b; c; d; e;
     a -> b; a -> c; b -> e; c -> d;
-    tip [style=invis]; c -> tip
   }").first()
   #grid(
     columns: 3,
     gutter: 2em,
-    align: bottom,
+    align: center + bottom,
     ..("tree", "dot", "stable-layered").map(algo => [
-      #draw(layout(g, layout-algo: algo), unit: 1.6, node-label: n => str(n.name))
+      #draw(layout(g, layout-algo: algo, tree-dx: 1.4), unit: 18pt,
+        node-radius: 0.4, node-label: n => str(n.name),
+        node-stroke: navy + 1pt, edge-stroke: navy + 1.1pt)
       #raw(algo)
     ]),
   )
   ```)
 
-  `"stable-layered"` preserves input order within each level. In this graph,
-  placing `d` before `e` introduces a crossing that `"dot"` avoids by
-  reordering the two nodes. For acyclic inputs, `"dot"` uses directed
-  layers. If the selected edges contain a cycle, it falls back to the
-  traversal forest used by `"tree"`.
+  `"stable-layered"` preserves the input declaration order (`d` before `e`),
+  accepting a crossing that `"dot"` eliminates by swapping the two nodes.
+  For cyclic inputs, `"dot"` falls back to the traversal forest used by
+  `"tree"`.
 
-  Both `"tree"` and `"dot"` can use a subgraph for placement. For instance,
-  a spanning tree can determine the layout of a cycle.
+  Both `"tree"` and `"dot"` can also take a `subgraph` to drive placement—for
+  example, laying out a cycle along one of its spanning trees:
 
   #example(```typ
-  #let g = parse("digraph partial { a -> b; b -> c; c -> d; d -> a }").at(0)
-  #let tree = graph.forests(g).at(0)
-  #let g = layout(g, layout-algo: "tree", subgraph: tree)
-  #draw(g)
+  #let g = parse("digraph {
+    a -> b -> c -> d -> a
+  }").first()
+  #let tree = graph.forests(g).at(1)
+  #let placed = layout(g, layout-algo: "tree",
+    subgraph: tree, tree-dx: 2.7)
+  #draw(placed, unit: 16pt, node-radius: 0.45,
+    subgraph: tree,
+    subgraph-edge-style: (stroke: rgb("#a3e4d7") + 5pt),
+    node-label: n => str(n.name), node-stroke: navy + 1pt,
+    edge-stroke: navy + 1.1pt)
   ```)
 
-  Only nodes incident to the selection receive new positions. Linnest
-  computes control points from the current node positions, so the
-  unselected edge remains straight unless it has position constraints.
+  Only vertices incident to the selected tree receive new positions;
+  Linnest updates control points from the resulting vertex positions, so
+  the unselected chord closes cleanly as a straight line unless constrained.
 
   ==== Partial force layouts
 
-  For the three force solvers, `solver.subgraph-mode` determines how
-  unselected elements influence the selected subgraph.
+  When optimizing only a subgraph with a force solver, `solver.subgraph-mode`
+  controls how the surrounding graph participates:
 
-  - In `"fixed-boundary"` mode (the default), unselected nodes and control
-    points remain fixed but contribute to springs, repulsion, centroid
-    forces, and crossing interactions.
-  - In `"isolated"` mode, unselected half-edges, nodes, control points, and
-    labels are excluded from those interactions. A single selected half
-    of a pair forms a dangling boundary. Other coordinates and labels
-    remain unchanged. An empty selection has no effect.
+  - `"fixed-boundary"` (the default) holds unselected nodes and control
+    points in place while letting them exert spring, repulsion, centroid,
+    and crossing forces on the active selection.
+  - `"isolated"` excludes unselected elements from every force, treating a
+    single selected half of an internal edge as a dangling boundary and
+    leaving outside coordinates and labels untouched (an empty selection is
+    a no-op).
 
   #_note("Coordinate groups in isolated layouts", [
-    An isolated selection must include all or none of the members of a
-    coordinate group. Remove the group to move its members independently.
+    An isolated selection must contain either all members of a coordinate
+    group or none of them. Remove the group if you want to relax its
+    members independently.
   ])
 
-  With `layout-nodes: "fixed"`, the solver can reroute edges around existing
-  nodes. Restricting the pass to `<ac>` allows only its control point to move.
+  Combining `subgraph` with `layout-nodes: "fixed"` lets you reroute a
+  single overlapping edge around vertices that are already positioned.
 
   #example(```typ
   #let g = build({
@@ -1711,23 +1950,36 @@
     edge(source(<a>), <ac>, sink(<c>))
   })
   #let long = subgraph.select(g, edges: (<ac>,))
-  #grid(
-    columns: 2,
-    gutter: 2em,
-    draw(g),
-    draw(layout(g, layout-nodes: "fixed", subgraph: long)),
-  )
+  #let panel(g, highlight: false) = draw(g, unit: 20pt, node-radius: 0.36,
+    node-label: n => str(n.name), node-stroke: navy + 1pt,
+    subgraph: if highlight { long } else { none },
+    subgraph-edge-style: (stroke: rgb("#a3e4d7") + 6pt),
+    edge-style: e => if e.edge.name == <ac> {
+      (stroke: (paint: rgb("#087e78"), thickness: 1.2pt,
+        dash: if highlight { "dashed" } else { none }))
+    } else { (stroke: navy + 1pt) })
+  #grid(columns: 2, align: center + horizon, column-gutter: 1.5em, row-gutter: 0.5em,
+    panel(g, highlight: true),
+    panel(layout(g, layout-nodes: "fixed", subgraph: long)),
+    [Before rerouting], [After rerouting])
   ```)
 
-  Without a subgraph selection all edge control points could move.
-  `layout-nodes: "fixed"` applies only to the current pass. The result
-  stores the new positions without adding persistent `pin` constraints.
+  Restricting the pass to `<ac>` bows only the teal arc out of `b`'s way
+  while keeping every vertex and the other two edges fixed; because
+  `layout-nodes: "fixed"` applies only to the current pass, the returned
+  graph stores the updated positions without adding permanent `pin`
+  constraints.
 
-  ==== Reusing layout options
+  #block(sticky: true)[
+    ==== Reusing layout options
 
-  `layouts.options` groups related settings in shallow dictionaries.
-  A configuration derived from `base` inherits unspecified fields within
-  each group, independently of the drawing style.
+    Rather than repeating long parameter lists across figures,
+    `layouts.options` bundles related controls into shallow dictionaries and
+    supports inheritance through `base`. Overriding one key inside a group
+    preserves every sibling key from `base`, and grouped fields take
+    precedence over flat keywords except for explicit `impred-*` arguments,
+    which override their grouped equivalents for `"impred"`.
+  ]
 
   #example(```typ
   #let common = layouts.options(
@@ -1745,192 +1997,165 @@
     spring: (length: 0.7),
     repulsion: (dangling-centroid: 3),
   )
-  #let g = parse("digraph { a -> b; b -> c; c -> a; c -> d; d -> e; e -> c }").first()
-  #grid(columns: 2, gutter: 2em, draw(layout(g, ..common)), draw(layout(g, ..spacious)))
+  #let g = parse("digraph {
+    in [style=invis]; out [style=invis]
+    in -> a -> b -> c -> a; c -> d -> e -> c; e -> out
+  }").first()
+  #let panel(opts) = draw(layout(g, ..opts), unit: 6pt, node-radius: 1.2,
+    node-label: n => str(n.name), node-stroke: navy + 1pt, edge-stroke: navy + 1.1pt)
+  #grid(columns: 2, align: center + horizon, gutter: 1.5em,
+    panel(common), panel(spacious), [Common], [Spacious])
   ```)
 
-  Overriding `spring.length` in `spacious` preserves the `spring.strength`
-  of `common`. Grouped fields take precedence over their flat counterparts.
+  Here `spacious` widens `spring.length` from `0.5` to `0.7` and boosts
+  `repulsion.dangling-centroid`, while automatically inheriting
+  `spring.strength` and the rest of `common`.
 
   ==== Intermediate route points
 
-  `route-points` specifies intermediate points on a half-edge. Supply them
-  to `graph.source(...)` or `graph.sink(...)`, or patch the half-edge with
-  `graph.map`. Order points from the incident node toward the central edge
-  point, excluding both endpoints. In Python, assign
-  `half_edge.drawing.route_points = [(x, y), ...]`. Coordinates use the
-  same layout units as node and edge positions.
+  When a single midpoint control point is not expressive enough to steer
+  an edge around obstacles, `route-points` adds intermediate waypoints
+  along a half-edge (passed to `graph.source(...)` or `graph.sink(...)`,
+  patched with `graph.map`, or assigned in Python via
+  `half_edge.drawing.route_points = [(x, y), ...]`). Points are ordered
+  from the incident node toward the central edge point, excluding both
+  endpoints, in standard layout units.
 
-  Force and annealing layouts can move these points. Springs measure the
-  complete half-route, so inserting a collinear point leaves the preferred
-  length and stiffness unchanged. The central point and active route points
-  share the edge's charge equally, keeping the total charge and the local
-  edge–edge, edge–vertex, and vertex–vertex interactions intact.
-
-  A fixed edge axis also freezes that coordinate on its bends. Unselected
-  half-routes stay fixed. Groups still refer to the central edge point.
-  Annealing always evaluates the full energy, including all route points.
+  Force and annealing solvers optimize these bends naturally: springs
+  measure the full half-route (so inserting a collinear point leaves rest
+  length and stiffness unchanged), and the central point splits its edge
+  charge evenly across the active route points so local interactions stay
+  balanced. A fixed edge axis freezes that coordinate on its bends too,
+  unselected half-routes stay fixed, coordinate groups continue to refer to
+  the central edge point, and annealing evaluates the complete energy over
+  all route points.
 
   #_note("Initialization of subsequent passes", [
-    A full layout saves the solved node positions, central edge points, and
-    half-routes. A later force or annealing pass starts there, skipping tree
-    initialization. Manual geometry, layered layouts, and solver refinement
-    share this representation. Edges can have different numbers of route
-    points, but the counts stay fixed during a solver run.
+    Every full layout preserves solved node positions, central edge points,
+    and half-routes, so a follow-up force or annealing pass resumes from
+    those coordinates instead of rebuilding a traversal tree. Manual
+    geometry, layered layouts, and solver refinement all share this format;
+    different edges may carry different numbers of route points, though
+    those counts stay fixed during a solve.
   ])
 
-  The renderer fits a Hobby curve through the resulting points. An empty
-  list gives the usual curve with a single central control point. An
-  explicit force pass can refine an ImPrEd result, but the ImPrEd
-  crossing certificate no longer applies.
-
-  In native code a `ForceLayoutStream` can start from a routed `TypstGraph`.
-  Each frame includes complete source-to-sink `paths` as well as node and
-  central edge positions.
+  At draw time, Linnest fits a smooth Hobby curve through all route points
+  (reducing to the standard three-point curve when the list is empty). You
+  can refine an ImPrEd drawing with an explicit force pass, though doing so
+  forfeits ImPrEd's crossing certificate. In native Rust, a
+  `ForceLayoutStream` can initialize from a routed `TypstGraph` and emits
+  complete source-to-sink `paths` on every frame.
 
   ==== Choosing a length scale
 
-  The drawing unit, spring rest lengths, and characteristic length $L$
-  control different aspects of the geometry.
+  Three distinct controls govern scale in Linnest, and keeping them
+  separate makes diagrams much easier to tune:
 
-  - `unit` scales the rendered coordinates without changing the layout.
-  - `spring-length-scale` (`spring.rest-length-scale`) scales the rest
-    lengths of incidence springs independently of repulsion. This positive,
-    finite factor defaults to `1` and multiplies each edge's `spring-length`.
-  - `length-scale` (`spring.length`) sets the characteristic length $L$,
-    which also determines the scale of charges and numerical terms.
+  - `unit` scales the final rendered drawing without altering layout.
+  - `spring-length-scale` (`spring.rest-length-scale`, default `1`) scales
+    incidence spring rest lengths independently of repulsion, multiplying
+    each edge's individual `spring-length`.
+  - `length-scale` (`spring.length`) sets the characteristic length $L$
+    that sets the scale of charges and interaction terms:
 
-  The coefficients of the shared force model depend on $L$ as follows.
+  $ c_("vv") = beta L^3, quad
+    c_("ev") = beta gamma_("ev") L^3, quad
+    c_("ee") = beta gamma_("ee") L^3, $
+  $ c_("center") = beta g_("center"), quad
+    c_("dangling") = beta gamma_("dangling") L^3, quad
+    c_("dangling-centroid") = beta gamma_("dangling-centroid") L^3. $
 
-  $ c_("vv") = beta L^3 $
-  $ c_("ev") = beta gamma_("ev") L^3 $
-  $ c_("ee") = beta gamma_("ee") L^3 $
-  $ c_("center") = beta g_("center") $
-  $ c_("dangling") = beta gamma_("dangling") L^3 $
-  $ c_("dangling-centroid") = beta gamma_("dangling-centroid") L^3 $
-
-  The Typst parameter names are `beta` for $beta$, `gamma-ev` for
-  $gamma_("ev")$, `gamma-ee` for $gamma_("ee")$, `g-center` for $g_("center")$,
-  `gamma-dangling` for $gamma_("dangling")$, and
-  `gamma-dangling-centroid` for $gamma_("dangling-centroid")$. The spring
-  stiffness $k$ is `k-spring`, and the softening constant $epsilon$ is `eps`.
-
-  The `edge-repulsion` multiplier controls the width of parallel edge
-  bundles and the angular separation of edges and legs around a vertex.
-  It is independent of `spread` (vertex–vertex) and `edge-clearance`
-  (vertex–edge).
-
-  The multiplier defaults to `1` and scales `gamma-ee` for `"force"`,
-  `"anneal"`, and `"stochastic-fire"`, or `impred-edge-repulsion` for
-  `"impred"`. A value of `0` disables edge–edge repulsion.
+  In Typst these correspond to `beta`, `gamma-ev`, `gamma-ee`, `g-center`,
+  `gamma-dangling`, and `gamma-dangling-centroid`, alongside spring
+  stiffness `k-spring` ($k$), softening distance $epsilon = #raw("eps") L$,
+  and crossing weight $p_("cross") = #raw("crossing-penalty") L^2$.
+  The shared `edge-repulsion` multiplier (default `1`, or `0` to disable)
+  scales `gamma-ee` in the force solvers and `impred-edge-repulsion` in
+  ImPrEd, letting you open parallel-edge bubbles and widen vertex angles
+  independently of `spread` and `edge-clearance`.
 
   ==== External pull
 
-  For `external-pull` (or `constraints.external-pull`) equal to $a$, the
-  base force on external endpoints is $F_0 = k L a$. The generic default
-  is zero, which disables the pull. The shared physics template uses
-  `external-pull: 1` and `spring-length-scale: 0.75`.
+  Setting `external-pull` (or `constraints.external-pull`) to $a$ applies
+  a base outward force $F_0 = k L a$ to external endpoints (the generic
+  default is `0`; the shared physics template uses `external-pull: 1` with
+  `spring-length-scale: 0.75`).
 
   #_note("Direction of the force", [
-    With both momentum directions present, the force points left for
-    incoming legs and right for outgoing legs. If all momenta have the
-    same direction, the force points radially away from the node centroid.
-    Reversing a particle or fermion arrow leaves the momentum flow and
-    the force unchanged.
+    When a component has both incoming and outgoing legs, the pull points
+    left for incoming legs and right for outgoing legs; when all legs share
+    one direction, it points radially outward from the node centroid.
+    Reversing a drawn particle or fermion arrow never changes the momentum
+    flow or the direction of this pull.
   ])
 
-  A constant force imposes no finite target position, so a longer chain
-  can stretch farther. For each connected component with both directions
-  of flow, the solver estimates the load on its springs as follows.
+  Because a uniform constant force would overstretch a narrow bridge while
+  barely tugging a wide bundle of parallel routes, Linnest normalizes the
+  pull on each mixed-flow component by solving a linear spring estimate:
 
-  + Divide one unit of total pull on each side equally among its external
-    legs.
-  + Solve the linear spring network for the internal loads. Parallel routes
-    share a load, and incoming and outgoing legs on one node can cancel.
-  + Take the reciprocal of the largest load, including the dangling springs,
-    to get a width $W$.
+  + Distribute one unit of pull on each side evenly across its external legs.
+  + Solve the linear spring network for internal edge loads (parallel
+    routes share load, and opposite legs on the same vertex can cancel).
+  + Let $W$ be the reciprocal of the maximum load across all internal and
+    dangling springs.
 
-  The baseline multiplier for each endpoint is $W / N_("side")$, where
-  $N_("side")$ counts external legs in its direction in this component.
-  Components with only one direction keep $w_e = 1$.
+  Each endpoint then receives baseline multiplier $w_e = W / N_("side")$,
+  where $N_("side")$ is the number of legs on its side in that component
+  (one-direction components keep $w_e = 1$).
 
   ==== Sharing an external line
 
-  When external endpoints share an x coordinate, their attachment nodes
-  can have different displacements. A correction based on the outermost
-  attachment increases the pull on the shared line.
+  When several external legs are grouped onto a shared vertical line, their
+  attachment vertices may sit at different depths inside the graph. Let
+  $u_v$ denote the displacement of attachment vertex $v$ under unit load,
+  with $s = -1$ for incoming legs and $s = +1$ for outgoing legs. For each
+  movable x group, connected component, and direction, Linnest adds an
+  attachment correction
 
-  Let $u_v$ be the displacement at attachment node $v$ under unit load,
-  with $s = -1$ for incoming legs and $s = +1$ for outgoing legs.
-  For each movable x group, connected component, and direction, the
-  corrected multiplier is
+  $ w_e = W / N_("side") + c W "mean"_i ("max"_j (s u_j) - s u_i), $
 
-  $w_e = W / N_("side") + c W "mean"_i ("max"_j(s u_j) - s u_i)$.
-
-  The mean counts each leg, including repeated attachments to a node.
-  Independent endpoints and groups with equal attachment displacements
-  retain the baseline. Fixed x coordinates receive no correction.
-
-  The calculation depends only on connectivity and coordinate constraints,
-  independently of the current drawing. The correction can exceed one,
-  and the total pulls on the two sides can differ.
-
-  `external-pull-attachment` (or `constraints.external-pull-attachment`)
-  sets the finite, non-negative coefficient $c$, which defaults to `1`.
-
-  - At `0`, only the bottleneck load determines the multiplier.
-  - Values above `1` increase the pull where a shared line spans different
-    network displacements. The corrected multiplier is nondecreasing in
-    $c$, even when the multiplier is below one.
-
-  Terminal groups, independent endpoints, fixed x coordinates, and
-  one-direction radial pull receive no extra force.
+  where the mean counts each leg (including repeated attachments to one
+  vertex) and $c$ is `external-pull-attachment` (default `1`, finite and
+  non-negative). At `0`, only the bottleneck load matters; values above
+  `1` add extra pull wherever a shared line spans unequal network
+  displacements. Because the estimate depends solely on connectivity and
+  coordinate constraints, independent endpoints, fixed x coordinates,
+  terminal groups, and radial pull remain unaffected.
 
   ==== Balancing the pull
 
-  The endpoint force is $F_e = F_0 w_e^b$, where
-  `external-pull-balance` or `constraints.external-pull-balance` sets
-  the balancing exponent $b$.
+  The final endpoint force is $F_e = F_0 w_e^b$, where
+  `external-pull-balance` (or `constraints.external-pull-balance`) sets the
+  finite, non-negative exponent $b$:
 
-  - `0` gives every external endpoint the same pull.
-  - Values between `0` and `1` weaken the balancing. The default `1`
-    uses the multiplier as calculated above.
-  - Above `1`, multipliers below one decrease further and multipliers
-    above one increase further.
-
-  The exponent must be finite and non-negative. Linnest rejects combinations
-  that overflow the effective force.
+  - `0` applies the exact same force $F_0$ to every external endpoint.
+  - Values in `(0, 1)` soften the normalization, while the default `1` uses
+    $w_e$ directly.
+  - Values above `1` amplify the spread, shrinking multipliers below one
+    and boosting multipliers above one (overflowing combinations are
+    rejected).
 
   #_note("Bridges and parallel paths", [
-    For two incoming and two outgoing legs separated by a single internal
-    bridge, each leg receives $F_0 / 2$ by default. With
-    `external-pull-balance: 2`, the force per leg is $F_0 / 4$.
-
-    A Higgs sunset with three parallel internal edges and one leg on each
-    side keeps $F_0$ on both legs. The internal routes share the load, but
-    the dangling springs still limit the normalization.
+    With two incoming and two outgoing legs separated by a single bridge,
+    each leg receives $F_0 / 2$ at the default `external-pull-balance: 1`
+    and $F_0 / 4$ at `2`. In contrast, a Higgs sunset with three parallel
+    internal edges and one leg on each side keeps $F_0$ on both legs
+    because the dangling springs themselves set the bottleneck.
   ])
 
-  A series chain with one leg at each end retains the base pull at any
-  length, independently of the exponent. Distributed attachments on a
-  shared line can require more pull than terminal attachments. The linear
-  estimate cannot guarantee equal strain or outward endpoints in a
-  nonlinear layout with repulsion, curvature, and pins.
-
-  For mixed directions the contribution to the energy is
-  $-sum_e F_e s_e (x_e - macron(x))$, with $s_e$ equal to $-1$ for
-  incoming and $+1$ for outgoing legs. For radial pull it is
-  $-sum_e F_e d(e, macron(v))$.
-
-  The weights depend on active topology and coordinate groups. Moving points
-  or changing individual rest lengths leaves them unchanged. The nodes
-  share the opposite reaction to prevent translational drift, and every
-  force solver respects pins.
+  A series chain with one leg at each end retains $F_0$ at any length,
+  regardless of $b$. Because repulsion, curvature, and pins make the full
+  layout nonlinear, the linear load estimate serves as a well-scaled guide
+  rather than a guarantee of equal strain. Mixed-flow pull contributes
+  $-sum_e F_e s_e (x_e - macron(x))$ to the energy (with $s_e = plus.minus 1$)
+  and radial pull contributes $-sum_e F_e d(e, macron(v))$; the vertices
+  share the equal-and-opposite reaction so the drawing never drifts, and
+  every force solver honors pins.
 
   ==== The energy of a drawing
 
-  The `"force"`, `"anneal"`, and `"stochastic-fire"` solvers share the
-  following energy function.
+  The `"force"`, `"anneal"`, and `"stochastic-fire"` solvers all minimize
+  the same objective function:
 
   $ E = &sum_(i < j) 1/2 c_("vv") / (d(v_i, v_j) + epsilon)
   + sum_(i, e) c_("ev") / (d(v_i, e) + epsilon)
@@ -1941,479 +2166,443 @@
   + sum_(i) 1/2 c_("center") d(v_i, 0)^2
   + E_("pull") + p_("cross") N_("cross"). $
 
-  Here $macron(v)$ is the mean node position. The centroid term repels each
-  dangling endpoint from that mean. The opposite reaction is distributed
-  among the nodes, giving zero net force. The quadratic center term attracts
-  nodes toward the origin at every radius.
+  Here $macron(v)$ is the mean vertex position; the centroid repulsion
+  pushes dangling legs outward with an equal-and-opposite reaction
+  distributed across vertices, while the quadratic centering term keeps the
+  whole graph near the origin. $E_("pull")$ is the external-pull energy,
+  $epsilon = #raw("eps") L$ is the scaled softening distance,
+  $p_("cross") = #raw("crossing-penalty") L^2$ is the scaled crossing
+  weight, and $N_("cross")$ is the number of detected crossing edge pairs.
 
-  $E_("pull")$ is the energy due to the constant external pull,
-  $p_("cross")$ is `crossing-penalty`, and $N_("cross")$ counts detected
-  edge crossings.
+  #block(sticky: true)[
+    ==== Crossings and local minima
 
-  ==== Crossings and local minima
-
-  Even for a planar graph such as a triangular prism, force descent can
-  converge to a local minimum with crossings. The comparison uses the
-  same graph, seed, and crossing penalty for all three solvers.
+    Even on a small planar graph such as the complete four-vertex graph $K_4$,
+    deterministic force descent can settle into a tangled local minimum.
+    Stochastic methods such as `"anneal"` and `"stochastic-fire"` can escape
+    local minima by pairing thermal exploration with discrete crossing
+    penalties.
+  ]
 
   #example(```typ
-  #let prism = parse("digraph { a->b; b->c; c->a; d->e; e->f; f->d; a->d; b->e; c->f }").first()
-  #grid(
-    columns: 3,
-    gutter: 1.5em,
-    align: bottom,
-    ..("force", "anneal", "stochastic-fire").map(algo => [
-      #draw(layout(prism, layout-algo: algo, crossing-penalty: 30, seed: 3))
-      #raw(algo)
-    ]),
-  )
+  #let k4 = parse("digraph {
+    a -> b; b -> c; c -> d; d -> a; a -> c; b -> d
+  }").first()
+  #let algorithms = ("force", "anneal", "stochastic-fire")
+  #grid(columns: 3, gutter: 1.5em, align: center + horizon,
+    ..algorithms.map(algo => draw(layout(k4,
+      layout-algo: algo, crossing-penalty: 30, seed: 3),
+      unit: 14pt, node-radius: 0.51, node-label: n => str(n.name),
+      node-stroke: navy + 1pt, edge-stroke: navy + 1.1pt)),
+    ..algorithms.map(raw))
   ```)
 
-  Both stochastic solvers assign a cost of `crossing-penalty` to each
-  crossing and measure `temp` in units of $L^2$. At temperatures comparable
-  to the penalty, the search may accept moves that introduce crossings.
+  Both stochastic solvers charge `crossing-penalty` per crossing and
+  measure temperature `temp` in units of $L^2$, allowing occasional
+  uphill moves when `temp` is comparable to the penalty:
 
-  *Basin hopping.* With `layout-algo: "anneal"` (alias `"basin-hopping"`),
-  each of the `steps` hops perturbs the drawing. Most moves exchange or
-  reflect the ends of a crossing pair or reorder a constrained line.
-  Other moves displace vertices by up to `step` natural lengths.
-
-  After a short planar force relaxation, a Metropolis test at temperature
-  `temp` determines whether to accept the candidate. The temperature
-  decreases by `cool` per epoch, with `epochs` distributed over the hops.
-  The solver returns the lowest-energy basin visited.
-
-  *Stochastic FIRE.* With `layout-algo: "stochastic-fire"`, force integration
-  includes thermal fluctuations at temperature `temp`, a Metropolis test
-  for steps that introduce crossings, and moves to remove crossings. As
-  the temperature decreases with `cool`, the method reduces to force descent.
-
-  *Force descent.* With `layout-algo: "force"` Linnest applies the direct
-  forces for vertex–vertex and edge–vertex interactions, incidence springs,
-  local edge–edge interactions, dangling edges and their centroid term,
-  constant external pull, and centering. Each epoch reduces the integration
-  step `step` by `cool`. Use `delta` to cap movement per step and `steps`
-  and `epochs` to set the budget.
+  - *Basin hopping (`"anneal"`, alias `"basin-hopping"`).* Over `steps`
+    hops, each proposal perturbs the layout—mostly by exchanging or
+    reflecting endpoints of a crossing pair, reordering a constrained line,
+    or displacing vertices by up to `step` natural lengths—followed by a
+    short planar relaxation and a Metropolis test at temperature `temp`
+    (cooled by `cool` over `epochs`). The lowest-energy basin wins.
+  - *Stochastic FIRE (`"stochastic-fire"`).* Combines force integration
+    with thermal noise at temperature `temp`, a Metropolis filter on
+    crossing-creating steps, and untangling moves, smoothly reducing to
+    plain force descent as `cool` lowers the temperature.
+  - *Force descent (`"force"`).* Integrates all direct spring, repulsion,
+    pull, and centering forces, multiplying `step` by `cool` each epoch
+    with per-step movement capped by `delta` over `steps` × `epochs`.
 
   #_note("Early termination", [
-    The movement tolerance `early-tol` can terminate a run only after
-    effective depth reaches zero and repulsion reaches full strength.
-    Both schedules must finish even if the step size has fallen to zero.
+    The movement tolerance `early-tol` can stop a run only after both
+    effective depth reaches zero and repulsion reaches full strength, even
+    if the step size has already cooled to zero.
   ])
 
-  During planar relaxation, adjacent points on a constrained line can
-  exchange their free coordinates to change order. The same conditions
-  apply to nodes and edge control points.
-
-  - The common coordinate must be fixed or grouped, and the exchanged
-    coordinate must be free. Fully pinned points, points grouped on the
-    exchanged axis, and inactive points are ineligible.
-  - A swap must lower the current planar energy, including `crossing-penalty`.
-    Every force solver uses that penalty for discrete reordering.
-
-  The solver tests swaps at epoch boundaries and before termination,
-  then continues the current run. Crossings contribute a discrete penalty
-  without a continuous force. Nonplanar graphs may retain crossings.
+  At epoch boundaries and before termination, every force solver also tests
+  discrete order swaps between adjacent nodes or control points sharing a
+  fixed or grouped axis (provided the swapped axis is free and active),
+  accepting any swap that lowers planar energy including `crossing-penalty`.
+  Because crossings add a discrete penalty rather than a continuous force,
+  nonplanar graphs may still retain unavoidable crossings.
 
   ==== Gradual increase in repulsion
 
-  The physics template uses `initial-repulsion: 0.15` and
-  `repulsion-growth: 0.7` to favor spring forces early in the run.
-  Repulsion starts at 15% strength and reaches full strength after
-  70% of the iteration budget.
-
-  Both options take finite fractions in `0..=1`, either directly or inside
-  `solver`. They apply only to `"force"`. The generic defaults are
-  `initial-repulsion: 1` and `repulsion-growth: 0.7`. An initial fraction
-  of one or a growth fraction of zero starts at full strength.
-
-  Let `u` run from zero to one over the `repulsion-growth` fraction of the
-  budget. The multiplier is
-  `initial-repulsion + (1 - initial-repulsion) * u^2 * (3 - 2*u)`.
-  It reaches exactly one for all remaining iterations. Even with a growth
-  fraction of one, the last iteration uses full repulsion.
-
-  This scales vertex–vertex, edge–vertex, local edge–edge, dangling-pair,
-  and dangling-centroid repulsion. Springs, constant pull, and center
-  gravity keep their requested strengths. Cooling reduces the step size
-  independently.
-
-  The transition from attraction to stronger repulsion is inspired by
+  Starting with full repulsion can push connected vertices apart before
+  springs have pulled the topology into shape. Inspired by
   #link("https://arxiv.org/abs/1509.05265")[Toosi and Nikolov's Sync-and-Burst]
-  (2015). Linnest uses its own force laws, integration, and cooling.
+  (2015), `"force"` supports ramping repulsion up smoothly via
+  `initial-repulsion` and `repulsion-growth` (both finite fractions in
+  `0..=1`, flat or inside `solver`; the generic defaults are `1` and `0.7`,
+  while the physics template uses `0.15` and `0.7` so repulsion starts at
+  15% and reaches full strength 70% through the budget).
 
-  ==== Depth and flattening
+  Over normalized progress `u` from `0` to `1` across the `repulsion-growth`
+  fraction of iterations, the repulsion multiplier follows the smoothstep
+  `initial-repulsion + (1 - initial-repulsion) * u^2 * (3 - 2*u)` and stays
+  at `1` thereafter (even when `repulsion-growth` is `1`, the final step
+  uses full repulsion). It scales all five repulsion terms while leaving
+  springs, external pull, center gravity, and step cooling untouched.
 
-  A temporary third dimension allows points to separate even when their
-  projections overlap. The two cube layouts below use the same seed with
-  different initial depth scales.
+  #block(sticky: true)[
+    ==== Depth and flattening
+
+    Giving `"force"` or `"stochastic-fire"` a temporary third dimension lets
+    vertices and edges pass over one another early in the solve before
+    flattening into the plane. Comparing the two triangular-prism layouts
+    below with the same random seed shows how a 3D start reduces two
+    crossings to one.
+  ]
 
   #example(```typ
-  #let cube = parse("digraph { a->b; b->c; c->d; d->a; e->f; f->g; g->h; h->e; a->e; b->f; c->g; d->h }").first()
-  #grid(
-    columns: 2,
-    gutter: 2em,
-    align: bottom,
-    [#draw(layout(cube, layout-algo: "force", depth-scale: 0, seed: 7)) flat start],
-    [#draw(layout(cube, layout-algo: "force", depth-scale: 1, flattening-end: 0.5, seed: 7)) 3D start],
-  )
+  #let prism = parse("digraph {
+    a -> b -> c -> a; d -> e -> f -> d
+    a -> d; b -> e; c -> f
+  }").first()
+  #let panel(..opts) = draw(layout(prism, layout-algo: "force", seed: 1, ..opts),
+    unit: 16pt, node-radius: 0.45, node-label: n => str(n.name),
+    node-stroke: navy + 1pt, edge-stroke: navy + 1.1pt)
+  #grid(columns: 2, gutter: 1.5em, align: center + horizon,
+    panel(depth-scale: 0), panel(depth-scale: 1, flattening-end: 0.5),
+    [Flat start (2 crossings)], [3D start (1 crossing)])
   ```)
 
-  Both layouts finish in two dimensions. With `flattening-end: 0.5`,
-  the solver spends the second half of its budget entirely in the plane.
-
-  `"force"` and `"stochastic-fire"` accept `depth-scale` and `flattening-end`
-  directly or as `solver: (depth-scale: 1.0, flattening-end: 0.5)`.
-  Grouped values take precedence. The former depth-spring controls are
-  unsupported.
-
-  - `depth-scale` defaults to `1.0` and must be finite and non-negative.
-  - `flattening-end` defaults to `0.5`. It gives the fraction of the total
-    `steps` × `epochs` budget spent flattening and must be finite and in `0..=1`.
-  - Set either to `0` to start in 2D. With `flattening-end: 1` the final
-    iteration still runs exactly in the plane.
-
-  Effective depth is `scale * raw-z`. For normalized progress `u` from zero
-  to one over the flattening interval, the scale falls smoothly as
-  `depth-scale * (1 - u)^2 * (1 + 2 * u)`. Afterward the scale remains
-  zero and repulsion depends only on the planar distances.
+  Both `"force"` and `"stochastic-fire"` accept `depth-scale` (default
+  `1.0`, finite and non-negative) and `flattening-end` (default `0.5`, the
+  fraction of `steps` × `epochs` spent flattening, in `0..=1`), either flat
+  or inside `solver` (grouped values win; the older depth-spring controls
+  are unsupported). Setting either to `0` starts directly in 2D, and even
+  at `flattening-end: 1` the final iteration runs strictly in the plane.
+  Over normalized progress `u` in `0..1`, effective depth `scale * raw-z`
+  decays smoothly via `depth-scale * (1 - u)^2 * (1 + 2 * u)` and stays
+  zero for the remainder of the budget.
 
   #_note("Flattening and convergence", [
-    Flattening uses the existing cooling schedule without restarting `step`.
-    The final layout is planar, but force convergence still depends on the
-    iteration budget and movement tolerance. Label placement follows the
-    graph pass.
+    Flattening follows the existing cooling schedule without restarting
+    `step`. Although the finished coordinates are always 2D, convergence
+    still depends on the iteration budget and movement tolerance, and label
+    placement runs afterward.
   ])
 
-  The initial spread and supplied depth magnitudes bound unpinned raw depths.
-  A raw depth pin stays fixed even at zero effective depth. Pins in x and y,
-  shared coordinates, and fixed subgraph boundaries apply throughout.
-  Output positions stay 2D, and depth never changes the drawing order.
-
-  All force solvers also use `directional-force` for an extra bias in the
-  directions specified by pins and ports.
+  Unpinned raw depths are bounded by the initial spread and supplied depth
+  magnitudes, whereas a pinned raw depth stays fixed even once effective
+  depth hits zero; x/y pins, coordinate groups, and fixed subgraph
+  boundaries remain active throughout, and all force solvers also honor
+  `directional-force` for extra directional bias from pins and ports.
 
   ==== Label relaxation
 
-  Each force solver relaxes labels in a separate pass. The target distance
-  is $L_l = alpha_l L$ and the repulsion strength is $q_l = beta_l L^2$.
-  `label-charge` sets $beta_l$, while `label-spring` sets the spring
-  constant for attraction to the target.
+  After placing vertices and edges, each force solver runs a separate
+  relaxation pass for labels with target distance $L_l = alpha_l L$ and
+  repulsion charge $q_l = beta_l L^2$ (controlled by `label-charge` for
+  $beta_l$ and `label-spring` for spring stiffness). Paired and dangling
+  edges can use separate scales $alpha_l$ via `internal-label-length-scale`
+  and `external-label-length-scale` (or `internal-distance` and
+  `external-distance` inside `labels`), tuned by `label-steps`,
+  `label-step`, `label-early-tol`, and `label-max-delta-scale`.
 
-  The paired and dangling edge scales $alpha_l$ can differ. Set
-  `internal-label-length-scale` and `external-label-length-scale` directly,
-  or use `internal-distance` and `external-distance` inside `labels`.
+  The `label-layout` option selects the target geometry:
 
-  The `label-layout` option determines the target geometry.
-
-  - `"normal"` offsets the label perpendicular to the edge.
-  - `"dangling-tangent"` keeps that target on paired edges but places a
-    dangling label along the edge, away from its attached node.
-  - `"fixed-length"` keeps the label at distance $L_l$ from the edge point
-    and lets repulsion rotate it.
-  - `"fixed-gap"` slides internal labels along the curve at a uniform
-    clearance from their measured boxes. Dangling labels relax along
-    the outward tangent.
-
-  Use `label-steps`, `label-step`, `label-early-tol`, and
-  `label-max-delta-scale` to tune the iteration.
+  - `"normal"` offsets every label perpendicular to its edge.
+  - `"dangling-tangent"` keeps perpendicular offsets on internal edges while
+    pushing dangling labels outward along their legs.
+  - `"fixed-length"` holds each label at distance $L_l$ from the edge point
+    and lets repulsion rotate it around that circle.
+  - `"fixed-gap"` slides internal labels along the curve at uniform box
+    clearance while relaxing dangling labels along the outward tangent.
 
   #_note("Box correction after relaxation", [
-    `graph.style` measures nodes and labels before layout. These dimensions
-    affect repulsion. A second pass checks each measured label box against
-    nodes and previously placed labels. To resolve overlaps, this pass may
-    adjust even a `"fixed-length"` distance.
+    `graph.style` measures node and label dimensions ahead of layout so
+    repulsion accounts for their sizes. A post-pass then checks each
+    measured label box against nodes and previously placed labels,
+    adjusting even a `"fixed-length"` distance when needed to prevent
+    overlap.
   ])
 
-  Repulsion accounts for edge layout points, while box correction accounts
-  for nodes and labels. Neither guarantees clearance from full curves or
-  layers such as momentum arrows. During rendering, `draw` may adjust path
-  labels further to clear those layers.
+  Because graph-pass repulsion sees layout points rather than full curves
+  or extra stroke layers, `draw` may nudge path-attached labels further at
+  render time to keep them clear of momentum arrows and overlays.
 ]
 
 #let subgraph-concepts = [
   === Subgraphs
 
-  A _subgraph_ is a selection of half-edges. The API uses _hedge_ as an
-  abbreviation for half-edge. A selection can include one half of an
-  internal edge independently of the other.
-
+  Because Linnest builds graphs out of half-edges, a _subgraph_ is simply
+  a subset of half-edges (abbreviated _hedge_ in API names). That finer
+  granularity lets a selection include just one half of an internal edge—for
+  example, all ports on one side of a cut—without pulling in its partner.
   Pass `subgraph: sg` to `draw` to highlight the selection or to `layout`
-  to restrict placement or optimization. Both operations preserve edge
-  connectivity. To open selected edges, use `graph.cut`.
+  to scope optimization, while keeping the full topology intact; when
+  selected edges need to be split open, use `graph.cut`.
 
   ==== Selecting half-edges
 
   `subgraph.select(g, nodes: (), edges: (), source: (), sink: (), hedges: ())`
-  returns the union of the specified selections. Node and edge references
-  are arrays of Typst labels or numeric IDs.
+  returns the union of whatever selectors you provide, accepting arrays of
+  Typst labels or numeric IDs:
 
-  - `nodes` includes all half-edges incident to the nodes. An isolated
-    node contributes none.
-  - `edges` includes all available halves of each edge.
-  - `source` and `sink` select the corresponding structural halves,
-    independently of arrow orientation.
+  - `nodes` selects the crown of every listed vertex (isolated vertices
+    contribute nothing).
+  - `edges` selects all available halves of each listed edge.
+  - `source` and `sink` pick structural halves independently of drawn
+    arrow orientation.
   - `hedges` selects exact numeric half-edge IDs.
 
-  Unknown references and requests for missing halves raise an error.
-  Alternative constructors accept a base62 label (`subgraph.label`),
-  a boolean array (`subgraph.bits`), or a DOT compass point
-  (`subgraph.compass`).
+  Unknown references or requests for missing halves raise an error. You can
+  also construct subgraphs from a compact base62 label (`subgraph.label`),
+  a boolean bitmask (`subgraph.bits`), or a DOT compass point
+  (`subgraph.compass`). Inspect membership with `subgraph.hedges(sg)`,
+  `subgraph.contains(sg, hedge)`, and `subgraph.contains-edge(sg, edge)`,
+  or invert a selection with `subgraph.complement(g, sg)` (which preserves
+  subgraph-wide data while leaving newly selected halves unannotated).
 
-  `subgraph.hedges(sg)` lists the selected indices. `subgraph.contains(sg, hedge)`
-  tests a single index, while `subgraph.contains-edge(sg, edge)` tests
-  whether either half belongs to the selection.
-
-  `subgraph.complement(g, sg)` selects all remaining half-edges. It retains
-  the subgraph-wide data and leaves the newly selected halves unannotated.
-
-  #context if target() == "paged" {
+  #{
     let g = _prelude.samples.diamond
     let pick = _prelude.subgraph.select.with(g)
     let selections = (pick(source: (<ab>,)), pick(edges: (<ab>,)), pick(nodes: (<a>,)))
     figure(
-      _prelude.samples.compare(selections, _selection-panel.with(g),
-        captions: ("One half", "Both halves", "The crown of a")),
+      _output(_prelude.samples.compare(selections, _selection-panel.with(g),
+        captions: ("One half", "Both halves", "The crown of a"))),
       caption: [The source half of `<ab>` belongs to both the edge
-        and the crown of `a`. The sink half belongs only to the edge.],
+        and the crown of `a`, whereas the sink half belongs only to the edge.],
     )
   }
 
   ==== Selection-specific annotations
 
-  Each subgraph dictionary stores membership, a topology signature,
-  shared `data`, and per-half-edge `hedge-data`. Two selections can assign
-  different annotations to the same half-edge. Annotations, including
-  content and callbacks, remain in Typst and require no WebAssembly
-  serialization.
+  Each subgraph dictionary bundles its membership with a topology
+  signature, shared `data`, and per-half-edge `hedge-data`. Because
+  annotations live purely in Typst—no WebAssembly serialization needed—two
+  different subgraphs can attach completely independent content, weights,
+  or callbacks to the very same half-edge.
 
-  `subgraph.with-data(g, sg, data: value, hedge: updater)` returns an
-  annotated selection. The defaults `data: auto` and `hedge: none` preserve
-  the shared value and existing annotations, respectively. Any other
-  non-function `hedge` value replaces every selected annotation.
-
-  A callback receives the endpoint record with `edge`, `edge-name`, and
-  `flow`. Its `data` field holds the current annotation and `graph-data`
-  holds the original half-edge data. The return value replaces the
-  annotation, including when it is `none`. To store a function, return
-  it from the updater. Read the result with `subgraph.hedge-data(sg, h)`.
+  Attach or update annotations with
+  `subgraph.with-data(g, sg, data: value, hedge: updater)`. Its defaults
+  `data: auto` and `hedge: none` preserve existing annotations, while any
+  non-function `hedge` value replaces every selected half-edge annotation.
+  When `hedge` is a callback, it receives each endpoint record (`edge`,
+  `edge-name`, `flow`, current annotation `data`, and original
+  `graph-data`), and its return value becomes the new annotation. Return a
+  function from the updater to store a callback, and read stored
+  annotations with `subgraph.hedge-data(sg, h)`.
 
   #_note("Selection validity", [
-    The topology signature compares IDs, names, and source/sink incidence
-    independently of graph identity or position. Selections remain valid
-    after layout, styling, and data updates. Renaming elements or changing
-    the topology can invalidate a selection. Construct a new selection
-    for a cut view.
+    The topology signature checks IDs, names, and source/sink incidence
+    independently of coordinates, so selections remain valid across layout,
+    styling, and data updates. Renaming elements or altering topology
+    invalidates a selection—always construct a fresh selection on a cut
+    view.
   ])
 
-  Public functions require the full subgraph object returned by a
-  constructor, `graph.cycles`, or `graph.forests`. The `bytes` field is
-  internal.
-
-  `subgraph.to-label(sg)` encodes membership alone. `subgraph.label(g, label)`
-  binds that membership to `g`. Retain the original object to preserve its
-  annotations and topology signature.
+  Always pass the full subgraph dictionary returned by a constructor,
+  `graph.cycles`, or `graph.forests` (`bytes` is internal). If you need a
+  compact string encoding of membership alone, `subgraph.to-label(sg)` and
+  `subgraph.label(g, label)` round-trip the bitset, though keeping the
+  original dictionary preserves annotations and the topology signature.
 
   === Directed cut views
 
-  `graph.cut(g, left: left, right: right, boundary: patch)` opens selected
-  edges along a seam and returns a new graph. The original graph remains
-  available for queries and drawing.
-
-  The disjoint `left` and `right` selections define *one weighted directed
-  cut*. Each selected edge must be paired, with one half on each side.
-  The two selections need not partition the vertices. An already dangling
-  edge cannot be cut.
+  To open a diagram along a seam—for instance, unwrapping a periodic
+  forward-scattering graph onto a strip—`graph.cut(g, left: left, right: right, boundary: patch)`
+  slices selected paired edges and returns a new graph while keeping `g`
+  intact. The disjoint `left` and `right` subgraphs specify *one weighted
+  directed cut*: every cut edge must be paired with one half in each
+  selection (the selections need not partition the vertices, and
+  already-dangling edges cannot be cut).
 
   #_note("Seam orientation", [
-    Identifying the right boundary R with the left boundary L defines a
-    positive crossing from R to L. A source on R and a sink on L give
-    positive orientation. Exchanging them reverses it. Drawn fermion
-    arrows have no effect on this convention. The `boundary` argument
-    controls the geometric positions of the two sides.
+    Gluing the right boundary R back to the left boundary L defines a
+    positive crossing from R to L: a source on R paired with a sink on L
+    gives positive orientation, and swapping them reverses it, regardless
+    of drawn fermion arrows. The `boundary` callback positions both sides.
   ])
 
-  The annotation `(winding: n)` on either half specifies the number of
-  passages in the same direction. This positive integer defaults to one
-  and must agree on both halves if specified twice. Opposite crossings
-  cannot cancel in this count.
-
-  For winding two, the boundary callback positions both free ends and the
-  endpoints of the intermediate segment. The annotations below also retain
-  each endpoint's caption.
+  Annotating either half with `(winding: n)` (a positive integer, default
+  `1`, matching if set on both halves) specifies how many times the edge
+  crosses the seam in the same direction (opposite crossings never cancel).
+  An edge of winding $n$ splits into $n + 1$ segments—two outer stubs plus
+  $n - 1$ intermediate strips—and $2n$ boundary endpoints. In the winding-2
+  view below, the teal edge exits `a` at R0, re-enters at L0, crosses
+  diagonally to R1, and resumes at L1 to reach `b`, while the navy edge
+  from `c` to `a` stays whole.
 
   #example(```typ
-  #let master = graph.build({
-    node(<a>, pos: graph.pos(x: 0, y: 0))
-    node(<b>, pos: graph.pos(x: 0, y: -2))
-    edge(
-      <link>,
-      source(<a>, caption: [output]),
-      sink(<b>, caption: [input]),
-      label: [connection],
-    )
+  #let master = build({
+    node(<c>, pos: pos(x: -2.5, y: 1.5))
+    node(<a>, pos: pos(x: 0, y: 0))
+    node(<b>, pos: pos(x: 0, y: -3))
+    edge(source(<c>), <feed>, sink(<a>))
+    edge(<link>, source(<a>, caption: [output]),
+      sink(<b>, caption: [input]), label: [connection])
   })
-  #let left = subgraph.with-data(
-    master, subgraph.select(master, sink: (<link>,)),
+  #let left = subgraph.with-data(master,
+    subgraph.select(master, sink: (<link>,)),
     data: [left boundary],
-    hedge: h => (winding: 2, caption: h.graph-data.caption),
-  )
-  #let right = subgraph.with-data(
-    master, subgraph.select(master, source: (<link>,)),
+    hedge: h => (winding: 2,
+      caption: h.graph-data.caption))
+  #let right = subgraph.with-data(master,
+    subgraph.select(master, source: (<link>,)),
     data: [right boundary],
-    hedge: h => (caption: h.graph-data.caption),
-  )
-  #let view = graph.cut(master, left: left, right: right, boundary: record => {
-    let b = record.boundary
-    (pos: graph.pos(
-      x: if b.side == "left" { -3 } else { 3 },
-      y: -2 * b.crossing,
-    ))
-  })
+    hedge: h => (caption: h.graph-data.caption))
+  #let view = graph.cut(master, left: left, right: right,
+    boundary: record => {
+      let b = record.boundary
+      let x = if b.side == "left" { -4 } else { 4 }
+      (pos: pos(x: x, y: -3 * b.crossing))
+    })
   #let view = layout(view, layout-algo: "tree")
-  #assert(graph.edges(master).len() == 1)
-  #assert(graph.edges(view).len() == 3)
-  #assert(graph.edge-data(view, <link.1>).label == [connection])
+  #assert(edges(master).len() == 2 and
+    edges(view).len() == 4)
+  #assert(edge-data(view, <link.1>).label == [connection])
   #assert(graph.boundaries(view).len() == 4)
-  #draw(view, unit: 1.6, node-label: node => str(node.name))
+  #draw(view, unit: 15pt, node-radius: 0.48, padding: 0.2,
+    node-label: n => str(n.name), node-stroke: navy + 1pt,
+    edge-style: e => (mark: (end: ">"),
+      mark-position: "center-if-dangling",
+      mark-orientation: "edge",
+      stroke: if e.edge.name == <feed> { navy + 1pt }
+        else { rgb("#087e78") + 1.2pt }),
+    draw-after: (g, _) => {
+      for b in graph.boundaries(g) {
+        let left = b.side == "left"
+        let tag = if left { "L" } else { "R" }
+        cetz.draw.content((b.pos.x, b.pos.y),
+          [*#tag#b.crossing*], padding: 0.3,
+          anchor: if left { "east" } else { "west" })
+      }
+    })
   ```)
-
-  An edge of winding $n$ produces $n + 1$ segments and $2 n$ boundary
-  endpoints. The two outer segments are source and sink stubs, with
-  $n - 1$ intermediate segments between them.
 
   ==== Finding a fragment
 
-  Fragment names run from `<link.0>` to `<link.n>` in source-to-sink
-  order, independently of boundary sides or drawn arrows. Unnamed edges
-  use the prefix `__linnest_cut_edge_ID`. Explicit names simplify subsequent
-  patches. Generated name collisions raise an error.
-
-  Linnest remaps graph, node, edge, and half-edge data, including Typst
-  content and callbacks. Each fragment inherits the original edge label.
-  On an intermediate segment, the source inherits the original sink's data
-  and the sink inherits the original source's data, according to the side
-  each continues.
-
-  Fragments have independent geometry. An original midpoint pin does not
-  constrain the new endpoints. Use `graph.map` for view-specific bends,
-  positions, labels, and `crossing-under` targets. If a target edge was
-  split, specify the corresponding fragment by name.
+  Cut fragments are named `<link.0>` through `<link.n>` in source-to-sink
+  order regardless of boundary sides or drawn arrows (unnamed edges use
+  `__linnest_cut_edge_ID`, so giving edges explicit names makes follow-up
+  patches far clearer; generated name collisions raise an error). Every
+  fragment inherits the original edge label and Typst data, and on each
+  intermediate strip the source inherits the original sink's data while the
+  sink inherits the original source's data to match the sides they
+  continue. Because fragments have fresh geometry (old midpoint pins are
+  not carried over), use `graph.map` to customize view-specific bends,
+  labels, or `crossing-under` fragment targets.
 
   ==== Placing the boundary
 
-  The `boundary` callback receives a node or dangling-edge record for each
-  new endpoint and returns a placement or data patch as for `graph.map`.
-  In the strip above, `record.boundary.side` determines the column and
-  `record.boundary.crossing` the row.
+  For each newly created boundary endpoint, `boundary` receives a node or
+  dangling-edge record and returns a placement or data patch following the
+  same schema as `graph.map` (inherited boundaries from earlier cuts keep
+  their placement and metadata without re-invoking the callback). Its
+  `record.boundary` field exposes everything needed to position the seam:
 
-  The fields of `record.boundary` identify both the endpoint in the view
-  and the original half-edge.
-
-  - `edge` and the optional `node` are IDs in the output graph.
-  - `hedge` identifies the original half-edge on this side. The `side` is
-    `"left"` or `"right"`, and `crossing` counts from zero along the
-    underlying flow.
-  - `data` holds the half-edge annotation, including `boundary.data.caption`
-    in the example. `cut-data` holds the subgraph-wide data for that side.
-  - `origin` records the fragment's origin at creation.
+  - `edge` and the optional `node` identify the endpoint in the cut view.
+  - `hedge` names the original half-edge on this side, `side` is `"left"`
+    or `"right"`, and `crossing` counts from zero along the flow.
+  - `data` holds the half-edge annotation (such as `caption` above) and
+    `cut-data` holds the subgraph-wide data for that side.
+  - `origin` records the fragment's origin when it was created.
 
   #_note("Origins after successive cuts", [
-    On an ordinary node, edge, or half-edge record, `origin` always refers
-    to the immediate input. On a boundary, `boundary.origin` and
-    `boundary.hedge` keep referring to the input of the cut that created
-    it. Only `boundary.edge` and `boundary.node` move to the current anchors.
+    Ordinary node, edge, and half-edge `origin` fields always point to the
+    immediate input graph. On a boundary record, `boundary.origin` and
+    `boundary.hedge` stay anchored to the cut that originally created that
+    boundary, while `boundary.edge` and `boundary.node` track its current
+    view anchors.
   ])
 
-  For nodes and half-edges the record's `origin` is an input ID. Generated
-  nodes have `origin: none`. Edge origins give the input `edge` ID and
-  `name` plus `segment` and `winding`. An uncut edge has `segment: none`
-  and `winding: 0`.
-
-  Inherited boundaries retain their placements, `side`, `crossing`, `data`,
-  and `cut-data`. Only new boundaries invoke the callback.
-
-  After layout, `graph.boundaries(view)` returns descriptors with the
-  current `pos` for use in overlays such as a CeTZ frame in `draw-after`.
-  A dangling endpoint has `node: none` and uses its edge position. An
-  intermediate endpoint uses the position of its auxiliary node.
-
-  Auxiliary nodes can serve as attachment points even though they have
-  zero size. Linnest omits their paint, labels, and custom drawing callbacks.
+  On ordinary records, `origin` is an input ID for nodes and half-edges
+  (`none` for generated auxiliary nodes), and for edges it holds the input
+  `edge` ID, `name`, `segment`, and `winding` (`segment: none, winding: 0`
+  when uncut). After layout, `graph.boundaries(view)` supplies each
+  endpoint's solved `pos`—from the dangling edge position or from its
+  zero-size auxiliary node (which Linnest omits from painting, labels, and
+  custom node callbacks)—ready for overlays in `draw-after`.
 ]
 
 #let overlays-concepts = [
   === Declarative overlays and annulus embeddings
 
-  An overlay marks a cut on a positioned graph without changing its
-  topology. The `overlays` module uses the same Rust geometry in Typst
-  (`linnest.wasm`) and in native Rust and Python (`linnest::svg`).
+  When you want to annotate a physical cut or insertion without splitting
+  the underlying graph topology, the `overlays` module draws curves,
+  seams, punctures, counterterms, and annulus embeddings directly from the
+  solved coordinates using the exact same Rust geometry shared by
+  `linnest.wasm` and native `linnest::svg`.
 
   ==== Final-state cuts
 
-  `overlays.cut-edge-style` opens gaps in the selected propagator strokes.
-  `overlays.cut-through` constructs a dashed curve through the gaps using
-  the solved positions of the propagators.
+  Pair `overlays.cut-edge-style` with `overlays.cut-through` to draw a
+  unitarity cut: the edge style opens clean gaps in the chosen propagators,
+  and the overlay threads a dashed curve from an oriented puncture (⊗ or ⊙)
+  through those gaps to a pennant flag.
 
   #example(```typ
-  #let bubble = layout(
-    build({
-      node(<L>)
-      node(<R>)
-      edge(<in>, sink(<L>), label: [$p$])
-      edge(source(<L>), <top>, sink(<R>), label: [$k$])
-      edge(source(<L>), <bot>, sink(<R>), label: [$p - k$])
-      edge(source(<R>), <out>, label: [$p$])
-    }),
-    layout-algo: "impred",
-  )
-  #let cut = (g, _) => overlays.cut-through(g, (<bot>, <top>))
-  #draw(
-    bubble,
-    unit: 1.6,
-    ..overlays.cut-edge-style(_ => (stroke: rgb("#3d2645") + 1.2pt), (<top>, <bot>)),
-    edge-label: edge => edge.label,
-    label-avoid: cut,
-    draw-after: cut,
-  )
+  #let g = build({
+    node(<a>, pos: pos(x: -2.5, y: 1.3))
+    node(<b>, pos: pos(x: -2.5, y: -1.3))
+    node(<c>, pos: pos(x: 2.5, y: 1.3))
+    node(<d>, pos: pos(x: 2.5, y: -1.3))
+    edge(source(<a>), <top>, sink(<c>), label: [$k$])
+    edge(source(<b>), <bot>, sink(<d>), label: [$p - k$])
+    edge(source(<a>), sink(<b>))
+    edge(source(<c>), sink(<d>))
+    edge(sink(<a>), pos: pos(x: -4.5, y: 1.3),
+      label: [$p$])
+    edge(source(<d>), pos: pos(x: 4.5, y: -1.3),
+      label: [$p$])
+  })
+  #let lines = (<bot>, <top>)
+  #let cut = (g, _) => overlays.cut-through(g, lines)
+  #draw(g, unit: 16pt, node-radius: 0.45,
+    node-stroke: navy + 1pt, node-label: n => str(n.name),
+    ..overlays.cut-edge-style((stroke: navy + 1.2pt),
+      lines, gap: 0.65),
+    edge-label: e => e.label,
+    label-avoid: cut, draw-after: cut,
+    edge-label-style: e => if e.ext { (:) } else {
+      (anchor: "south-east", padding: 0.45)
+    })
   ```)
 
-  The curve starts at an oriented puncture (⊗ or ⊙) and ends in a pennant.
-  `overlays.cut-through(sg, edges, root: "bottom", color: ..., flag: true)`
-  controls the root, color, and flag.
+  The dashed cut curve passes right through the gaps in $k$ and $p - k$
+  while the upright sides of the box remain continuous. Customize its
+  appearance with
+  `overlays.cut-through(sg, edges, root: "bottom", color: ..., flag: true)`.
 
   #_note("Overlay placement and rendering", [
-    Passing the cut callback to `label-avoid` reserves space for the strokes
-    and boxes of cut curves, seam rays, flags, and punctures before label
-    and momentum arrow placement. Passing it to `draw-after` paints the cut.
-    An explicit `(boxes: (...), elements: (...))` dictionary is also valid
-    for `label-avoid`.
+    Passing the same callback to `label-avoid` and `draw-after` both
+    reserves clearance around cut curves, seam rays, flags, and punctures
+    during label placement and paints the overlay on top. `label-avoid`
+    also accepts an explicit `(boxes: (...), elements: (...))` dictionary.
   ])
 
-  Spreading `overlays.cut-edge-style(base, cut-edges, gap: 0.40, dashed-gap: auto,
-  open-gap: 0.0, endpoint: "none")` into `draw(..)` supplies matching
-  `source-style` and `sink-style` callbacks.
+  Spreading
+  `overlays.cut-edge-style(base, cut-edges, gap: 0.40, dashed-gap: auto, open-gap: 0.0, endpoint: "none")`
+  into `draw(..)` generates matching `source-style` and `sink-style`
+  callbacks:
 
-  - Solid strokes have butt caps. Dashed and dotted strokes retain round
-    caps with an automatic gap of at least `0.78`.
-  - End marks include `"hairline"`, `"bar"`, `"slash"`, `"diamond"`,
-    `"diamond-solid"`, `"bead"`, and custom mark dictionaries.
-  - For a free half-edge away from a cut ray,
-    `overlays.half-edge-style(base, endpoint: "hairline")` adds a
-    perpendicular tick.
+  - Solid strokes get crisp butt caps, while dashed and dotted strokes keep
+    round caps with an automatic gap of at least `0.78`.
+  - Cut endpoints accept `"hairline"`, `"bar"`, `"slash"`, `"diamond"`,
+    `"diamond-solid"`, `"bead"`, or a custom mark dictionary.
+  - To add a perpendicular tick on a free half-edge away from a cut ray,
+    use `overlays.half-edge-style(base, endpoint: "hairline")`.
 
   ==== Periodic strips and annulus embeddings
 
   Opening a forward-scattering diagram along its initial-state lines with
-  `graph.cut-edges` produces a periodic strip. Identifying the two copies
-  of its seam gives an annulus.
+  `graph.cut-edges` creates a periodic strip whose left and right seams
+  represent the same line. Mapping that strip conformally onto an annulus
+  glues the two blue seam copies back together along a single radial ray at
+  `-90deg`, sending the upper teal vertices onto the outer ring and the
+  lower amber vertices onto the inner ring.
 
   #example(```typ
   #let box = build({
-    node(<a>, pos: graph.pos(x: -1, y: 0.7))
-    node(<b>, pos: graph.pos(x: -1, y: -0.7))
-    node(<c>, pos: graph.pos(x: 1, y: 0.7))
-    node(<d>, pos: graph.pos(x: 1, y: -0.7))
+    node(<a>, pos: pos(x: -1, y: 0.7))
+    node(<b>, pos: pos(x: -1, y: -0.7))
+    node(<c>, pos: pos(x: 1, y: 0.7))
+    node(<d>, pos: pos(x: 1, y: -0.7))
     edge(<t>, source(<a>), sink(<c>))
     edge(<u>, source(<b>), sink(<d>))
     edge(<l>, source(<a>), sink(<b>))
@@ -2421,99 +2610,101 @@
     edge(<p1>, source(<c>), sink(<a>))
     edge(<p2>, source(<d>), sink(<b>))
   })
-  #let strip = layout(
-    graph.cut-edges(
-      box,
-      (p1: (group: "p1", y: 0.7), p2: (group: "p2", y: -0.7)),
-      x: (left: -2.2, right: 2.2),
-    ),
-    steps: 0,
-    epochs: 0,
-  )
-  #grid(
-    columns: 2,
-    gutter: 2em,
-    align: horizon,
-    draw(strip, unit: 7mm, draw-after: (g, bounds) => {
+  #let strip = layout(graph.cut-edges(box,
+    (p1: (group: "p1", y: 0.7), p2: (group: "p2", y: -0.7)),
+    x: (left: -2.2, right: 2.2)), steps: 0, epochs: 0)
+  #let paint = (unit: 18pt, node-radius: 0.4, node-stroke: navy + 1pt,
+    node-label: n => str(n.name), edge-stroke: navy + 1pt,
+    node-style: n => (fill: if n.name in (<a>, <c>) { rgb("#a3e4d7") }
+      else { rgb("#ffcf73") }))
+  #grid(columns: 2, gutter: 1em, align: center + horizon,
+    draw(strip, ..paint, draw-after: (g, bounds) => {
       overlays.seam-cuts(g, bounds)
       overlays.cut-through(g, (<t>, <u>))
     }),
-    overlays.draw-annulus(strip, unit: 7mm, canonical: true, conformal: true, cuts: ((<t>, <u>),)),
-  )
+    overlays.draw-annulus(strip, ..paint, canonical: true, conformal: true,
+      cuts: ((<t>, <u>),)),
+    [Two seam copies], [One joined seam])
   ```)
 
-  `overlays.seam-cuts(sg, bounds, color: ..., flags: true)` marks the two
-  copies of the seam in blue. In the annulus they coincide along a single
-  rooted ray at `-90deg`. The final-state cut extends radially from the
-  central puncture.
-
-  With initial-state styling, dangling legs reach the strip boundary
-  without a gap (`open-gap: 0.0`). On the annulus they split symmetrically
-  across the seam.
+  In the strip, `overlays.seam-cuts(sg, bounds, color: ..., flags: true)`
+  draws both blue seam copies; in the annulus, the final-state cut extends
+  radially from the central puncture. With initial-state styling, dangling
+  legs meet the strip boundary cleanly (`open-gap: 0.0`) and split
+  symmetrically across the joined seam on the annulus.
 
   #_note("Annulus geometry", [
-    `overlays.draw-annulus(g, ...)` renders the transformed graph directly.
+    `overlays.draw-annulus(g, ...)` renders the embedding directly, while
     `overlays.to-annulus(g, canonical: true, conformal: true, external-stretch: 2.0)`
-    returns the graph and its mapping information. These settings give
-    an inward ⊗, automatic vertical orientation, and proportional stretching
-    of the external legs.
+    returns both the transformed graph and its mapping metadata—giving an
+    inward ⊗ puncture, canonical vertical alignment, and proportionally
+    stretched external legs.
   ])
 
-  Specify radial final-state cuts with `overlays.annulus-cut(info, edges)`
-  or the `cuts` argument to `draw-annulus`.
+  Pass radial final-state cuts via `overlays.annulus-cut(info, edges)` or
+  the `cuts` argument on `draw-annulus`.
 
   ==== Punctures and counterterms
 
-  Punctures and counterterms use physical lengths, so their size is
-  independent of `unit`. Both can appear on a CeTZ canvas or as overlays
-  at graph coordinates.
+  Punctures and UV counterterm symbols are sized in physical lengths so
+  they stay visually consistent regardless of `unit`. You can draw them on
+  a standalone CeTZ canvas or anchor them to a hidden vertex inside
+  `draw-after`.
 
   #example(```typ
-  #cetz.canvas(length: 9mm, {
-    overlays.puncture((0, 0), orientation: "in")
-    overlays.puncture((1, 0), orientation: "out", color: rgb("#2563eb"))
-    for (x, scheme) in ((2.2, "ms-bar"), (3.2, "on-shell"), (4.2, "unspecified")) {
-      overlays.counterterm((x, 0), scheme: scheme)
-    }
-  })
-
+  #let schemes = ("ms-bar", "on-shell", "unspecified")
   #let propagator = build({
-    node(<x>, pos: graph.pos(x: 0, y: 0))
-    edge(<in>, sink(<x>), pos: graph.pos(x: -2, y: 0))
-    edge(source(<x>), <out>, pos: graph.pos(x: 2, y: 0))
+    node(<a>, pos: pos(x: -2, y: 0))
+    node(<x>, pos: pos(x: 0, y: 0))
+    node(<b>, pos: pos(x: 2, y: 0))
+    edge(source(<a>), sink(<x>))
+    edge(source(<x>), sink(<b>))
   })
-  #draw(propagator, unit: 1.4, node-style: (radius: 0, stroke: none), draw-after: (g, _) => {
-    let x = graph.nodes(g).first().pos
-    overlays.counterterm((x.x, x.y), scheme: "on-shell")
+  #let panel(scheme) = draw(propagator, unit: 20pt, node-radius: 0.36,
+    edge-stroke: navy + 1pt,
+    node-stroke: navy + 1pt, node-label: n => if n.name != <x> { str(n.name) },
+    node-style: n => if n.name == <x> { (radius: 0, stroke: none) } else { (:) },
+    draw-after: (g, _) => {
+      let x = nodes(g).find(n => n.name == <x>).pos
+      overlays.counterterm((x.x, x.y), scheme: scheme)
+    })
+  #grid(columns: 3, align: center, gutter: 1em, ..schemes.map(panel), ..schemes)
+  #cetz.canvas(length: 20pt, {
+    for (x, direction) in ((0, "in"), (3, "out")) {
+      overlays.puncture((x, 0), orientation: direction, color: rgb("#087e78"))
+      cetz.draw.content((x + 0.4, 0), direction + "ward", anchor: "west")
+    }
   })
   ```)
 
-  In `overlays.puncture`, `orientation: "in"` denotes an inward puncture
-  (⊗) and `"out"` an outward puncture (⊙).
-
-  `overlays.counterterm` distinguishes three UV counterterm schemes,
-  `"ms-bar"`, `"on-shell"`, and `"unspecified"`. A `draw-after` callback
-  can place the symbol at a node's solved position even when the node
-  itself is invisible.
+  `overlays.counterterm` distinguishes `"ms-bar"`, `"on-shell"`, and
+  `"unspecified"` schemes, while `overlays.puncture` renders an inward (⊗)
+  or outward (⊙) puncture via `orientation: "in"` or `"out"`.
 ]
 
 #let legend-concepts = [
-  === Data-driven legends
+  #block(sticky: true)[
+    === Data-driven legends
 
-  `legend.edge-swatch` renders a sample edge with `draw`. Sharing an
-  `edge-style` callback between the diagram and the legend keeps their
-  strokes, patterns, and marks consistent. The `legend.key` function
-  groups swatches and captions into titled sections.
+    To keep a diagram and its key strictly in sync, `legend.edge-swatch`
+    draws each sample stroke using the same `edge-style` callback passed to
+    `draw`, and `legend.key` arranges swatches and captions into clean
+    titled sections.
+  ]
 
   #example(```typ
   #let ink = rgb("#3d2645")
   #let line(..style) = legend.edge-swatch(
-    unit: 4.2mm,
-    length: 1.8,
-    edge-style: _ => (stroke: ink + 1pt) + style.named(),
+    unit: 5mm,
+    length: 2.3,
+    edge-style: _ => (stroke: ink + 1.1pt) + style.named(),
   )
-  #block(width: 12cm, legend.key(
+  #block(width: 14.5cm, legend.key(
     title: [Diagram key],
+    font-size: 9.5pt,
+    header-size: 10pt,
+    title-size: 11pt,
+    column-gutter: 12pt,
     (
       (
         title: [Propagators],
@@ -2521,16 +2712,16 @@
           (line(), [fermion]),
           (line(pattern: "wave", pattern-amplitude: 0.14, pattern-wavelength: 0.52), [photon]),
           (line(pattern: "coil", pattern-amplitude: 0.14, pattern-wavelength: 0.52), [gluon]),
-          (line(stroke: (paint: ink, thickness: 1pt, dash: "dashed")), [scalar]),
+          (line(stroke: (paint: ink, thickness: 1.1pt, dash: "dashed")), [scalar]),
         ),
       ),
       (
         title: [Topology],
         items: (
           (line(split-gap: 0.5), [cut edge]),
-          (legend.under-crossing-swatch(color: ink), [crossing]),
-          (legend.swatch(width: 1.5, {
-            overlays.rooted-cut-ray((-1.0, 0.0), angle: 0deg, length: 1.4)
+          (legend.under-crossing-swatch(color: ink, length: 5mm, width: 1.5), [crossing]),
+          (legend.swatch(width: 1.8, length: 5mm, {
+            overlays.rooted-cut-ray((-1.2, 0.0), angle: 0deg, length: 1.8)
           }), [final-state cut]),
         ),
       ),
@@ -2538,22 +2729,22 @@
   ))
   ```)
 
-  `legend.under-crossing-swatch` provides a crossing symbol. For custom
-  symbols such as a rooted cut ray, `legend.swatch` accepts CeTZ elements.
+  `legend.under-crossing-swatch` draws a ready-made crossing mark, while
+  `legend.swatch` wraps arbitrary CeTZ elements such as a rooted cut ray.
 
   #_note("Legend width", [
-    `legend.key` divides the available width between sections. In a
-    container without a defined width, wrap the key in a block with an
-    explicit width such as `12cm`.
+    `legend.key` distributes available width across its sections, so inside
+    an unsized container wrap it in a block with an explicit width such as
+    `14.5cm`.
   ])
 
-  Swatches align with the text baseline and can appear inline.
-  For instance, the wavy stroke #_inline-output(legend.edge-swatch(edge-style: _ => (
+  Swatches also align cleanly with the text baseline for inline prose—for
+  example, the wavy stroke #_inline-output(legend.edge-swatch(edge-style: _ => (
     stroke: rgb("#3d2645") + 1.1pt,
     pattern: "wave",
     pattern-amplitude: 0.14,
     pattern-wavelength: 0.55,
-  ))) denotes a photon.
+  ))) represents a photon within running text.
 ]
 
 #let _displayed-code(code) = {
@@ -2563,10 +2754,6 @@
     .filter(line => not line.starts-with(">>>"))
     .map(line => line.trim("<<<", at: start))
     .join("\n")
-}
-
-#let _show-example-source(code, ..args) = {
-  block(raw(_displayed-code(code), lang: "typ", block: true))
 }
 
 // Import here so the style function passed through Tidy doesn't capture
@@ -2584,28 +2771,32 @@
   )
 }
 
+#let _show-example-source(code, ..args) = {
+  block(raw(_displayed-code(code), lang: "typ", block: true))
+  _output(_example-output(code))
+}
+
 #let _show-example-visual(code, ..args) = {
-  let output = _example-output(code)
-  let source = raw(_displayed-code(code), lang: "typ")
-  block(width: 100%, breakable: false, stroke: 0.5pt + rule-color, radius: 3pt, fill: white, {
-    set text(font: "Libertinus Serif", size: 9.5pt)
-    set par(justify: false, leading: 0.4em)
-    std.layout(size => {
-      let code-width = measure(source).width + 18pt
-      let result-width = measure(output).width + 16pt
-      let beside = code-width + result-width <= size.width
-      let pane = calc.min(calc.max(size.width / 2, code-width), size.width - result-width)
-      grid(
-        columns: if beside { (pane, 1fr) } else { (1fr,) },
-        inset: (x: 7pt, y: 6pt),
-        align: (left + horizon, center + horizon),
-        grid.cell(fill: rgb("#f3f6fa"), source),
-        align(center, if result-width > size.width {
-          scale((size.width - 16pt) / result-width * 100%, reflow: true, output)
-        } else { output }),
-      )
-    })
-  })
+  _example-layout(_displayed-code(code), _example-output(code))
+}
+
+// Keep Tidy's parameter text and spacing, with the same white paper as the guide.
+#let _reference-parameter(render, name, ..args) = {
+  let entry = render(name, ..args)
+  block(width: 100%, inset: entry.inset, breakable: name == "source-style", entry.body)
+}
+
+// Keep a docstring's standalone bold subheadings with the text below them.
+// A `show par` rule can't do this: Typst has already resolved `strong` there.
+#let _eval-docstring(docstring, style-args) = {
+  let parts = docstring.split("```")
+  for index in range(0, parts.len(), step: 2) {
+    parts.at(index) = parts.at(index).replace(
+      regex("(?m)^ *(\\*[^*\n]+\\*) *$"),
+      found => "#block(sticky: true, above: 1.1em, below: 0.55em)[" + found.captures.first() + "]",
+    )
+  }
+  tidy.utilities.eval-docstring(parts.join("```"), style-args)
 }
 
 // Online, each reference has its own titled page. In print, `print-name` tells
@@ -2650,11 +2841,58 @@
     ))
     // Signatures may break across pages, but parameters stay in one piece, except
     // the only one that is longer than a page.
-    let parameter-block = style.show-parameter-block
-    let _ = style.insert("show-parameter-block", (name, ..args) => block(
-      breakable: name == "source-style",
-      parameter-block(name, ..args),
-    ))
+    let _ = style.insert("show-parameter-block",
+      _reference-parameter.with(style.show-parameter-block))
+    let _ = style.insert("show-function", (fn, style-args) => {
+      if style-args.colors == auto { style-args.colors = tidy.styles.default.colors }
+      let desc = fn.description
+      let fence = desc.position("```")
+      let (lead, rest) = if fence != none and fence <= 450 {
+        (desc.slice(0, fence), desc.slice(fence))
+      } else {
+        let split = desc.position("\n\n")
+        if split == none or desc.len() <= 450 {
+          (desc, "")
+        } else {
+          (desc.slice(0, split), desc.slice(split))
+        }
+      }
+      block(sticky: true, width: 100%, above: 1.4em, below: 0.4em)[
+        #heading(fn.name, level: style-args.first-heading-level + 1)
+        #if style-args.enable-cross-references {
+          label(style-args.label-prefix + fn.name + "()")
+        }
+        #if lead.trim() != "" {
+          _eval-docstring(lead, style-args)
+        }
+      ]
+      if rest.trim() != "" {
+        _eval-docstring(rest, style-args)
+      }
+      block(breakable: style-args.break-param-descriptions, {
+        heading(
+          tidy.utilities.get-local-name("parameters", style-args: style-args),
+          level: style-args.first-heading-level + 2,
+        )
+        (style-args.style.show-parameter-list)(fn, style-args: style-args)
+      })
+      for (name, info) in fn.args {
+        if style-args.omit-private-parameters and name.starts-with("_") {
+          continue
+        }
+        let types = info.at("types", default: ())
+        let description = info.at("description", default: "")
+        if description == "" and style-args.omit-empty-param-descriptions { continue }
+        (style-args.style.show-parameter-block)(
+          name, types, _eval-docstring(description, style-args),
+          style-args,
+          show-default: "default" in info,
+          default: info.at("default", default: none),
+          function-name: style-args.label-prefix + fn.name,
+        )
+      }
+      v(4.8em, weak: true)
+    })
   }
   // Resolve the full example scope only when rendering a result.
   // Tidy hashes its scope and style on every call: modules in them slow it down.
@@ -2717,8 +2955,8 @@
   #linnest-guide
 
   == Building and querying graphs
-  #graph-objects
   #graph-concepts
+  #graph-objects
   #graph-query-concepts
 
   == Laying out graphs
@@ -2742,9 +2980,12 @@
   Each entry includes examples, a function signature, and parameter
   descriptions.
 
-  In abbreviated examples, `g` denotes the illustrated graph. Captions
-  beneath paired drawings identify the parameter values used for each
-  rendering.
+  Reference listings run against Linnest's shared prelude (`cetz`, the
+  Linnest bindings, and the reusable `samples` fixture module). Each
+  listing sets up any graph it uses and ends with a representative
+  rendering or evaluation call; where a figure shows paired or multi-panel
+  drawings, it compares variations of that displayed call (with panel
+  captions or visual equations distinguishing the variants).
 
   #graph-reference
   #layout-reference
@@ -2784,11 +3025,26 @@
 #show link: set text(fill: accent)
 #show figure.caption: set text(fill: muted, size: 9.5pt)
 #show raw: set text(font: "DejaVu Sans Mono")
-#show selector.or(raw.where(block: true, lang: "typ"), raw.where(block: true, lang: "dot")): set block(
+#show raw.where(block: true): set text(size: 8.5pt)
+#show raw.where(block: true): set par(justify: false, leading: 0.42em)
+#show selector.or(
+  raw.where(block: true, lang: "typ"),
+  raw.where(block: true, lang: "dot"),
+  raw.where(block: true, lang: "text"),
+  raw.where(block: true, lang: "sh"),
+): set block(
   width: 100%,
-  fill: rgb("#f3f6fa"),
-  inset: 8pt,
-  radius: 3pt,
+  breakable: false,
+  above: 1.2em,
+  below: 1.4em,
+  outset: 0.5em,
+  inset: 0pt,
+  radius: 4pt,
+  fill: gradient.linear(
+    dir: ltr,
+    (rgb("#f4f7fb"), 0%), (rgb("#f4f7fb"), 55%),
+    (white, 84%), (white, 100%),
+  ),
 )
 
 // Two parts hold chapters: 1, 2, ... in the guide and A, B, ... in the reference.

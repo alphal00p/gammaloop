@@ -759,6 +759,7 @@
 /// )
 /// #let v = (local.vector)("v")
 /// #let e = v(slot(M, 1))
+/// <<<#(local.to-typst)(e)
 /// >>>#pair("ordinary", to-typst(e), "local", (local.to-typst)(e))
 /// ```
 ///
@@ -771,6 +772,7 @@
 /// )
 /// #let local = init(grammar: rules)
 /// #let sum = (local.math)($x ⊕ x$)
+/// <<<#to-typst(sum)
 /// >>>#change($x ⊕ x$, to-typst(sum))
 /// ```
 ///
@@ -948,6 +950,7 @@
 /// #let rules = (add: (infix: $⊕$, prec: 1, assoc: true),)
 /// #let e = math($x ⊕ x$, grammar: rules, namespace: "lab")
 /// #let style = notation(heads: ("lab::x": $xi$))
+/// <<<#to-typst(e, notation: style)
 /// >>>#change($x ⊕ x$, to-typst(e, notation: style))
 /// ```
 ///
@@ -977,6 +980,7 @@
 /// #let v = p(i)
 /// #let saved = atom(v)
 /// #let twice = add(saved, saved)
+/// <<<#to-typst(twice)
 /// >>>#change(to-typst(v), to-typst(twice))
 /// ```
 ///
@@ -994,6 +998,7 @@
 /// #let S = tensor("S", symmetric: true)
 /// #let F = tensor("F", antisymmetric: true)
 /// #let both(T) = add(T(i, j), T(j, i))
+/// <<<#to-typst(both(S))
 /// >>>#pair("symmetric", to-typst(both(S)), "antisymmetric", to-typst(both(F)))
 /// ```
 ///
@@ -1004,6 +1009,7 @@
 /// #let C = tensor("C", cycle-symmetric: true)
 /// #let turn = sub(C(i, j, k), C(j, k, i))
 /// #let swap = sub(C(i, j, k), C(i, k, j))
+/// <<<#to-typst(turn)
 /// >>>#pair("rotate", to-typst(turn), "exchange", to-typst(swap))
 /// ```
 ///
@@ -1012,6 +1018,7 @@
 /// ```example
 /// #let L = tensor("L", linear: true)
 /// #let e = L(math($x + y$), i)
+/// <<<#to-typst(e)
 /// >>>#change($L_(x+y)^i$, to-typst(e))
 /// ```
 ///
@@ -1023,6 +1030,7 @@
 /// #let style = notation(tags: (
 ///   "lab::field": ctx => text(blue, (ctx.default)()),
 /// ))
+/// <<<#to-typst(Z(i, j), notation: style)
 /// >>>#pair(inspect(Z(i, j)).name, to-typst(Z(i, j)), "lab::field", to-typst(Z(i, j), notation: style))
 /// ```
 ///
@@ -1076,6 +1084,7 @@
 /// #let v = vector("v", namespace: "lab", linear: true)
 /// #let label = v($arrow(x + y)$, i)
 /// #let sum = v(math($x + y$), i)
+/// <<<#to-typst(sum)
 /// >>>#pair("one label", to-typst(label), "linear sum", to-typst(sum))
 /// ```
 ///
@@ -1121,6 +1130,7 @@
 /// ```example
 /// #let plain = dot(p(M), q(M))
 /// #let labelled = dot(p(1, M), q(2, M))
+/// <<<#to-typst(labelled)
 /// >>>#pair("plain", to-typst(plain), "labelled", to-typst(labelled))
 /// ```
 ///
@@ -1139,6 +1149,7 @@
 /// #let mu = slot(M, 1)
 /// #let factor = gamma(mu)
 /// #let explicit = gamma(a, b, mu)
+/// <<<#to-typst(explicit)
 /// >>>#pair("one argument", to-typst(factor), "three arguments", to-typst(explicit))
 /// ```
 ///
@@ -1155,6 +1166,7 @@
 /// ```example
 /// #let factor = gamma0()
 /// #let explicit = gamma0(a, b)
+/// <<<#to-typst(explicit)
 /// >>>#pair("chain factor", to-typst(factor), "explicit slots", to-typst(explicit))
 /// ```
 ///
@@ -1167,6 +1179,7 @@
 /// ```example
 /// #let factor = gamma5()
 /// #let explicit = gamma5(a, b)
+/// <<<#to-typst(explicit)
 /// >>>#pair("chain factor", to-typst(factor), "explicit slots", to-typst(explicit))
 /// ```
 ///
@@ -1179,6 +1192,7 @@
 /// ```example
 /// #let factor = projp()
 /// #let explicit = projp(a, b)
+/// <<<#to-typst(explicit)
 /// >>>#pair("chain factor", to-typst(factor), "explicit slots", to-typst(explicit))
 /// ```
 ///
@@ -1191,6 +1205,7 @@
 /// ```example
 /// #let factor = projm()
 /// #let explicit = projm(a, b)
+/// <<<#to-typst(explicit)
 /// >>>#pair("chain factor", to-typst(factor), "explicit slots", to-typst(explicit))
 /// ```
 ///
@@ -1209,6 +1224,7 @@
 /// #let factors = (gamma(slot(M, 1)), gamma5())
 /// #let states = chain(u(1, B), v(2, B), ..factors)
 /// #let slots = chain(a, b, ..factors)
+/// <<<#to-typst(states)
 /// >>>#pair("bra and ket", to-typst(states), "two slots", to-typst(slots))
 /// ```
 ///
@@ -1232,6 +1248,7 @@
 /// #let a = cyclic(g, h, gamma5())
 /// #let b = cyclic(h, gamma5(), g)
 /// #let difference = sub(a, b)
+/// <<<#to-typst(difference)
 /// >>>#pair("group", to-typst(a), "difference", to-typst(difference))
 /// ```
 ///
@@ -1249,6 +1266,7 @@
 /// #let loop = trace(B, cyclic(
 ///   gamma(slot(M, 1)), gamma(slot(M, 2)),
 /// ))
+/// <<<#to-typst(loop)
 /// >>>#pair("empty", to-typst(empty), "two factors", to-typst(loop))
 /// ```
 ///
@@ -1265,6 +1283,7 @@
 /// #let m = symbol("m", namespace: "lab", tags: ("lab::mass",))
 /// #let n = symbol("m", namespace: "model")
 /// #let style = notation(tags: ("lab::mass": $mu$))
+/// <<<#to-typst(m, notation: style)
 /// >>>#pair(inspect(m).name, to-typst(m, notation: style), inspect(n).name, to-typst(n, notation: style))
 /// ```
 ///
@@ -1294,6 +1313,7 @@
 /// #let style = notation(tags: (
 ///   "lab::weight": ctx => $cal(W)[#ctx.visual-arguments.first()]$,
 /// ))
+/// <<<#to-typst(f(x), notation: style)
 /// >>>#change(to-typst(f(x)), to-typst(f(x), notation: style))
 /// ```
 ///
@@ -1325,6 +1345,7 @@
 /// )
 /// #let T = tensor("T")
 /// #let e = T(slot(R, 0), slot(R, 1), slot(R, 2))
+/// <<<#to-typst(e, settings: (with-dim: true))
 /// >>>#pair("palette", to-typst(e), R.namespace + "::" + R.name, to-typst(e, settings: (with-dim: true)))
 /// ```
 ///
@@ -1339,6 +1360,7 @@
 ///   let T = tensor("T")
 ///   T(slot(R, 1), slot(R, 2, dual: true))
 /// }
+/// <<<#to-typst(show-row("bottom"))
 /// >>>#pair("top", to-typst(show-row("top")), "bottom", to-typst(show-row("bottom")))
 /// ```
 ///
@@ -1349,6 +1371,7 @@
 /// #let R = representation("R", 3, namespace: "dual", is-dual: true)
 /// #let S = representation("S", 3, namespace: "lab", self-dual: true)
 /// #let v(space) = p(slot(space, 1))
+/// <<<#to-typst(v(dual-representation(R)))
 /// >>>#let compare(R) = (to-typst(v(R)), to-typst(v(dual-representation(R))))
 /// >>>#changes("is-dual", compare(R), "self-dual", compare(S))
 /// ```
@@ -1409,6 +1432,7 @@
 /// #let slots = range(1, 6).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
+/// <<<#to-typst(row)
 /// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
@@ -1424,6 +1448,7 @@
 /// #let slots = range(1, 6).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
+/// <<<#to-typst(row)
 /// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
@@ -1439,6 +1464,7 @@
 /// #let slots = range(1, 6).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
+/// <<<#to-typst(row)
 /// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
@@ -1454,6 +1480,7 @@
 /// #let slots = range(1, 6).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
+/// <<<#to-typst(row)
 /// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
@@ -1470,6 +1497,7 @@
 /// #let slots = range(1, 6).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
+/// <<<#to-typst(row)
 /// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
@@ -1485,6 +1513,7 @@
 /// #let slots = range(1, 6).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
+/// <<<#to-typst(row)
 /// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
@@ -1500,6 +1529,7 @@
 /// #let slots = range(1, 6).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
+/// <<<#to-typst(row)
 /// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
@@ -1515,6 +1545,7 @@
 /// #let slots = range(1, 6).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
+/// <<<#to-typst(row)
 /// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
@@ -1535,6 +1566,7 @@
 ///   slot(L, "mu", dual: d),
 ///   slot(L, $mu_1$, dual: d),
 /// )
+/// <<<#to-typst(row(true))
 /// >>>#pair("dual: false", to-typst(row(false)), "dual: true", to-typst(row(true)))
 /// ```
 ///
@@ -1545,6 +1577,7 @@
 /// #let n = symbol("n")
 /// #let v = p(slot(M, atom(n)))
 /// #let w = q(slot(M, n))
+/// <<<#to-typst(to-dots(contract(mul(v, w))))
 /// >>>#change(to-typst(mul(v, w)), to-typst(to-dots(contract(mul(v, w)))))
 /// ```
 ///
@@ -1556,8 +1589,8 @@
   /// The label for this index.
   ///
   /// - An integer picks a name from the palette, if available.
-  /// - A string names a Symbolica identifier and uses Symbolica's
-  ///   native quoted Typst output.
+  /// - A string names a Symbolica identifier and renders as upright
+  ///   identifier text (such as `mu` rather than the Greek glyph $mu$).
   /// - Math such as `$mu_1$` attaches the written notation as safe
   ///   display metadata on a symbolic index.
   /// - Bytes supply an Atom for the index.
@@ -1579,6 +1612,7 @@
 /// ```example
 /// #let g = metric(mink(4), 1, 2)
 /// #let h = metric(euc(3), i, j)
+/// <<<#to-typst(g)
 /// >>>#pair("Minkowski", to-typst(g), "Euclidean", to-typst(h))
 /// ```
 ///
@@ -1595,6 +1629,7 @@
 /// #let upper = slot(R, 1)
 /// #let lower = slot(R, 2, dual: true)
 /// #let id = identity-tensor(R, upper, lower)
+/// <<<#to-typst(id)
 /// >>>#pair("two labels", to-typst(identity-tensor(R, 1, 2)), "one dual", to-typst(id))
 /// ```
 ///
@@ -1610,6 +1645,7 @@
 /// #let R = lor(4)
 /// #let flat = flat-tensor(R, 1, 2)
 /// #let dual = dual-representation(R)
+/// <<<#to-typst(flat)
 /// >>>#pair("base", to-typst(flat), "dual", to-typst(flat-tensor(dual, 1, 2)))
 /// ```
 ///
@@ -1624,6 +1660,7 @@
 /// ```example
 /// #let v(R) = p(slot(R, 1))
 /// #let dual(R) = v(dual-representation(R))
+/// <<<#to-typst(dual(lor(4)))
 /// >>>#let compare(R) = (to-typst(v(R)), to-typst(dual(R)))
 /// >>>#changes("Lorentz", compare(lor(4)), "Euclidean", compare(euc(3)))
 /// ```
@@ -1639,6 +1676,7 @@
 /// ```example
 /// #let terms = (p(i), q(i), p(i))
 /// #let sum = add(..terms)
+/// <<<#to-typst(sum)
 /// >>>#change($#p(i) + #q(i) + #p(i)$, to-typst(sum))
 /// ```
 ///
@@ -1650,6 +1688,7 @@
 ///
 /// ```example
 /// #let product = mul(2, x, x, y)
+/// <<<#to-typst(product)
 /// >>>#change($2 std.sym.dot.c x std.sym.dot.c x std.sym.dot.c y$, to-typst(product))
 /// ```
 ///
@@ -1661,6 +1700,7 @@
 /// ```example
 /// #let difference = sub(x, y)
 /// #let opposite = neg(difference)
+/// <<<#to-typst(opposite)
 /// >>>#change(to-typst(difference), to-typst(opposite))
 /// ```
 ///
@@ -1673,6 +1713,7 @@
 /// ```example
 /// #let total = add(p(i), q(i))
 /// #let left = sub(total, q(i))
+/// <<<#to-typst(left)
 /// >>>#change($(#to-typst(total)) - #q(i)$, to-typst(left))
 /// ```
 ///
@@ -1684,6 +1725,7 @@
 ///
 /// ```example
 /// #let fraction = div(mul(6, x), mul(9, y))
+/// <<<#to-typst(fraction)
 /// >>>#change($(6 x)/(9 y)$, to-typst(fraction))
 /// ```
 ///
@@ -1696,6 +1738,7 @@
 /// ```example
 /// #let square = pow(add(x, y), 2)
 /// #let inverse = pow(add(x, y), -2)
+/// <<<#to-typst(square)
 /// >>>#pair("2", to-typst(square), "−2", to-typst(inverse))
 /// ```
 ///
@@ -1715,6 +1758,7 @@
 /// #let show-as(preset) = to-string(e,
 ///   settings: print-settings(preset: preset),
 /// )
+/// <<<#raw(show-as("compact"))
 /// >>>#pair("compact", raw(show-as("compact")), "typst", raw(show-as("typst")))
 /// ```
 ///
@@ -1728,6 +1772,7 @@
 ///     symbol-scripts: s, commas: c,
 ///   ),
 /// )
+/// <<<#raw(show-as(false, true))
 /// >>>#variants(((true, false), (false, false), (false, true)),
 /// >>>  (s, c) => raw(show-as(s, c)),
 /// >>>)
@@ -1739,6 +1784,7 @@
 /// #let show-as(d) = to-string(p(i),
 ///   settings: print-settings(with-dim: d),
 /// )
+/// <<<#raw(show-as(true))
 /// >>>#pair("false", raw(show-as(false)), "true", raw(show-as(true)))
 /// ```
 ///
@@ -1750,6 +1796,7 @@
 /// #let show-as(b) = to-string(e,
 ///   settings: print-settings(parens: b),
 /// )
+/// <<<#raw(show-as(true))
 /// >>>#pair("true", raw(show-as(true)), "false", raw(show-as(false)))
 /// ```
 ///
@@ -1764,6 +1811,7 @@
 ///   let s = print-settings(index-subscripts: flag)
 ///   to-string(label, settings: s)
 /// }
+/// <<<#raw(show-as(true))
 /// >>>#assert(show-as(true) != show-as(false))
 /// >>>#pair("true", raw(show-as(true)), "false", raw(show-as(false)))
 /// ```
@@ -1813,6 +1861,7 @@
 /// #let draw(layout) = to-typst(e, notation: notation(
 ///   tensor-layout: layout,
 /// ))
+/// <<<#draw("ports")
 /// >>>#variants((("ports",), ("schoonschip",), ("call",)), draw)
 /// ```
 ///
@@ -1824,6 +1873,7 @@
 /// #let cind = function("cind")
 /// #let e = A(x, 7, cind(0, 1))
 /// #let style(s) = notation(component-style: s)
+/// <<<#to-typst(e, notation: style("array"))
 /// >>>#pair("superscript", to-typst(e, notation: style("superscript")), "array", to-typst(e, notation: style("array")))
 /// ```
 ///
@@ -1835,6 +1885,7 @@
 /// #let style(gap, dim) = notation(
 ///   index-gap: gap, with-dim: dim,
 /// )
+/// <<<#to-typst(e, notation: style(0.7em, true))
 /// >>>#variants(((0.05em, false), (0.7em, false), (0.7em, true)),
 /// >>>  (a, b) => to-typst(e, notation: style(a, b)),
 /// >>>)
@@ -1848,6 +1899,7 @@
 /// #let style(gap, brackets) = notation(
 ///   factor-gap: gap, parens: brackets,
 /// )
+/// <<<#to-typst(e, notation: style(0.8em, false))
 /// >>>#variants(((0.05em, true), (0.8em, true), (0.8em, false)),
 /// >>>  (a, b) => to-typst(e, notation: style(a, b)),
 /// >>>)
@@ -1862,6 +1914,7 @@
 /// #let style(s, c) = notation(
 ///   symbol-scripts: s, commas: c,
 /// )
+/// <<<#to-typst(e, notation: style(false, true))
 /// >>>#variants(((true, false), (false, false), (false, true)),
 /// >>>  (a, b) => to-typst(e, notation: style(a, b)),
 /// >>>)
@@ -1873,6 +1926,7 @@
 /// #let base = (tensor-layout: "call", commas: false)
 /// #let first = notation(settings: base)
 /// #let second = notation(settings: base, commas: true)
+/// <<<#to-typst(metric(M, 1, 2), notation: second)
 /// >>>#pair("inherited", to-typst(metric(M, 1, 2), notation: first), "overridden", to-typst(metric(M, 1, 2), notation: second))
 /// ```
 ///
@@ -1888,6 +1942,7 @@
 ///     $cal(F)[#arg]$
 ///   }),
 /// )
+/// <<<#to-typst(f(x), notation: style)
 /// >>>#change(to-typst(f(x)), to-typst(f(x), notation: style))
 /// ```
 ///
@@ -1902,6 +1957,7 @@
 ///   classes: ("antisymmetric": ctx => text(blue, (ctx.default)())),
 /// )
 /// #let expr = mul(w(x), F(i, j))
+/// <<<#to-typst(expr, notation: style)
 /// >>>#change(to-typst(expr), to-typst(expr, notation: style))
 /// ```
 ///
@@ -1988,6 +2044,7 @@
 /// ))
 /// #let last = notation(heads: ("spenso::x": $xi$))
 /// #let both = merge-notation(first, last)
+/// <<<#to-typst(add(x, y), notation: both)
 /// >>>#pair("first", to-typst(add(x, y), notation: first), "merged", to-typst(add(x, y), notation: both))
 /// ```
 ///
@@ -2016,6 +2073,7 @@
 /// #let style = notation(tensor-layout: "call")
 /// #let first = to-typst(e, settings: details)
 /// #let second = to-typst(e, notation: style)
+/// <<<#second
 /// >>>#pair("settings", first, "notation", second)
 /// ```
 ///
@@ -2047,6 +2105,7 @@
 /// #let style = print-settings(with-dim: true)
 /// #let short = to-string(e)
 /// #let full = to-string(e, settings: style)
+/// <<<#raw(full)
 /// >>>#pair("default", raw(short), "with-dim", raw(full))
 /// ```
 ///
@@ -2069,6 +2128,7 @@
 /// #let F = tensor("F", antisymmetric: true)
 /// #let e = F(i, j)
 /// #let tree = inspect(e)
+/// <<<#raw(tree.name)
 /// >>>#grid(columns: 2, gutter: 6pt, align: horizon,
 /// >>>  [expression], to-typst(e), [node], tree.kind, [name], raw(tree.name),
 /// >>>  [arguments], str(tree.arguments.len()), [antisymmetric], repr(tree.antisymmetric),
@@ -2088,6 +2148,7 @@
 /// #let f = function("f")
 /// #let e = f(3)
 /// #let cooked = cook-function(e)
+/// <<<#to-typst(cooked)
 /// >>>#pair(inspect(e).kind, to-typst(e), inspect(cooked).kind, to-typst(cooked))
 /// ```
 ///
@@ -2101,6 +2162,7 @@
 /// #let h = function("h")
 /// #let e = p(slot(M, atom(h(1))))
 /// #let cooked = cook-indices(e)
+/// <<<#to-typst(cooked)
 /// >>>#change(to-typst(e), to-typst(cooked))
 /// ```
 ///
@@ -2115,6 +2177,7 @@
 ///   gamma(slot(M, 1)), gamma(slot(M, 2)),
 /// )
 /// #let adjoint = dirac-adjoint(e)
+/// <<<#to-typst(adjoint)
 /// >>>#change(to-typst(e), to-typst(adjoint))
 /// ```
 ///
@@ -2127,6 +2190,7 @@
 /// ```example
 /// #let e = mul(metric(V, i, j), p(j))
 /// #let free = list-dangling(e)
+/// <<<#free.map(to-typst).join([, ])
 /// >>>#pair("expression", to-typst(e), "free slot", free.map(to-typst).join([, ]))
 /// ```
 ///
@@ -2150,6 +2214,7 @@
 ///   trace(cof(3), cyclic(T(1), T(2))),
 /// )
 /// #let reduce(e) = to-typst(simplify-algebra(e))
+/// <<<#reduce(loops)
 /// >>>#changes("traces", (to-typst(loops), reduce(loops)),
 /// >>>  "chain", (to-typst(line), reduce(line)))
 /// ```
@@ -2164,6 +2229,7 @@
 ///   gamma(slot(M, 2)), gamma(q(M)),
 /// ))
 /// #let result = simplify-algebra(loop, contract: "dots")
+/// <<<#to-typst(result)
 /// >>>#pair("trace", to-typst(loop), "reduced", to-typst(result))
 /// ```
 ///
@@ -2177,11 +2243,12 @@
 /// #let result = simplify-algebra(
 ///   e, contract: "selected", representations: (V,),
 /// )
+/// <<<#to-typst(result)
 /// >>>#change(to-typst(e), to-typst(result))
 /// ```
 ///
-/// Color invariants can be written in terms of the fundamental dimension.
-/// `gamma-ordering: "canonical"` sorts the matrices of an open chain.
+/// `color-substitute-cof-dimension-invariants: true` rewrites group
+/// invariants in terms of the fundamental dimension.
 ///
 /// ```example
 /// #let t = function("t")
@@ -2190,10 +2257,18 @@
 /// #let explicit = simplify-algebra(
 ///   loop, color-substitute-cof-dimension-invariants: true,
 /// )
+/// <<<#to-typst(explicit)
+/// >>>#change(to-typst(loop), to-typst(explicit))
+/// ```
+///
+/// `gamma-ordering: "canonical"` sorts the gamma matrices of an open chain
+/// into canonical index order.
+///
+/// ```example
 /// #let line = chain(a, b, gamma(slot(M, 2)), gamma(slot(M, 1)))
 /// #let sorted = simplify-algebra(line, gamma-ordering: "canonical")
-/// >>>#changes("invariants", (to-typst(loop), to-typst(explicit)),
-/// >>>  "ordering", (to-typst(line), to-typst(sorted)))
+/// <<<#to-typst(sorted)
+/// >>>#change(to-typst(line), to-typst(sorted))
 /// ```
 ///
 /// `gamma-scheme` selects the treatment of $gamma_5$ outside four
@@ -2213,6 +2288,7 @@
 /// #let naive = simplify-algebra(
 ///   word, gamma-scheme: "anticommuting-gamma5-pairs",
 /// )
+/// <<<#to-typst(bmhv)
 /// >>>#changes("bmhv", (to-typst(word), to-typst(bmhv)),
 /// >>>  "anticommuting", (to-typst(word), to-typst(naive)))
 /// ```
@@ -2228,6 +2304,7 @@
 ///   bmhv-dimension: "D", bmhv-hat-dimension: "Dh",
 /// )
 /// #let restricted = reduce(bmhv-four-dimensional: (p,))
+/// <<<#to-typst(restricted)
 /// >>>#changes("general", (to-typst(e), to-typst(reduce())),
 /// >>>  "restricted", (to-typst(e), to-typst(restricted)))
 /// ```
@@ -2246,6 +2323,7 @@
 ///   axial, epsilon-convention: "real-plus",
 /// )
 /// #let style = notation(heads: ("spenso::epsilon": $epsilon$))
+/// <<<#to-typst(contracted, notation: style)
 /// >>>#let show-it = to-typst.with(notation: style)
 /// >>>#changes("pair", (show-it(e), show-it(contracted)),
 /// >>>  "trace", (show-it(axial), show-it(real)))
@@ -2257,6 +2335,7 @@
 /// #let e = mul(add(mul(x, p(i)), mul(y, p(i))), q(i))
 /// #let reduce = simplify-algebra.with(e, contract: "dots")
 /// #let grouped = reduce(collect-factors: true)
+/// <<<#to-typst(grouped)
 /// >>>#pair("default", to-typst(reduce()), "grouped", to-typst(grouped))
 /// ```
 ///
@@ -2422,6 +2501,7 @@
 /// ```example
 /// #let e = mul(metric(M, 1, 2), p(slot(M, 2)))
 /// #let result = contract(e)
+/// <<<#to-typst(result)
 /// >>>#change(to-typst(e), to-typst(result))
 /// ```
 ///
@@ -2434,6 +2514,7 @@
 /// ```example
 /// #let indexed = mul(p(i), q(i))
 /// #let result = to-dots(contract(indexed))
+/// <<<#to-typst(result)
 /// >>>#change(to-typst(indexed), to-typst(result))
 /// ```
 ///
@@ -2446,6 +2527,7 @@
 /// ```example
 /// #let e = dot(p(M), q(M))
 /// #let opened = undo-dots(e)
+/// <<<#to-typst(opened)
 /// >>>#change(to-typst(e), to-typst(opened))
 /// ```
 ///
@@ -2458,6 +2540,7 @@
 /// ```example
 /// #let e = mul(metric(V, i, j), p(j))
 /// #let wrapped = wrap-dummies(e, "w")
+/// <<<#to-typst(wrapped)
 /// >>>#pair("before", to-typst(e), "dummies", to-typst(wrapped))
 /// ```
 ///
@@ -2470,6 +2553,7 @@
 /// ```example
 /// #let left = wrap-indices(p(i), "L")
 /// #let right = wrap-indices(p(i), "R")
+/// <<<#to-typst(left)
 /// >>>#pair("L", to-typst(left), "R", to-typst(right))
 /// ```
 ///

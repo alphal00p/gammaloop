@@ -42,6 +42,32 @@
 #show heading.where(level: 5): set heading(numbering: none, outlined: false, bookmarked: false)
 #show link: set text(fill: accent)
 #show raw: set text(font: "DejaVu Sans Mono")
+#show raw.where(block: true): set text(size: 8.5pt)
+#show raw.where(block: true): set par(justify: false, leading: 0.42em)
+#show selector.or(
+  raw.where(block: true, lang: "typ"),
+  raw.where(block: true, lang: "typst"),
+  raw.where(block: true, lang: "text"),
+): set block(
+  width: 100%,
+  breakable: false,
+  above: 1.2em,
+  below: 1.4em,
+  outset: 0.5em,
+  inset: 0pt,
+  radius: 4pt,
+  fill: gradient.linear(
+    dir: ltr,
+    (rgb("#f7f2fa"), 0%), (rgb("#f7f2fa"), 55%),
+    (white, 84%), (white, 100%),
+  ),
+)
+#show table: it => {
+  show raw.where(block: true): set block(
+    width: auto, inset: 0pt, outset: 0pt, fill: none, above: 0pt, below: 0pt,
+  )
+  it
+}
 
 #let callout(title, body) = block(
   width: 100%,
@@ -106,27 +132,57 @@
     text(size: 8.5pt, fill: muted, args.map(repr).join(" · ")), render(..args),
   )).flatten(),
 )
-#let example-layout(code, preview, stacked: false) = layout(size => context {
-  set text(font: body-font, size: body-size)
-  set par(justify: false)
-  set table(stroke: rule, inset: (x: 8pt, y: 6pt), align: horizon)
-  let source = text(size: 9.6pt, code)
-  let result = text(size: 11.5pt, preview)
-  // Stack wide equations as well as long snippets, using the actual type sizes.
-  let wide = stacked or measure(source).width > 58% * size.width - 16pt or (
-    measure(result).width > 42% * size.width - 16pt
+#let _example-code(code) = {
+  set par(justify: false, leading: 0.42em)
+  show raw.where(block: true): set block(
+    width: auto, inset: 0pt, outset: 0pt, fill: none, above: 0pt, below: 0pt,
   )
-  block(
-    width: 100%, breakable: false, radius: 3pt, stroke: rule,
-    above: 0.9em, below: 1.1em,
-    grid(
-      columns: if wide { (1fr,) } else { (58%, 42%) },
-      inset: (x: 8pt, y: 8pt), align: (left + horizon, center + horizon),
-      grid.cell(source),
-      grid.cell(fill: pale-accent, align: center + horizon, result),
-    ),
-  )
-})
+  show raw: set text(size: 8.5pt)
+  code
+}
+
+#let _example-listing(code) = block(
+  width: 100%,
+  outset: 0.5em,
+  radius: 4pt,
+  fill: gradient.linear(
+    dir: ltr,
+    (rgb("#f7f2fa"), 0%), (rgb("#f7f2fa"), 55%),
+    (white, 84%), (white, 100%),
+  ),
+  code,
+)
+
+#let example-layout(code, preview, stacked: false) = block(
+  width: 100%, breakable: false, above: 1.3em, below: 1.5em,
+  {
+    set text(font: body-font, size: body-size)
+    set par(justify: false, leading: 0.42em)
+    set table(stroke: rule, inset: (x: 8pt, y: 6pt), align: horizon)
+    let source = _example-code(code)
+    let result = text(size: 11pt, preview)
+    layout(size => context {
+      let gap = 1.2em.to-absolute()
+      let code-width = measure(source).width
+      let output-width = calc.max(
+        measure(result).width,
+        measure(width: size.width, result).width,
+      )
+      let beside = not stacked and output-width <= 0.52 * size.width and (
+        code-width + output-width + gap <= size.width
+      )
+      grid(
+        columns: if beside { (1fr, auto) } else { (1fr,) },
+        align: horizon,
+        gutter: gap,
+        _example-listing(source),
+        align(center, if output-width > size.width {
+          scale(size.width / output-width * 100%, reflow: true, result)
+        } else { result }),
+      )
+    })
+  },
+)
 #let docs = tidy.parse-module(
   read("lib.typ"),
   name: "tydenso",
@@ -145,7 +201,58 @@
   let parameter-block = style.show-parameter-block
   style.show-parameter-block = (default: none, ..args) => {
     let shown = if default != none { public-defaults.at(default, default: default) }
-    parameter-block(..args, default: shown)
+    let entry = parameter-block(..args, default: shown)
+    block(width: 100%, inset: entry.inset, breakable: false, entry.body)
+  }
+  style.show-function = (fn, style-args) => {
+    if style-args.colors == auto { style-args.colors = tidy.styles.default.colors }
+    let desc = fn.description
+    let fence = desc.position("```")
+    let (lead, rest) = if fence != none and fence <= 450 {
+      (desc.slice(0, fence), desc.slice(fence))
+    } else {
+      let split = desc.position("\n\n")
+      if split == none or desc.len() <= 450 {
+        (desc, "")
+      } else {
+        (desc.slice(0, split), desc.slice(split))
+      }
+    }
+    block(sticky: true, width: 100%, above: 1.4em, below: 0.4em)[
+      #heading(fn.name, level: style-args.first-heading-level + 1)
+      #if style-args.enable-cross-references {
+        label(style-args.label-prefix + fn.name + "()")
+      }
+      #if lead.trim() != "" {
+        tidy.utilities.eval-docstring(lead, style-args)
+      }
+    ]
+    if rest.trim() != "" {
+      tidy.utilities.eval-docstring(rest, style-args)
+    }
+    block(breakable: style-args.break-param-descriptions, {
+      heading(
+        tidy.utilities.get-local-name("parameters", style-args: style-args),
+        level: style-args.first-heading-level + 2,
+      )
+      (style-args.style.show-parameter-list)(fn, style-args: style-args)
+    })
+    for (name, info) in fn.args {
+      if style-args.omit-private-parameters and name.starts-with("_") {
+        continue
+      }
+      let types = info.at("types", default: ())
+      let description = info.at("description", default: "")
+      if description == "" and style-args.omit-empty-param-descriptions { continue }
+      (style-args.style.show-parameter-block)(
+        name, types, tidy.utilities.eval-docstring(description, style-args),
+        style-args,
+        show-default: "default" in info,
+        default: info.at("default", default: none),
+        function-name: style-args.label-prefix + fn.name,
+      )
+    }
+    v(4.8em, weak: true)
   }
   style
 }
@@ -154,7 +261,7 @@
   scope: (tydenso: tydenso, comparison: comparison, change: change),
   preamble: example-preamble,
   mode: "markup",
-  layout: example-layout.with(stacked: true),
+  layout: example-layout,
 )
 #show raw.where(lang: "worked"): worked-example
 
@@ -236,8 +343,9 @@
 
 = Metric contraction
 
-Tydenso evaluates symbolic tensor expressions in Typst 0.15.0 or newer.
-The package on Typst Universe includes the WebAssembly engine and runs
+Tydenso evaluates symbolic tensor algebra directly inside Typst 0.15.0 or
+newer. The package on Typst Universe bundles the WebAssembly engine, so
+every contraction, Dirac trace, and color reduction runs at compile time
 without a separate Symbolica installation.
 
 #raw(
@@ -246,9 +354,10 @@ without a separate Symbolica installation.
   block: true,
 )
 
-A _slot_ pairs an index with its representation. In four-dimensional
-Minkowski space, `slot(V, 1)` and `slot(V, 2)` display as $mu$ and $nu$.
-Reusing the second slot on the vector specifies a contraction over $nu$.
+Every tensor index is represented by a _slot_, pairing an index label with
+the space it belongs to. In four-dimensional Minkowski space, `slot(V, 1)`
+and `slot(V, 2)` print as $mu$ and $nu$; repeating `nu` on both the metric
+and the vector instructs `contract` to sum over it.
 
 ```worked
 #let V = mink(4)
@@ -266,16 +375,17 @@ $
 $
 ```
 
-Each tensor constructor stores the exact Symbolica expression, or _Atom_,
-in versioned metadata attached to the rendered math. `math` combines the
-annotated factors and returns Atom bytes for `contract`. The result can
-be typeset with `to-typst` or used in further calculations.
+Internally, every tensor constructor attaches the exact Symbolica
+expression—an _Atom_—as versioned metadata on the rendered math. Passing a
+Typst equation to `math` combines those annotated factors into raw Atom
+bytes for `contract`, whose result can be typeset with `to-typst` or fed
+directly into further reductions.
 
 == Using a local copy
 
 For local development, copy or symlink the repository's `tydenso/typst`
-directory into Typst's local package directory. On Linux, use the
-following path for this version.
+directory into Typst's local package tree (on Linux, the path below for
+this release):
 
 #raw(
   "~/.local/share/typst/packages/local/tydenso/" + package-version,
@@ -283,14 +393,14 @@ following path for this version.
   block: true,
 )
 
-Import the local package as #raw("@local/tydenso:" + package-version).
-Within a checkout, the entry point is `tydenso/typst/lib.typ`. Keep the
-compressed engine and its loader in the package directory.
+You can then import #raw("@local/tydenso:" + package-version), or import
+`tydenso/typst/lib.typ` directly inside a checkout, keeping the compressed
+engine and its loader alongside the source files.
 
 == Spenso's Python API and Typst
 
-Spenso and Tydenso use the same tensor model. The main difference in
-constructing a contraction is the syntax for assigning indices.
+Spenso and Tydenso share the same underlying tensor model, differing
+mainly in how slots are constructed:
 
 #table(
   columns: (1fr, 1fr),
@@ -298,11 +408,16 @@ constructing a contraction is the syntax for assigning indices.
   stroke: 0.4pt + rgb("#d7cfda"),
   table.header([*Python*], [*Typst*]),
   [```python
+from symbolica.community.tensor import (
+    Representation,
+    TensorExpression,
+    TensorName,
+)
 V = Representation.mink(4)
 mu = V("mu")
 nu = V("nu")
-p = TensorName("p")
-expr = TensorName.g(mu, nu) * p(nu)
+p = TensorName.vector("p")
+expr = TensorExpression.g(mu, nu) * p(nu)
 ```],
   [```typst
 #let V = mink(4)
@@ -313,18 +428,19 @@ expr = TensorName.g(mu, nu) * p(nu)
 ```],
 )
 
-In Python, calling a representation creates a slot. In Typst,
-representations and slots are dictionaries, so the equivalent operation
-is `slot(V, 1)`. The rank-one tensor name `p` is callable in both languages.
+Whereas Python calls a representation object directly to construct a
+slot, Typst represents spaces and slots as plain dictionaries and uses
+`slot(V, 1)` instead; rank-one tensor names like `p` are callable in both.
 
 = Tensor expressions
 
 == Choosing index names
 
-A representation's _palette_ maps integer slots to index names.
-The built-in palettes start at `1` and repeat after their last name, adding
-a numeric subscript on each subsequent cycle. For example,
-`slot(mink(4), 5)` displays as $lambda$ and `slot(mink(4), 9)` as $mu_1$.
+Instead of requiring manual Greek or Latin names for every index, each
+representation carries a _palette_ mapping positive integers to display
+symbols. Built-in palettes cycle after their last name and append a numeric
+subscript on subsequent cycles—so `slot(mink(4), 5)` displays as $lambda$
+and `slot(mink(4), 9)` as $mu_1$.
 
 #{
   import tydenso: *
@@ -348,12 +464,16 @@ a numeric subscript on each subsequent cycle. For example,
   ))
 }
 
-The `mink` and `lor` representations share a palette but differ under
-duality. Minkowski space uses an inline metric and is self-dual. For
-`lor`, the dual has the same index names on the opposite script row.
+`mink` and `lor` share the same Greek palette yet behave differently
+under duality: Minkowski space carries an inline metric and is self-dual,
+whereas the dual of `lor` flips its indices onto the opposite script row.
 
-A custom representation can specify its own palette with `indices`.
-For a two-name palette, the second cycle starts at slot `3`.
+Custom representations can define their own palette through `indices`
+(without `indices`, integer slots render as plain numbers). Explicit
+labels bypass the palette altogether: a math label like $rho_2$ creates a
+symbolic index with that exact display form, while a string names a
+Symbolica identifier. Passing `with-dim: true` to `notation` annotates
+each index with its representation and dimension.
 
 ```worked
 #let M = representation(
@@ -361,7 +481,7 @@ For a two-name palette, the second cycle starts at slot `3`.
   4,
   namespace: "example",
   self-dual: true,
-  indices: ($mu$, $nu$),
+  indices: ($std.sym.mu$, $std.sym.nu$),
 )
 #let T = tensor("T", namespace: "example")
 #let expression = T(
@@ -375,16 +495,9 @@ For a two-name palette, the second cycle starts at slot `3`.
 $ #to-typst(expression, notation: detailed) $
 ```
 
-Without `indices`, a custom representation displays integer slots as
-numbers. The notation option `with-dim: true` includes the representation
-and its dimension on each index.
-
-Explicit labels bypass the palette. A math label such as $rho_2$ defines
-a symbolic index with that exact notation, while a string names a
-Symbolica identifier.
-
-Slot and representation dictionaries expose their fields before tensor
-construction. This allows dimension and duality checks in Typst code.
+Because spaces and slots are ordinary Typst dictionaries, you can inspect
+their `name`, `dimension`, `index`, and `dual` fields before building any
+tensor—useful when writing generic helpers or checking dimensions in loops.
 
 ```worked
 #let color = cof(3)
@@ -401,33 +514,33 @@ construction. This allows dimension and duality checks in Typst code.
 )
 ```
 
-The `index` field retains its original value, so `i.index` is `1` even
-when the tensor displays $i$. Code that generates slots in a loop can
-use these values independently of the notation.
-
-`dual-representation` returns the paired representation. The constructors
-`metric`, `identity-tensor`, and `flat-tensor` accept both index labels
-and existing slots.
+`i.index` preserves the raw value `1` even though the slot typesets as
+$i$. Use `dual-representation` to obtain the paired dual space;
+`metric`, `identity-tensor`, and `flat-tensor` accept both raw index labels
+and pre-built slots.
 
 == Permutation symmetry
 
-`tensor` registers symmetry on the Symbolica symbol, as in Spenso's
-`TensorName`. For an antisymmetric tensor, exchanging two arguments
-reverses the sign. The sum of the two orderings therefore vanishes
-during expression construction.
+Declaring a tensor with `symmetric: true`, `antisymmetric: true`, or
+`cycle-symmetric: true` registers that symmetry directly on the Symbolica
+symbol, matching Spenso's `TensorName`. For an antisymmetric tensor $F$,
+swapping its two indices flips the sign, so the sum of both orderings
+cancels immediately during construction.
 
 ```worked
 #let V = euc(3)
-#let mu-slot = slot(V, $mu$)
-#let nu-slot = slot(V, $nu$)
+#let mu-slot = slot(V, $std.sym.mu$)
+#let nu-slot = slot(V, $std.sym.nu$)
 #let F = tensor("F", antisymmetric: true)
 
 #let cancellation = math($#F(mu-slot, nu-slot) + #F(nu-slot, mu-slot)$)
-$ F^(mu nu) + F^(nu mu) = #to-typst(cancellation) $
+$ F^(std.sym.mu std.sym.nu) + F^(std.sym.nu std.sym.mu) = #to-typst(cancellation) $
 ```
 
-The same exchange leaves a symmetric tensor invariant. In both cases
-Symbolica applies the symmetry before combining terms.
+A symmetric tensor remains invariant under the same exchange, and in both
+cases Symbolica canonicalizes the arguments before collecting like terms.
+At most one permutation symmetry may be chosen, independently of
+`linear: true`.
 
 ```worked
 #let V = euc(3)
@@ -437,6 +550,8 @@ Symbolica applies the symmetry before combining terms.
 #let swap(T) = (T(i, j), T(j, i))
 #let sum(T) = add(..swap(T))
 #let difference(T) = sub(..swap(T))
+<<<// Renders the "Sum" column for both rows below.
+<<<$ #to-typst(sum(S)), quad #to-typst(sum(F)) $
 >>>#comparison(("Symmetry", "Original", "Exchanged", "Sum", "Difference"),
 >>>  ..(("Symmetric", S), ("Antisymmetric", F)).map(((name, T)) => {
 >>>    let (a, b) = swap(T)
@@ -445,14 +560,11 @@ Symbolica applies the symmetry before combining terms.
 >>>)
 ```
 
-At most one of `symmetric`, `antisymmetric`, and `cycle-symmetric` may
-be set. Linearity is independent of the permutation symmetry.
-
 == Typst math and symbolic expressions
 
-Inside `math`, interpolate a tensor or vector call with `#F(...)` or
-`#p(...)` and a scalar symbol with `#mass`. The dimension can itself be
-symbolic, as in this mass-shell expression.
+Inside `math($...$)`, interpolate tensor or vector calls with `#F(...)`
+and `#p(...)` and scalar symbols with `#mass`. Dimensions can themselves
+be symbolic—as in the $D$-dimensional mass-shell relation below.
 
 ```worked
 #let V = mink("D")
@@ -465,47 +577,51 @@ symbolic, as in this mass-shell expression.
 $ #to-typst(shell) $
 ```
 
-Parsely parses arithmetic such as subtraction and exponentiation.
-For annotated symbols and tensor calls, it reads the exact Atom from
-metadata. The visual arrangement of indices has no effect on the algebra.
-
-For programmatic construction, `add`, `mul`, `neg`, `sub`, `div`, and
-`pow` accept Atom bytes, annotated content, numbers, slots, and
-representation dictionaries.
+Parsely parses standard arithmetic such as subtraction and powers while
+reading each annotated symbol's exact Atom from metadata, so typography
+never distorts the algebra. When constructing expressions programmatically,
+`add`, `mul`, `neg`, `sub`, `div`, and `pow` accept Atom bytes, annotated
+content, numbers, slots, and representation dictionaries interchangeably.
 
 == Vector labels and algebraic arguments
 
-A raw math argument such as `$x + y$` denotes a single vector label.
-Wrapping the same argument in `math` constructs a symbolic sum. A vector
-declared with `linear: true` distributes over the sum and treats the
-label as a single symbol.
+Passing raw Typst math such as `$arrow(x + y)$` to a vector treats it as
+one opaque display label, whereas wrapping it in `math($x + y$)` builds an
+algebraic sum—over which a `linear: true` vector distributes
+automatically.
 
 ```worked
 #let V = mink(4)
-#let p = vector("p")
+#let mu = slot(V, 1)
+#let p = vector("p", namespace: "route", linear: true)
 
-#let routed = p($arrow(x + y)$, V)
-#let algebraic = p(math($x + y$), V)
+#let routed = p($arrow(x + y)$, mu)
+#let algebraic = p(math($x + y$), mu)
 
 #table(
   columns: (auto, 1fr),
   inset: 5pt,
   [one display-defined label], [$ #to-typst(routed) $],
-  [a genuine Symbolica sum], [$ #to-typst(algebraic) $],
+  [an algebraic Symbolica sum], [$ #to-typst(algebraic) $],
 )
 ```
 
-A label may contain arithmetic, attachments, fractions, function calls,
-or accents. Tydenso stores the entire label as one opaque symbol with a
-portable Typst display tree. Symbolica and Rubi can preserve this
-attachment without interpreting it, so Tydenso can restore the original
-notation after a transformation.
+Display labels preserve structured mathematical notation—such as single
+subscripts or superscripts, accents, fractions, arrows, and operator
+applications—inside a single opaque symbol whose algebraic identity
+survives symbolic transformations losslessly. Combined sub- and
+superscripts on a single base and font-styling wrappers such as `bold`,
+`bb`, or `cal` are not preserved distinctly in the label tree; use
+`notation` rules instead.
 
 == Scalar products and Spenso chains
 
-A rank-one tensor with a representation in place of an explicit slot
-can serve as an operand of `dot` or as an endpoint of an open chain.
-The same ordered gamma factors can also form a closed trace.
+Passing a representation in place of an explicit slot builds a compact
+rank-one tensor (displaying a hollow square when an axis remains
+unresolved) that fits directly into `dot` for scalar products or into the
+endpoints of an open `chain`, where contracted arguments carry filled port
+markers in their index columns; `cyclic` and `trace` close the same gamma
+factors into a trace.
 
 ```worked
 #let M = mink(4)
@@ -528,61 +644,62 @@ $ #to-typst(open) $
 $ #to-typst(closed) $
 ```
 
-`chain` preserves factor order. Compact rank-one endpoints such as
-`u(1, B)` and `v(2, B)` display as a bra and ket. Explicit slots display
-as indices on the chain body.
-
-For a closed chain, `cyclic` groups factors up to cyclic permutation and
-`trace` specifies the representation over which to trace. The
+`chain` preserves non-commutative factor order, rendering compact rank-one
+endpoints such as `u(1, B)` and `v(2, B)` as a bra and ket (whereas
+explicit slots appear as matrix indices on the chain). For closed loops,
+`cyclic` groups factors up to cyclic permutation and `trace` names the
+representation being traced; see the
 #link(repository + "/blob/main/tydenso/typst/examples/spenso-notation.typ")[standalone
-notation example] checks the exact Spenso Atom structure of these products.
+notation example] for the underlying Spenso Atom structure.
 
 #callout[Gamma matrix argument order.][
-  `gamma(mu)` inserts Spenso's `in` and `out` placeholders. With explicit
-  slots, `#gamma(a, b, mu)` takes two bispinor indices followed by the
-  Lorentz index. Raw `math($gamma(...)$)` preserves the written order
-  without inferring a tensor signature.
+  `gamma(mu)` automatically inserts Spenso's `in` and `out` placeholders.
+  With explicit slots, `#gamma(a, b, mu)` expects the two bispinor indices
+  followed by the Lorentz index; raw `math($gamma(...)$)` preserves
+  whatever order you write without inferring a tensor signature.
 ]
 
 == Index identity
 
-A string and a math label can refer to different indices even when their
-source text uses the same name.
+Strings and math labels define distinct kinds of indices even when they
+spell the same word: `"mu"` names a Symbolica identifier (rendered as
+upright identifier text `mu`), whereas `$mu$` creates an opaque index
+whose notation is the Greek glyph $mu$. Because the two are unrelated
+symbols, they never contract with one another—use integer slots to draw
+names from the representation's palette.
 
 ```worked
 #let B = bis(4)
 #let q = vector("q")
 #let identifier = slot(B, "mu")
-#let notation = slot(B, $mu$)
+#let math-index = slot(B, $std.sym.mu$)
 
 #table(
   columns: (auto, 1fr),
   [semantic identifier `"mu"`], [$ #to-typst(q(identifier)) $],
-  [Typst notation `$mu$`], [$ #to-typst(q(notation)) $],
+  [Typst notation `$std.sym.mu$`], [$ #to-typst(q(math-index)) $],
 )
 ```
 
-The string `"mu"` names a Symbolica identifier and prints as quoted
-Typst text. The math label `$mu$` defines an opaque index with the Greek
-letter $mu$ as its notation. These two indices do not contract with
-each other. Use integer slots for names from the representation's palette.
-
 #callout[Local bindings in math.][
-  Typst resolves `$mu$` in the current scope. After `#let mu = slot(V, 1)`,
-  the name refers to that slot. Use `$std.sym.mu$` to specify the Greek
-  letter independently of local bindings.
+  Typst resolves `$mu$` in the surrounding scope, so after
+  `#let mu = slot(V, 1)` the identifier `mu` refers to that slot. Write
+  `$std.sym.mu$` to obtain the bare Greek glyph regardless of local
+  bindings.
 ]
 
 = Tensor transformations
 
-`contract` sums repeated indices, and `simplify-algebra` combines these
-contractions with the Dirac, color, and Levi-Civita identities. The index
-transformations also support explicit wrappers for dummy and free indices.
+`contract` sums repeated metric and bispinor indices, while
+`simplify-algebra` combines those contractions with Clifford, color, and
+Levi-Civita identities. Additional index utilities wrap dummy or free
+indices explicitly for canonicalization.
 
 == Metric chains
 
-`contract` can reduce an entire chain of metrics in one call. In the
-product below, $nu$ and $rho$ are contracted and $mu$ remains free.
+`contract` collapses an entire chain of metrics in one step, summing over
+every repeated index ($nu$ and $rho$ below) and leaving free indices ($mu$)
+intact.
 
 ```worked
 #let V = mink(4)
@@ -591,28 +708,28 @@ product below, $nu$ and $rho$ are contracted and $mu$ remains free.
 #let rho = slot(V, 3)
 #let p = vector("p")
 
-#let chain = mul(
+#let metrics = mul(
   metric(V, mu, nu),
   metric(V, nu, rho),
   p(rho),
 )
-#let reduced = contract(chain)
+#let reduced = contract(metrics)
 
 $
-  #to-typst(chain)
+  #to-typst(metrics)
   quad arrow.r.long quad
   #to-typst(reduced)
 $
 ```
 
-`list-dangling` returns the free indices as an array of Atoms. Each entry
-can be passed to `to-typst`, `to-string`, or `inspect`.
+Call `list-dangling` to inspect the remaining free indices as an array of
+Atoms that you can format with `to-typst`, `to-string`, or `inspect`.
 
 == Dirac traces and open chains
 
-`simplify-algebra` applies the Clifford algebra to both closed and open
-chains. It evaluates traces and preserves the free bispinor endpoints
-of open chains.
+`simplify-algebra` applies Clifford algebra rules to both closed traces
+and open spinor lines, evaluating traces in full while preserving the free
+bispinor endpoints of open chains.
 
 ```worked
 #let M = mink(4)
@@ -633,10 +750,11 @@ $ #to-typst(closed) = #to-typst(simplify-algebra(closed)) $
 $ #to-typst(open) = #to-typst(simplify-algebra(open)) $
 ```
 
-The coefficient $-2$ in the open chain follows from
-$gamma^mu gamma^nu gamma_mu = (2 - D) gamma^nu$ at $D = 4$.
-The Lorentz dimension comes from `mink(d)` and can remain symbolic
-while the bispinor representation stays fixed at `bis(4)`.
+Here the coefficient $-2$ comes from $gamma^mu gamma^nu gamma_mu = (2 - D)
+gamma^nu$ evaluated at $D = 4$. Because the Lorentz space `mink(d)` is
+independent of the four-dimensional bispinor trace `bis(4)`, passing a
+symbolic dimension yields exact $D$-dimensional expressions such as
+$op("Tr")(gamma^mu gamma_mu) = 4D$.
 
 ```worked
 #let B = bis(4)
@@ -648,6 +766,8 @@ while the bispinor representation stays fixed at `bis(4)`.
   let line = chain(slot(B, 1), slot(B, 2), g, h, g)
   (loop, line).map(simplify-algebra)
 }
+<<<// Renders the mink("D") row below.
+<<<#compare("D").map(to-typst).join($, quad$)
 >>>#comparison((
 >>>  "Space", $op("Tr")(std.sym.gamma^mu std.sym.gamma_mu)$,
 >>>  $[std.sym.gamma^mu std.sym.gamma^nu std.sym.gamma_mu]_(a b)$,
@@ -656,16 +776,14 @@ while the bispinor representation stays fixed at `bis(4)`.
 >>>)
 ```
 
-In $op("Tr")(gamma^mu gamma_mu)$, the trace of the bispinor identity contributes
-a factor of four. The Lorentz contraction contributes a factor of $D$,
-giving $4D$ in symbolic dimension.
-
+#block(sticky: true)[
 == Color reduction
 
-`simplify-algebra` recognizes the $op("SU")(N)$ generators `t` and structure
-constants `f` by their function names. A generator takes an adjoint
-slot, a fundamental slot, and a dual fundamental slot in that order.
-The structure constants have three adjoint slots.
+`simplify-algebra` also reduces $op("SU")(N)$ color algebra automatically,
+recognizing generators `t(a, i, j)` (adjoint, fundamental, dual
+fundamental) and structure constants `f(a, b, c)` (three adjoint slots) by
+function name.
+]
 
 ```worked
 #let A = coad(sub(pow("N", 2), 1))
@@ -683,26 +801,27 @@ The structure constants have three adjoint slots.
 #let reduce(e, explicit) = to-typst(simplify-algebra(
   e, color-substitute-cof-dimension-invariants: explicit,
 ))
+<<<// Renders the "Open line" / "In terms of N" cell below.
+<<<#reduce(line, true)
 >>>#comparison(("Color structure", "Before", "Invariants", [In terms of $N$]),
 >>>  ..(("Open line", line), ("Closed line", loop), ("Structure constants", gluon))
 >>>    .map(((label, e)) => (label, to-typst(e), reduce(e, false), $ #reduce(e, true) $)),
 >>>)
 ```
 
-On the open line, the quadratic Casimir $C_F$ multiplies the fundamental
-identity. The other two contractions leave an adjoint metric with
-coefficient $T_R$ or $C_A$. By default, these invariants remain symbolic.
-The option `color-substitute-cof-dimension-invariants: true` writes them in
-terms of $N$, with $T_R = 1 slash 2$.
-
-The substitution $C_A = N$ applies only if the adjoint dimension is written
-in terms of $N$, here as `coad(sub(pow("N", 2), 1))`. With an independent
-symbol, as in `coad("Nadj")`, $C_A$ remains symbolic.
+By default, results are expressed in terms of the symbolic group
+invariants $C_F$, $T_R$, and $C_A$; enabling
+`color-substitute-cof-dimension-invariants: true` rewrites them in terms
+of $N$ (with $T_R = 1 slash 2$). Note that $C_A = N$ is substituted only
+when the adjoint dimension is expressed in terms of $N$ (as
+`coad(sub(pow("N", 2), 1))` above); an independent symbol such as
+`coad("Nadj")` keeps $C_A$ symbolic.
 
 == Combined Dirac and color reduction
 
-One call reduces an expression that contains both algebras. The following
-quark loop has two gluon vertices and two propagator numerators.
+Expressions mixing Lorentz, bispinor, and color indices reduce in a single
+`simplify-algebra` call, and individual algebras can be toggled on or off
+for step-by-step derivations—as on the two-vertex quark loop below.
 
 ```worked
 #let M = mink(4)
@@ -718,6 +837,8 @@ quark loop has two gluon vertices and two propagator numerators.
 #let reduce(..options) = to-typst(simplify-algebra(
   loop, contract: "dots", ..options,
 ))
+<<<// Renders the "Both" row below.
+<<<#reduce()
 >>>#comparison(("Identities", "Result"),
 >>>  ("Input", to-typst(loop)),
 >>>  (raw("color: false"), reduce(color: false)),
@@ -726,16 +847,17 @@ quark loop has two gluon vertices and two propagator numerators.
 >>>)
 ```
 
-The option `contract` determines the contractions performed in addition to
-those that the identities require. Its default, `"fully"`, completes all
-compatible contractions, and `"dots"` also writes $p_1 dot p_2$ as a scalar
-product. To retain a factored product of sums, use `"minimal"`. The value
-`"selected"` restricts the contractions to the spaces in `representations`.
+The `contract` option controls what contractions run beyond those required
+by the identities themselves: `"fully"` (the default) performs every
+compatible contraction, `"dots"` additionally formats $p_1 dot p_2$ as a
+scalar product, `"minimal"` preserves factored sums, and `"selected"`
+restricts contractions to the representations listed in `representations`.
 
 == Levi-Civita tensors
 
-The trace of $gamma_5$ with four gamma matrices produces a Levi-Civita
-tensor. Set `epsilon: true` to contract pairs of these tensors.
+Tracing $gamma_5$ with four gamma matrices produces a Levi-Civita tensor,
+and enabling `epsilon: true` contracts products of Levi-Civita tensors
+according to your chosen `epsilon-convention`.
 
 ```worked
 #let M = mink(4)
@@ -749,6 +871,8 @@ tensor. Set `epsilon: true` to contract pairs of these tensors.
 #let reduce(e, convention) = draw(simplify-algebra(
   e, epsilon: true, epsilon-convention: convention,
 ))
+<<<// Renders the "imaginary-minus" trace cell below.
+<<<#reduce(loop, "imaginary-minus")
 >>>#comparison(([`epsilon-convention`], draw(loop), draw(product)),
 >>>  ..("imaginary-minus", "real-plus").map(name =>
 >>>    (raw(repr(name)), reduce(loop, name), reduce(product, name))
@@ -756,20 +880,20 @@ tensor. Set `epsilon: true` to contract pairs of these tensors.
 >>>)
 ```
 
-The default convention sets $epsilon^(0 1 2 3) = -i$ for the metric
-signature $(+, -, -, -)$. With `"real-plus"` the component is $1$, and a
-product of two Minkowski tensors changes sign. The conventions leave
-Euclidean and color Levi-Civita tensors unchanged.
+Under the default `"imaginary-minus"` convention, $epsilon^(0 1 2 3) = -i$
+for signature $(+, -, -, -)$; switching to `"real-plus"` sets
+$epsilon^(0 1 2 3) = 1$ and flips the sign of contracted Minkowski pairs,
+while leaving Euclidean and color Levi-Civita tensors unchanged.
 
 == The matrix $gamma_5$ in $D$ dimensions
 
-In the default scheme, $gamma_5$ anticommutes only with $gamma^0$ and
-four-dimensional gamma matrices. The option `gamma-scheme` selects a
-prescription for other dimensions. The `"bmhv"` scheme of Breitenlohner,
-Maison, ’t Hooft, and Veltman splits `mink("D")` into a four-dimensional
-slice and a hatted slice of dimension $hat(D) = D - 4$. The matrix $gamma_5$
-anticommutes with the gamma matrices of the first slice and commutes with
-those of the second.
+In the default four-dimensional scheme, $gamma_5$ anticommutes only with
+$gamma^0$ and strictly four-dimensional gamma matrices. For dimensional
+regularization, `gamma-scheme` selects how $gamma_5$ behaves in $D$
+dimensions: in particular, the `"bmhv"` scheme of Breitenlohner, Maison,
+’t Hooft, and Veltman splits `mink("D")` into a four-dimensional slice
+(anticommuting with $gamma_5$) and a hatted slice of dimension
+$hat(D) = D - 4$ (commuting with $gamma_5$).
 
 ```worked
 #let hat = mink(function("slice")("D", 4, "Dh"))
@@ -780,6 +904,8 @@ those of the second.
   gamma-scheme: "bmhv", bmhv-dimension: "D", bmhv-hat-dimension: "Dh",
 )
 #let reduce(..options) = to-typst(simplify-algebra(word, ..options))
+<<<// Renders the "bmhv" row below.
+<<<#reduce(..bmhv)
 >>>#comparison((raw("gamma-scheme"), to-typst(word)),
 >>>  (raw("\"four-dimensional\""), reduce()),
 >>>  (raw("\"anticommuting-gamma5-pairs\""),
@@ -788,19 +914,18 @@ those of the second.
 >>>)
 ```
 
-Both indices in this trace belong to the hatted slice. Without a rule for
-moving $gamma_5$ through these matrices, the default scheme leaves the
-trace unevaluated. The other two schemes give opposite signs.
-
-External momenta often have only four-dimensional components. Pass their
-vector functions as `bmhv-four-dimensional` to remove the hatted
-components before the reduction.
+Because both indices lie in the hatted slice, the default scheme leaves
+the trace unevaluated, while naive anticommutation and BMHV produce
+opposite signs. When external momenta live strictly in four dimensions,
+pass their vector functions in `bmhv-four-dimensional` so Tydenso drops
+their hatted components before reducing.
 
 == Indexed contractions and scalar products
 
-`to-dots` converts compact metric products to scalar products. For
-vectors with explicit indices, apply `contract` first to form the
-compact metric.
+`to-dots` turns compact metric products into scalar products (call
+`contract` first when starting from explicit repeated indices), while
+`undo-dots` expands each scalar product back into a contraction with a
+fresh dummy index without expanding the rest of the numerator.
 
 ```worked
 #let M = mink(4)
@@ -820,10 +945,9 @@ $ #to-typst(indexed)
 #assert.eq(inspect(to-dots(contract(opened))), inspect(compact))
 ```
 
-Within a reduction, `simplify-algebra(..., contract: "dots")` performs both
-steps. `undo-dots` introduces a fresh dummy index for each scalar product
-without expanding the rest of the numerator. The round trip preserves
-the scalar product even when the dummy index changes.
+Inside a full reduction, `simplify-algebra(..., contract: "dots")` runs
+both steps automatically; even when `undo-dots` picks a fresh dummy index,
+re-contracting recovers the same scalar product.
 
 == Choosing a transformation
 
@@ -844,16 +968,17 @@ the scalar product even when the dummy index changes.
   [Scalar products from compact metrics, and back to indexed contractions.],
 ))
 
-The mathematical conventions and supported identities track
+All mathematical conventions and supported identities track
 #link(idenso-guide)[Idenso's API].
 
 = Display and inspection
 
 == Choosing a notation
 
-`to-typst` renders an Atom as mathematical content. `to-string` produces
-a compact Spenso string for logs and diagnostics. The two formats have
-independent settings.
+Every Atom can be formatted in two independent ways: `to-typst` produces
+typeset math governed by a `notation(...)` dictionary, while
+`to-string` produces compact Spenso text for logs and debugging (configured
+through `print-settings`).
 
 ```worked
 #let V = mink(4)
@@ -870,20 +995,23 @@ Compact Spenso form:
 #raw(to-string(expression), block: true)
 ```
 
-With `symbol-scripts: false`, ordinary arguments appear in parentheses.
-Set `commas: true` to separate adjacent numbers and `with-dim: true` to
-identify the space and dimension of each index. For the string form,
-pass a `print-settings` dictionary to `to-string`.
+Setting `symbol-scripts: false` moves ordinary non-index arguments into
+parentheses, `commas: true` separates adjacent numbers, and
+`with-dim: true` annotates each index with its space and dimension.
+Upper and lower indices align automatically in columns: `bis` defaults to
+the lower row and all other built-in spaces default to the upper row, with
+duality switching rows on dualizable spaces and preserving them on
+self-dual ones.
 
-Tydenso aligns upper and lower indices in columns. The default row is
-lower for `bis` and upper for the other built-in representations. Taking
-the dual switches rows for dualizable representations and preserves the
-row for self-dual ones.
-
-`tensor-layout` determines how a tensor displays a vector argument.
-The default `"ports"` layout places the bra or ket outside the tensor
-and marks the contracted column with a filled symbol. A hollow square
-denotes an unresolved axis.
+#block(sticky: true)[
+When a tensor mixes explicit slots with compact vector arguments or
+concrete components (`cind(0, 1)`), `tensor-layout` and `component-style`
+control how they appear without altering the underlying argument order in
+the Atom. The default `"ports"` layout places the contracted vector as an
+external bra or ket with a filled marker in its column (and a hollow square
+for an unresolved axis), `"schoonschip"` drops the vector directly into its
+script column, and `"call"` groups upper entries before lower entries.
+]
 
 ```worked
 #let L = lor(4)
@@ -901,6 +1029,8 @@ denotes an unresolved axis.
 #let draw(e, layout, style) = to-typst(e, notation: notation(
   tensor-layout: layout, component-style: style,
 ))
+<<<// Renders the "ports" / "Vector and slots" cell below.
+<<<#draw(expression, "ports", "superscript")
 >>>#comparison(("Layout", "Vector and slots", "Superscript", "Array"),
 >>>  ..("ports", "schoonschip", "call").map(name => (
 >>>    raw(name), draw(expression, name, "superscript"),
@@ -909,31 +1039,21 @@ denotes an unresolved axis.
 >>>)
 ```
 
-The `"schoonschip"` layout places the vector in its original script
-column. The `"call"` layout groups upper entries before lower entries,
-preserving order within each row. All three layouts retain the original
-argument order in the Atom.
-
-`component-style` independently controls the display of concrete
-coordinates such as `cind(0, 1)`. The coordinates can appear as a
-superscript or in square brackets.
-
 #callout[Empty upper row.][
-  In `"call"` mode a semicolon separates the upper and lower rows.
-  A tensor with only lower entries therefore prints as $A(; rho)$.
-  Commas are enabled by default in this layout. Set `commas: false`
-  to omit them.
+  In `"call"` mode a semicolon separates upper and lower rows, so a tensor
+  with only lower entries renders as $A(; rho)$. Commas are on by default
+  in this layout; pass `commas: false` to omit them.
 ]
 
-The `parens` option controls chain delimiters. Use `index-gap` for the
-spacing between index columns and `factor-gap` for the spacing between
-factors in a chain or trace.
+Chain delimiters are controlled by `parens`, while `index-gap` and
+`factor-gap` fine-tune spacing between index columns and chain factors.
 
 == Custom notation for symbols and calls
 
-The `heads` dictionary replaces individual symbol names. The `calls`
-dictionary assigns a renderer to a complete function call. Both use
-fully qualified names, so a rule can be restricted to one namespace.
+To match a paper's house style without touching the algebra, `notation`
+accepts custom rules keyed by fully qualified names: `heads` replaces
+individual symbol names and `calls` supplies a callback for an entire
+function call.
 
 ```worked
 #let x = symbol("x", namespace: "notation_example")
@@ -951,19 +1071,21 @@ fully qualified names, so a rule can be restricted to one namespace.
 )
 
 #let styled = to-typst(expression, notation: display)
+<<<#styled
 >>>#change(to-typst(expression), styled)
 ```
 
-`ctx.visual-arguments` contains the arguments with their own notation
-rules already applied. The renderer can also inspect the structured
-argument nodes. Tydenso attaches the exact Atom to the rendered call,
-so interpolating it into `math` preserves the original expression.
+Inside a `calls` renderer, `ctx.visual-arguments` already reflects any
+nested notation rules (and structured argument nodes are also available).
+Tydenso re-attaches the exact Atom to the custom output, so interpolating
+it back into `math` never loses algebraic identity.
 
-Use `tags` for families identified by namespaced tags such as
-`"model::kinematic"`, and `classes` for Symbolica attributes such as
-`"antisymmetric"`. Explicit overrides take precedence over attached labels
-and Tydenso's defaults. A renderer for a specific call takes precedence
-over a shared tag rule.
+For broader rules, `tags` targets families sharing a namespaced tag such
+as `"model::kinematic"` and `classes` targets Symbolica attributes such as
+`"antisymmetric"`. More specific rules always win—an explicit `calls`
+entry overrides a shared `tags` rule, and custom rules override attached
+labels and defaults—while argument substitutions such as `x -> xi`
+propagate into every renderer.
 
 ```worked
 #let field = (namespace: "model", tags: ("model::field",))
@@ -977,6 +1099,8 @@ over a shared tag rule.
   tags: ("model::field": ctx => $bold(W)(#ctx.visual-arguments.first())$),
   classes: ("antisymmetric": ctx => text(blue, (ctx.default)())),
 )
+<<<// Renders the "Call" row below.
+<<<#to-typst(f(x), notation: style)
 >>>#comparison(("Rule", "Original", "Custom notation"),
 >>>  ..(("Head", x), ("Call", f(x)), ("Tag", h(x)),
 >>>    ("Class", F(slot(euc(3), 1), slot(euc(3), 2)))).map(((label, e)) =>
@@ -985,16 +1109,12 @@ over a shared tag rule.
 >>>)
 ```
 
-Although `f` and `h` share the `"model::field"` tag, the explicit rule
-for `model::f` limits the tag renderer to `h` in this example. Both
-renderers inherit the substitution of $xi$ for `x` in their arguments.
-
 == Atom inspection with CBOR
 
-`inspect` decodes a constructor's annotated math or the Atom bytes from
-a transformation into a tree of Typst dictionaries. The tree exposes
-properties such as permutation symmetry that may be absent from the
-rendered expression.
+When you need to branch on algebraic structure in Typst—for example,
+checking whether a tensor is symmetric or counting its arguments—`inspect`
+decodes either annotated math or raw Atom bytes into a tree of Typst
+dictionaries.
 
 ```worked
 #let V = euc(3)
@@ -1012,25 +1132,28 @@ rendered expression.
 )
 ```
 
-Each node has a `kind`. Function nodes also expose the full and short
-names, argument list, and symmetry flags.
+Every decoded node carries a `kind`, and function nodes additionally
+expose their full and short names, argument array, and symmetry flags.
 
 #callout[Exact Atom data.][
-  Use the decoded CBOR tree for layout, diagnostics, and package APIs.
-  Retain the original Atom bytes for algebra and exchange. The tree
-  omits Symbolica state and details of exact coefficients needed to
-  reconstruct the expression losslessly.
+  Use the decoded CBOR tree for layout, diagnostics, and package APIs, but
+  always keep the original Atom bytes for algebra and exchange—the tree
+  omits internal Symbolica state and exact coefficient details needed for
+  lossless reconstruction.
 ]
 
+#block(sticky: true)[
 = Symbolica interoperability
 
-Tydenso and the Symbolica Typst package can exchange Atom bytes directly
-when their engines use the same Symbolica release. The following example
-passes a vector with a custom index palette to Symbolica for expansion
-and renders the result in Tydenso.
+Whenever Tydenso and the Symbolica Typst package target the same Symbolica
+release, they exchange Atom bytes directly with zero translation. Below,
+a factored expression carrying a custom index palette passes to Symbolica
+for expansion and returns to Tydenso for typesetting as $a p^mu + b p^mu$.
+]
 
 #let symbolica-example = ```typst
 #import "@preview/tydenso:{version}" as tensors
+// Built locally against Symbolica 3.1 to match this Tydenso release:
 #import "@local/symbolica:0.2.0" as algebra
 
 #let V = tensors.representation(
@@ -1038,13 +1161,14 @@ and renders the result in Tydenso.
   4,
   namespace: "model",
   self-dual: true,
-  indices: ($mu$, $nu$),
+  indices: ($std.sym.mu$, $std.sym.nu$),
 )
 #let p = tensors.vector("p")
-#let expression = p(tensors.slot(V, 1))
+#let (a, b) = (tensors.symbol("a"), tensors.symbol("b"))
+#let expression = tensors.mul(tensors.add(a, b), p(tensors.slot(V, 1)))
 
 #let expanded = algebra.expand(expression)
-#tensors.to-typst(expanded)
+#tensors.to-typst(expanded) // a p^mu + b p^mu
 ```
 #raw(
   symbolica-example.text.replace("{version}", package-version),
@@ -1052,21 +1176,24 @@ and renders the result in Tydenso.
   block: true,
 )
 
-The expression retains the representation and its index palette across
+The expanded terms retain the representation and its index palette across
 the round trip. Symbolica matrices use a separate format that Tydenso
 does not accept.
 
 #callout[Symbolica version compatibility.][
-  Tydenso #package-version and the locally imported
-  #link("https://github.com/symbolica-dev/symbolica-typst-plugin")[Symbolica package]
-  version 0.2.0 both use Symbolica 3.1.
+  Atom-byte interoperability requires a `symbolica` Typst plugin built
+  against the same Symbolica major/minor serialization version as Tydenso
+  (Symbolica 3.1 alongside Tydenso #package-version). Stock
+  `@preview/symbolica:0.1.0` and the stock `0.2.0` package bundle
+  Symbolica 3.0 WASM and reject this Tydenso build with
+  `unsupported Symbolica format version`.
 
-  `@preview/symbolica:0.1.0` uses Symbolica 3.0. Pairing it with this
-  Tydenso release produces `unsupported Symbolica format version` in
-  either direction.
+  To run the example above locally, clone
+  #link("https://github.com/symbolica-dev/symbolica-typst-plugin")[`symbolica-typst-plugin`],
+  build its WASM plugin against Symbolica 3.1, and install the resulting
+  package under `~/.local/share/typst/packages/local/symbolica/0.2.0`.
 ]
 
-#pagebreak(weak: true)
 = API reference
 
 The exported functions use the bundled plugin by default. To select a
@@ -1075,6 +1202,9 @@ dictionary of functions bound to the configured engine.
 
 The reference examples share the following definitions. The slots `i`,
 `j`, and `k` belong to Euclidean space, and `a` and `b` to bispinor space.
+Each reference listing ends with a representative rendering call; where a
+figure shows a before/after pair or multi-row comparison, it compares
+variations of that displayed call.
 
 #reference-inputs
 

@@ -71,6 +71,7 @@
   ///   orientation: dir, unit: 1.5, length: 3, padding: 0.25, identity-targets: false,
   ///   edge-style: (mark: (end: ">"), mark-orientation: "edge"),
   ///   source-style: (stroke: navy + 1pt,), sink-style: (stroke: teal + 1pt,))
+  /// <<<#sample("default")
   /// >>>#samples.compare(("default", "reversed", "undirected"), sample)
   /// ```
   /// -> string
@@ -116,6 +117,7 @@
 /// #let crossing(gap) = legend.under-crossing-swatch(
 ///   color: navy, thickness: 1.2pt, gap: gap, length: 8mm,
 ///   width: 1.2, height: 0.6)
+/// <<<#crossing(0.45)
 /// >>>#samples.compare((0.25, 0.65), crossing)
 /// ```
 /// -> content
@@ -188,9 +190,13 @@
   /// Horizontal gutter between columns and hairline dividers.
   ///
   /// ```illustration
-  /// >>>#let line = legend.edge-swatch(length: 2.5)
-  /// >>>#let coil = legend.edge-swatch(length: 2.5, edge-style: feynman.gluon)
-  /// >>>#let wave = legend.edge-swatch(length: 2.5, edge-style: feynman.photon)
+  /// #let line = legend.edge-swatch(length: 2.5)
+  /// #let coil = legend.edge-swatch(length: 2.5, edge-style: (
+  ///   stroke: black + 0.6pt, pattern: "coil", pattern-fit: true,
+  ///   pattern-amplitude: 0.15, pattern-wavelength: 0.45))
+  /// #let wave = legend.edge-swatch(length: 2.5, edge-style: (
+  ///   stroke: black + 0.6pt, pattern: "wave",
+  ///   pattern-amplitude: 0.10, pattern-wavelength: 0.50))
   /// >>>#block(width: 11cm)[
   /// #legend.key(title: [Particles], accent: navy, text-color: black,
   ///   font-size: 9pt, title-size: 11pt, header-size: 10pt,

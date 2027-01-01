@@ -217,10 +217,11 @@
 /// override individual settings while retaining the other fields in each group.
 ///
 /// ```example
-/// >>>#let g = samples.fork
+/// #let g = samples.fork
 /// #let common = options(spring: (strength: 8, length: 0.22),
 ///   solver: (algorithm: "force", steps: 25, epochs: 8))
 /// #let spacious = options(base: common, spring: (length: 0.4))
+/// <<<#draw(layout(g, ..spacious))
 /// >>>#samples.compare((common, spacious), opts => draw(layout(g, ..opts)), captions: ("common", "spacious"))
 /// ```
 ///
@@ -264,10 +265,14 @@
 /// }").first()
 /// #let solve(method) = layout(g, layout-algo: method,
 ///   steps: 25, epochs: 8, impred-steps: 120)
-/// >>>#let panel(method) = draw(solve(method), unit: if method in ("tree", "dot", "stable-layered") { 1.8 } else { 0.65 },
+/// <<<#draw(solve("impred"))
+/// >>>#let panel(method) = draw(solve(method),
+/// >>>  unit: if method in ("tree", "dot", "stable-layered") { 1.65 } else { 1.05 },
 /// >>>  node-label: n => str(n.name), edge-stroke: rgb("#2e4f7e") + 0.9pt)
-/// >>>#samples.compare(("impred", "force", "anneal", "stochastic-fire"), panel)
-/// >>>#v(7pt)
+/// >>>#samples.compare(("impred", "force"), panel)
+/// >>>#v(8pt)
+/// >>>#samples.compare(("anneal", "stochastic-fire"), panel)
+/// >>>#v(8pt)
 /// >>>#samples.compare(("tree", "dot", "stable-layered"), panel)
 /// ```
 ///
@@ -304,7 +309,10 @@
 ///   layout-nodes: "fixed",
 ///   subgraph: subgraph.compass(g, "s"),
 /// )
-/// >>>#samples.compare((relaxed, south), v => draw(v, subgraph: subgraph.compass(g, "s")), captions: ("force", "rerouted"))
+/// <<<#draw(south, node-label: n => str(n.name))
+/// >>>#samples.compare((relaxed, south), v => draw(v,
+/// >>>  node-label: n => str(n.name), subgraph: subgraph.compass(g, "s")),
+/// >>>  captions: ("force", "rerouted"))
 /// ```
 ///
 /// With `layout-nodes: "fixed"`, the second pass retains the node positions
@@ -316,7 +324,8 @@
 ///   "digraph { a -> b; a -> c; b -> c; b -> d; c -> e; d -> e }",
 /// ).first()
 /// #let tree = graph.forests(g).first()
-/// #draw(layout(g, layout-algo: "tree", subgraph: tree), unit: 2)
+/// #draw(layout(g, layout-algo: "tree", subgraph: tree),
+///   unit: 2, node-label: n => str(n.name))
 /// ```
 ///
 /// *Counting iterations*
@@ -350,8 +359,9 @@
   /// - `rest-length-scale` scales rest lengths independently of repulsion (`spring-length-scale`).
   ///
   /// ```example
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #let solve(x) = layout(g, spring: (length: x))
+  /// <<<#draw(solve(0.5))
   /// >>>#samples.compare((0.25, 0.5), x => draw(solve(x)))
   /// ```
   ///
@@ -448,9 +458,10 @@
   /// - `step-scale` sets the largest stride in virtual iterations.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred", iterations: 120,
   ///   routing: (parallel-balance: x, step-scale: 2))
+  /// <<<#draw(solve(2), unit: 1.6)
   /// >>>#samples.compare((0, 2), x => draw(solve(x), unit: 1.6))
   /// ```
   /// -> none | dictionary
@@ -459,8 +470,9 @@
   /// precedence over `algorithm`, which takes precedence over `layout-algo`.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #let solve(method) = layout(g, algorithm: method)
+  /// <<<#draw(solve("dot"), unit: 1.55)
   /// >>>#samples.compare(("force", "dot"), method => draw(solve(method), unit: 1.55, node-label: n => str(n.name)))
   /// ```
   /// -> auto | string
@@ -471,9 +483,10 @@
   /// `"tree"`, `"dot"`, and `"stable-layered"`.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   spacing: x)
+  /// <<<#draw(solve(1.3), unit: 1.05)
   /// >>>#samples.compare((0.7, 1.3), x => draw(solve(x), unit: 1.05))
   /// ```
   /// -> auto | float
@@ -483,9 +496,10 @@
   /// Applies to `"impred"` and the three force solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   external-length: x)
+  /// <<<#draw(solve(1.8), unit: 1.05)
   /// >>>#samples.compare((0.6, 1.8), x => draw(solve(x), unit: 1.05))
   /// ```
   /// -> auto | float
@@ -494,9 +508,10 @@
   /// stiffness in the force solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   attraction: x)
+  /// <<<#draw(solve(3), unit: 1.05)
   /// >>>#samples.compare((0.4, 3), x => draw(solve(x), unit: 1.05))
   /// ```
   /// -> auto | float
@@ -505,9 +520,10 @@
   /// solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   spread: x)
+  /// <<<#draw(solve(3), unit: 1.05)
   /// >>>#samples.compare((0.3, 3), x => draw(solve(x), unit: 1.05))
   /// ```
   /// -> auto | float
@@ -516,9 +532,10 @@
   /// `"impred"` and the force solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   pull: x)
+  /// <<<#draw(solve(3), unit: 1.05)
   /// >>>#samples.compare((0, 3), x => draw(solve(x), unit: 1.05))
   /// ```
   /// -> auto | float
@@ -527,9 +544,10 @@
   /// the force solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.dense
+  /// #let g = samples.dense
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   edge-clearance: x)
+  /// <<<#draw(solve(6), unit: 1.05)
   /// >>>#samples.compare((0.2, 6), x => draw(solve(x), unit: 1.05))
   /// ```
   /// -> auto | float
@@ -544,9 +562,10 @@
   /// vertices and edges.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   edge-repulsion: x)
+  /// <<<#draw(solve(4), unit: 1.05)
   /// >>>#samples.compare((0.15, 4), x => draw(solve(x), unit: 1.05))
   /// ```
   /// -> auto | float
@@ -555,11 +574,12 @@
   /// `impred-labels` for `"impred"` and label relaxation after a force layout.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #context {
   ///   let g = style(g, unit: 1.3, edge-label: e => [$k_1 - k_2$])
   ///   let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///     label-room: x)
+  /// <<<  draw(solve(true))
   /// >>>  samples.compare((false, true), x => draw(solve(x)))
   /// }
   /// ```
@@ -572,9 +592,10 @@
   /// - `"anneal"` uses it for the total number of hops (`steps`).
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #let solve(x) = layout(g, algorithm: "impred",
   ///   iterations: x)
+  /// <<<#draw(solve(120), unit: 1.05)
   /// >>>#samples.compare((2, 120), x => draw(solve(x), unit: 1.05))
   /// ```
   /// -> auto | int
@@ -593,11 +614,11 @@
   ///   An isolated selection must include all or none of each coordinate group.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
-  /// >>>#let g = layout(g, algorithm: "dot", spacing: 1.6)
+  /// #let g = layout(samples.fork, algorithm: "dot", spacing: 1.6)
   /// #let part = subgraph.select(g, edges: (0, 1))
   /// #let solve(mode) = layout(g, subgraph: part, steps: 25, epochs: 8,
   ///   solver: (subgraph-mode: mode))
+  /// <<<#draw(solve("isolated"), unit: 1.1, subgraph: part)
   /// >>>#samples.compare(("fixed-boundary", "isolated"), mode => draw(solve(mode), unit: 1.1, subgraph: part))
   /// ```
   /// -> none | dictionary
@@ -606,9 +627,10 @@
   /// Applies to the force solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #let solve(x) = layout(g, viewport-h: 10,
   ///   viewport-w: x)
+  /// <<<#draw(solve(14), unit: 1.15)
   /// >>>#samples.compare((6, 14), x => draw(solve(x), unit: 1.15))
   /// ```
   /// -> float
@@ -620,9 +642,10 @@
   /// For the force solvers, this scales the initial placement.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.branch-tree
   /// #let solve(x) = layout(g, algorithm: "tree", tree-dy: 1.5,
   ///   tree-dx: x)
+  /// <<<#draw(solve(1.6), unit: 1.45)
   /// >>>#samples.compare((0.7, 1.6), x => draw(solve(x), unit: 1.45, node-label: n => str(n.name)))
   /// ```
   /// -> float
@@ -631,9 +654,10 @@
   /// For the force solvers, this scales the initial placement.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.branch-tree
   /// #let solve(x) = layout(g, algorithm: "tree", tree-dx: 1.4,
   ///   tree-dy: x)
+  /// <<<#draw(solve(1.8), unit: 1.45)
   /// >>>#samples.compare((0.8, 1.8), x => draw(solve(x), unit: 1.45, node-label: n => str(n.name)))
   /// ```
   /// -> float
@@ -646,9 +670,10 @@
   ///   before a Metropolis test.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #let solve(x) = layout(g, epochs: 8, seed: 2,
   ///   steps: x)
+  /// <<<#draw(solve(25), unit: 1.25)
   /// >>>#samples.compare((1, 25), x => draw(solve(x), unit: 1.25))
   /// ```
   /// -> int
@@ -657,10 +682,11 @@
   /// and Metropolis tests in the force solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #let solve(x) = layout(g, algorithm: "stochastic-fire",
   ///   steps: 20, epochs: 6, temp: 0.45,
   ///   seed: x)
+  /// <<<#draw(solve(1), unit: 1.1)
   /// >>>#samples.compare((1, 7), x => draw(solve(x), unit: 1.1, node-label: n => str(n.name)))
   /// ```
   /// -> int
@@ -670,9 +696,10 @@
   /// For `"anneal"` it sets the initial perturbation in natural spring lengths.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #let solve(x) = layout(g, steps: 4, epochs: 2, delta: 0.4, early-tol: 0,
   ///   step: x)
+  /// <<<#draw(solve(0.8), unit: 1.1)
   /// >>>#samples.compare((0.05, 0.8), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -684,10 +711,11 @@
   /// - `"anneal"` multiplies `temp` by `cool^(epochs / steps)` after each hop.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #let solve(x) = layout(g, algorithm: "stochastic-fire",
   ///   steps: 20, epochs: 5, temp: 0.5,
   ///   cool: x)
+  /// <<<#draw(solve(0.95), unit: 1.1)
   /// >>>#samples.compare((0.3, 0.95), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -710,9 +738,10 @@
   /// the shared spring energy.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, steps: 25, epochs: 8, external-pull: 0.3,
   ///   length-scale: 0.21, beta: x)
+  /// <<<#draw(solve(95), unit: 1.1)
   /// >>>#samples.compare((12, 95), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -721,9 +750,10 @@
   /// force solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, steps: 25, epochs: 8, external-pull: 0.3,
   ///   length-scale: 0.21, k-spring: x)
+  /// <<<#draw(solve(25), unit: 1.1)
   /// >>>#samples.compare((3, 25), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -732,9 +762,10 @@
   /// drawing scale and repulsion. It multiplies each edge's `spring-length`.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, steps: 25, epochs: 8, external-pull: 0.3,
   ///   length-scale: 0.21, spring-length-scale: x)
+  /// <<<#draw(solve(2), unit: 1.1)
   /// >>>#samples.compare((0.6, 2), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -744,10 +775,17 @@
   /// solver at full strength.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
-  /// #let solve(x) = layout(g, steps: 6, epochs: 2,
-  ///   initial-repulsion: x)
-  /// >>>#samples.compare((0.01, 1), x => draw(solve(x), unit: 1.1))
+  /// #let g = samples.bubble
+  /// #let solve(x) = layout(g, steps: 4, epochs: 1, repulsion-growth: 1,
+  ///   external-pull: 0.3, length-scale: 0.3, initial-repulsion: x)
+  /// <<<#draw(solve(1), unit: 1.05)
+  /// >>>#let sep(v) = {
+  /// >>>  let (a, b) = nodes(v).map(n => n.pos)
+  /// >>>  calc.round(calc.sqrt(calc.pow(b.x - a.x, 2) + calc.pow(b.y - a.y, 2)), digits: 1)
+  /// >>>}
+  /// >>>#let views = (0.01, 1).map(solve)
+  /// >>>#samples.compare(views, v => draw(v, unit: 1.05),
+  /// >>>  captions: ((0.01, views.at(0)), (1, views.at(1))).map(((x, v)) => [#x (span #sep(v))]))
   /// ```
   /// -> float
   initial-repulsion: 1.0,
@@ -755,19 +793,27 @@
   /// All subsequent iterations use full strength.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
-  /// #let solve(x) = layout(g, steps: 6, epochs: 2, initial-repulsion: 0.01,
-  ///   repulsion-growth: x)
-  /// >>>#samples.compare((0.1, 1), x => draw(solve(x), unit: 1.1))
+  /// #let g = samples.bubble
+  /// #let solve(x) = layout(g, steps: 6, epochs: 1, initial-repulsion: 0.01,
+  ///   external-pull: 0.3, length-scale: 0.3, repulsion-growth: x)
+  /// <<<#draw(solve(1), unit: 1.05)
+  /// >>>#let sep(v) = {
+  /// >>>  let (a, b) = nodes(v).map(n => n.pos)
+  /// >>>  calc.round(calc.sqrt(calc.pow(b.x - a.x, 2) + calc.pow(b.y - a.y, 2)), digits: 1)
+  /// >>>}
+  /// >>>#let views = (0.05, 1).map(solve)
+  /// >>>#samples.compare(views, v => draw(v, unit: 1.05),
+  /// >>>  captions: ((0.05, views.at(0)), (1, views.at(1))).map(((x, v)) => [#x (span #sep(v))]))
   /// ```
   /// -> float
   repulsion-growth: 0.7,
   /// Centering strength relative to `beta`. Applies to the force solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, steps: 25, epochs: 8, external-pull: 0.3,
   ///   length-scale: 0.21, g-center: x)
+  /// <<<#draw(solve(0.12), unit: 1.1)
   /// >>>#samples.compare((0, 0.12), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -782,9 +828,12 @@
   /// planar relaxation. Crossings exert no continuous force.
   ///
   /// ```illustration
-  /// >>>#let g = parse("digraph { a -> b; b -> c; c -> d; d -> a; a -> c; b -> d }").first()
+  /// #let g = parse("digraph {
+  ///   a -> b; b -> c; c -> d; d -> a; a -> c; b -> d
+  /// }").first()
   /// #let solve(x) = layout(g, algorithm: "anneal", steps: 18, seed: 4,
   ///   crossing-penalty: x)
+  /// <<<#draw(solve(50), unit: 1.5)
   /// >>>#samples.compare((0, 50), x => draw(solve(x), unit: 1.5, node-label: n => str(n.name)))
   /// ```
   /// -> float
@@ -793,9 +842,12 @@
   /// `beta`. Larger values increase the separation of adjacent external legs.
   ///
   /// ```illustration
-  /// >>>#let g = parse("digraph { i [style=invis]; i -> a; i -> a; a -> b; b -> i }").first()
+  /// #let g = parse("digraph {
+  ///   i [style=invis]; i -> a; i -> a; a -> b; b -> i
+  /// }").first()
   /// #let solve(x) = layout(g, steps: 25, epochs: 8, external-pull: 0.3,
   ///   length-scale: 0.21, gamma-dangling: x)
+  /// <<<#draw(solve(10), unit: 1.1)
   /// >>>#samples.compare((0.2, 10), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -805,9 +857,10 @@
   /// nodes, avoiding translational drift. Applies to the force solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, steps: 25, epochs: 8, external-pull: 0.3,
   ///   length-scale: 0.21, gamma-dangling-centroid: x)
+  /// <<<#draw(solve(12), unit: 1.1)
   /// >>>#samples.compare((0, 12), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -829,9 +882,10 @@
   /// reaction to avoid drift, and pins stay fixed.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, length-scale: 0.2, steps: 25, epochs: 8,
   ///   external-pull: x)
+  /// <<<#draw(solve(2), unit: 1.1)
   /// >>>#samples.compare((0, 2), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -842,10 +896,17 @@
   /// on radial pull.
   ///
   /// ```illustration
-  /// >>>#let g = samples.branches
-  /// #let solve(x) = layout(g, length-scale: 0.2, steps: 25, epochs: 8, external-pull: 1.2,
+  /// #let g = samples.branches
+  /// #let solve(x) = layout(g, length-scale: 0.2, steps: 25, epochs: 8, external-pull: 2.5,
   ///   external-pull-balance: x)
-  /// >>>#samples.compare((0, 2), x => draw(solve(x), unit: 1.1))
+  /// <<<#draw(solve(2.5), unit: 1.0)
+  /// >>>#let span(v) = {
+  /// >>>  let xs = nodes(v).map(n => n.pos.x) + edges(v).map(e => e.pos.x)
+  /// >>>  calc.round(calc.max(..xs) - calc.min(..xs), digits: 1)
+  /// >>>}
+  /// >>>#let views = (0, 2.5).map(solve)
+  /// >>>#samples.compare(views, v => draw(v, unit: 1.0),
+  /// >>>  captions: ((0, views.at(0)), (2.5, views.at(1))).map(((x, v)) => [#x (width #span(v))]))
   /// ```
   /// -> float
   external-pull-balance: 1.0,
@@ -855,10 +916,17 @@
   /// increase it without affecting terminal groups or radial pull.
   ///
   /// ```illustration
-  /// >>>#let g = samples.branches
-  /// #let solve(x) = layout(g, length-scale: 0.2, steps: 25, epochs: 8, external-pull: 1.2,
+  /// #let g = samples.branches
+  /// #let solve(x) = layout(g, length-scale: 0.2, steps: 25, epochs: 8, external-pull: 2.5,
   ///   external-pull-attachment: x)
-  /// >>>#samples.compare((0, 3), x => draw(solve(x), unit: 1.1))
+  /// <<<#draw(solve(6), unit: 1.0)
+  /// >>>#let span(v) = {
+  /// >>>  let xs = nodes(v).map(n => n.pos.x) + edges(v).map(e => e.pos.x)
+  /// >>>  calc.round(calc.max(..xs) - calc.min(..xs), digits: 1)
+  /// >>>}
+  /// >>>#let views = (0, 6).map(solve)
+  /// >>>#samples.compare(views, v => draw(v, unit: 1.0),
+  /// >>>  captions: ((0, views.at(0)), (6, views.at(1))).map(((x, v)) => [#x (width #span(v))]))
   /// ```
   /// -> float
   external-pull-attachment: 1.0,
@@ -866,9 +934,10 @@
   /// solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, steps: 25, epochs: 8, external-pull: 0.3,
   ///   length-scale: 0.21, gamma-ee: x)
+  /// <<<#draw(solve(2), unit: 1.1)
   /// >>>#samples.compare((0.02, 2), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -879,12 +948,13 @@
   ///
   /// ```illustration
   /// #let east = group("east", side: "+")
-  /// >>>#let g = build({
-  /// >>>  node(<a>, pos: pos(x: 0, y: 0))
-  /// >>>  edge(source(<a>), pos: pos(x: east, y: 1))
-  /// >>>  edge(source(<a>), pos: pos(x: east, y: -1))
-  /// >>>})
+  /// #let g = build({
+  ///   node(<a>, pos: pos(x: 0, y: 0))
+  ///   edge(source(<a>), pos: pos(x: east, y: 1))
+  ///   edge(source(<a>), pos: pos(x: east, y: -1))
+  /// })
   /// #let view = layout(g, directional-force: 8, steps: 25, epochs: 8)
+  /// <<<#draw(view, unit: 1.5)
   /// >>>#draw(view, unit: 1.5, edge-stroke: navy + 1pt, draw-after: (_, b) => {
   /// >>>  cetz.draw.line((0, b.bottom), (0, b.top), stroke: (paint: gray, dash: "dotted"))
   /// >>>})
@@ -895,11 +965,12 @@
   /// Label layout runs after the force solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #context {
   ///   let g = style(g, unit: 1.3, edge-label: e => [$p_(#e.eid)$])
   ///   let solve(x) = layout(g, external-pull: 0.3,
   ///     length-scale: 0.21, internal-label-length-scale: x)
+  /// <<<  draw(solve(1.7))
   /// >>>  samples.compare((0.4, 1.7), x => draw(solve(x)))
   /// }
   /// ```
@@ -909,12 +980,13 @@
   /// Independent of internal label spacing.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #context {
   ///   let g = style(g, unit: 1.3, edge-label: e => [$p_(#e.eid)$])
   ///   let solve(x) = layout(g, external-pull: 0.3, label-layout: "dangling-tangent",
   ///     length-scale: 0.21, external-label-length-scale: x)
-  /// >>>  samples.compare((0.4, 1.7), x => draw(solve(x)))
+  /// <<<  draw(solve(0.75))
+  /// >>>  samples.compare((0.75, 1.7), x => draw(solve(x)))
   /// }
   /// ```
   /// -> float
@@ -923,11 +995,12 @@
   /// spring-based label layouts.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #context {
   ///   let g = style(g, unit: 1.3, edge-label: e => [$p_(#e.eid)$])
   ///   let solve(x) = layout(g, external-pull: 0.3, label-charge: 3,
   ///     length-scale: 0.21, label-spring: x)
+  /// <<<  draw(solve(40))
   /// >>>  samples.compare((3, 40), x => draw(solve(x)))
   /// }
   /// ```
@@ -937,27 +1010,32 @@
   /// length squared. Label layout runs after the force solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #context {
   ///   let g = style(g, unit: 1.3, edge-label: e => [$p_(#e.eid)$])
-  ///   let solve(x) = layout(g, external-pull: 0.3, label-spring: 23,
+  ///   let solve(x) = layout(g, external-pull: 0.3, label-spring: 8, label-steps: 40,
   ///     length-scale: 0.21, label-charge: x)
-  /// >>>  samples.compare((0, 10), x => draw(solve(x)))
+  /// <<<  draw(solve(25))
+  /// >>>  samples.compare((0, 25), x => draw(solve(x)))
   /// }
   /// ```
   /// -> float
   label-charge: 3.0,
   /// Maximum number of post-layout label relaxation steps. Set to `0` to
-  /// skip label placement. Applies after the force solvers.
+  /// skip label placement—leaving labels at their initial edge midpoints
+  /// (so $p_1$ and $p_2$ sit directly on their edges in the unrelaxed panel
+  /// below). Applies after the force solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #context {
   ///   let g = style(g, unit: 1.3, edge-label: e => [$p_(#e.eid)$])
   ///   let solve(x) = layout(g, external-pull: 0.3, label-step: 0.15, label-early-tol: 0.001,
   ///     label-max-delta-scale: 0.5,
   ///     length-scale: 0.21, label-steps: x)
-  /// >>>  samples.compare((0, 40), x => draw(solve(x)))
+  /// <<<  draw(solve(40))
+  /// >>>  samples.compare((0, 40), x => draw(solve(x)),
+  /// >>>    captions: ("0 steps (unrelaxed)", "40 steps (relaxed)"))
   /// }
   /// ```
   /// -> int
@@ -977,11 +1055,12 @@
   /// Enable `impred-labels` to include measured labels in relaxation.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #context {
   ///   let g = style(g, unit: 1.3, edge-label: e => [$p_(#e.eid)$])
   ///   let solve(model) = layout(g, external-pull: 0.3, length-scale: 0.2,
   ///     label-layout: model)
+  /// <<<  draw(solve("fixed-gap"))
   /// >>>  samples.compare(("normal", "dangling-tangent", "fixed-length", "fixed-gap"), model => draw(solve(model)), columns: 2)
   /// }
   /// ```
@@ -997,9 +1076,10 @@
   /// Edge-vertex repulsion, relative to `beta`. Applies to the force solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, steps: 25, epochs: 8, external-pull: 0.3,
   ///   length-scale: 0.21, gamma-ev: x)
+  /// <<<#draw(solve(1), unit: 1.1)
   /// >>>#samples.compare((0, 1), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -1008,9 +1088,10 @@
   /// force solvers.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, steps: 25, epochs: 8, external-pull: 0.3,
   ///   length-scale: 0.21, eps: x)
+  /// <<<#draw(solve(0.8), unit: 1.1)
   /// >>>#samples.compare((0.001, 0.8), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -1027,10 +1108,10 @@
   ///   keep their current positions.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
-  /// >>>#let g = layout(g, algorithm: "dot", spacing: 1.5)
+  /// #let g = layout(samples.fork, algorithm: "dot", spacing: 1.5)
   /// #let solve(mode) = layout(g, algorithm: "force", steps: 25, epochs: 8,
   ///   layout-nodes: mode)
+  /// <<<#draw(solve("fixed"), unit: 1.4)
   /// >>>#samples.compare(("layout", "fixed"), mode => draw(solve(mode), unit: 1.4, node-label: n => str(n.name)))
   /// ```
   /// -> string
@@ -1042,9 +1123,10 @@
   ///   label widths then reserve space along the rank axis.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #let solve(dir) = layout(g, algorithm: "dot",
   ///   layout-direction: dir)
+  /// <<<#draw(solve("right"), unit: 1.7)
   /// >>>#samples.compare(("down", "right"), dir => draw(solve(dir), unit: 1.7, node-label: n => str(n.name)))
   /// ```
   /// -> string
@@ -1056,14 +1138,16 @@
   /// - `"end"` or `"right"` aligns their trailing sides.
   ///
   /// ```illustration
-  /// >>>#let g = build({
-  /// >>>  node(<a>, label: [a]); node(<b>, label: [b]); node(<c>, label: [wide])
-  /// >>>  edge(source(<a>), sink(<b>)); edge(source(<a>), sink(<c>))
-  /// >>>})
+  /// #let g = build({
+  ///   node(<a>, label: [a]); node(<b>, label: [b])
+  ///   node(<c>, label: [wide])
+  ///   edge(source(<a>), sink(<b>)); edge(source(<a>), sink(<c>))
+  /// })
   /// #context {
   ///   let measured = style(g, unit: 1.6)
   ///   let solve(side) = layout(measured, algorithm: "dot",
   ///     layout-direction: "right", rank-align: side)
+  /// <<<  draw(solve("center"))
   /// >>>  samples.compare(("start", "center", "end"), side => draw(solve(side)))
   /// }
   /// ```
@@ -1074,10 +1158,11 @@
   /// Remaining components are laid out afterward in graph order.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.branch-tree
   /// #let solve(i) = layout(g, algorithm: "tree",
   ///   layout-roots: (i,))
-  /// >>>#samples.compare((0, 3), i => draw(solve(i), unit: 1.65, node-label: n => str(n.name)))
+  /// <<<#draw(solve(0), unit: 1.65)
+  /// >>>#samples.compare((0, 2), i => draw(solve(i), unit: 1.65, node-label: n => str(n.name)))
   /// ```
   /// -> array
   layout-roots: (),
@@ -1091,9 +1176,10 @@
   /// along `layout-direction`.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #let solve(groups) = layout(g, algorithm: "stable-layered",
   ///   rank-same: groups)
+  /// <<<#draw(solve(((1, 4),)), unit: 1.65)
   /// >>>#samples.compare(((), ((1, 4),)), groups => draw(solve(groups), unit: 1.65, node-label: n => str(n.name)), captions: ("automatic", "b and e together"))
   /// ```
   /// -> array
@@ -1105,11 +1191,14 @@
   /// A spanning forest can set the ranks while the other edges still influence routing.
   ///
   /// ```illustration
-  /// >>>#let g = parse("digraph { a -> b; a -> c; b -> c; c -> d; a -> d; b -> e; e -> d }").first()
+  /// #let g = parse("digraph {
+  ///   a -> b; a -> c; b -> c; c -> d; a -> d; b -> e; e -> d
+  /// }").first()
   /// #let tree = forests(g).first()
   /// #let solve(w) = layout(g, algorithm: "dot", subgraph: tree,
   ///   route-edge-weight: w, route-exit-weight: 4,
   ///   route-label-width-scale: 1, route-label-width-cap: 2)
+  /// <<<#draw(solve(10), unit: 2, subgraph: tree)
   /// >>>#samples.compare((0.01, 10), w => draw(solve(w), unit: 2, subgraph: tree, node-label: n => str(n.name)))
   /// ```
   /// -> float
@@ -1132,9 +1221,10 @@
   /// the plane. No depth spring is required.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #let solve(x) = layout(g, steps: 10, epochs: 3, seed: 7,
   ///   depth-scale: x)
+  /// <<<#draw(solve(2), unit: 1.1)
   /// >>>#samples.compare((0, 2), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -1147,9 +1237,10 @@
   /// runs in the plane. Both use the original cooling schedule.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #let solve(x) = layout(g, steps: 10, epochs: 3, seed: 7, depth-scale: 2,
   ///   flattening-end: x)
+  /// <<<#draw(solve(1), unit: 1.1)
   /// >>>#samples.compare((0.1, 1), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -1159,9 +1250,10 @@
   /// approximately preserving the ratios between forces.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, steps: 25, epochs: 8, external-pull: 0.3,
   ///   length-scale: x)
+  /// <<<#draw(solve(0.32), unit: 1.1)
   /// >>>#samples.compare((0.15, 0.32), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> float
@@ -1170,9 +1262,10 @@
   /// the actual number of solves.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred",
   ///   impred-steps: x)
+  /// <<<#draw(solve(120), unit: 1.1)
   /// >>>#samples.compare((8, 120), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | int
@@ -1181,9 +1274,10 @@
   /// The stride must be positive. A value of `1` gives the reference schedule.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-step-scale: x)
+  /// <<<#draw(solve(5), unit: 1.1)
   /// >>>#samples.compare((1, 5), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | int
@@ -1193,9 +1287,12 @@
   /// coordinates keep their frame.
   ///
   /// ```illustration
-  /// >>>#let g = parse("digraph { i [style=invis]; i -> a; a -> b; a -> c; b -> c; c -> i }").first()
+  /// #let g = parse("digraph {
+  ///   i [style=invis]; i -> a; a -> b; a -> c; b -> c; c -> i
+  /// }").first()
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 50,
   ///   impred-level: x)
+  /// <<<#draw(solve(true), unit: 1.1)
   /// >>>#samples.compare((false, true), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | bool
@@ -1203,9 +1300,10 @@
   /// ImPrEd target route spacing.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-spacing: x)
+  /// <<<#draw(solve(3.2), unit: 1.1)
   /// >>>#samples.compare((1.6, 3.2), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | float
@@ -1213,9 +1311,10 @@
   /// ImPrEd point repulsion multiplier.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-repulsion: x)
+  /// <<<#draw(solve(5), unit: 1.1)
   /// >>>#samples.compare((0.5, 5), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | float
@@ -1223,9 +1322,10 @@
   /// ImPrEd route attraction multiplier.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-attraction: x)
+  /// <<<#draw(solve(6), unit: 1.1)
   /// >>>#samples.compare((0.8, 6), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | float
@@ -1233,9 +1333,10 @@
   /// Correction for multiple parallel edges.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-parallel-balance: x)
+  /// <<<#draw(solve(2), unit: 1.1)
   /// >>>#samples.compare((0, 2), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | float
@@ -1243,9 +1344,10 @@
   /// Topology-normalized external pull.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-pull: x)
+  /// <<<#draw(solve(2), unit: 1.1)
   /// >>>#samples.compare((0, 2), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | float
@@ -1253,9 +1355,10 @@
   /// External pull normalization exponent.
   ///
   /// ```illustration
-  /// >>>#let g = samples.branches
+  /// #let g = samples.branches
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-pull-balance: x)
+  /// <<<#draw(solve(2), unit: 1.1)
   /// >>>#samples.compare((0, 2), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | float
@@ -1265,9 +1368,10 @@
   /// shared line farther from the internal nodes.
   ///
   /// ```illustration
-  /// >>>#let g = samples.branches
+  /// #let g = samples.branches
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-pull: 1.5, impred-pull-attachment: x)
+  /// <<<#draw(solve(6), unit: 1.1)
   /// >>>#samples.compare((0, 6), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | float
@@ -1275,9 +1379,10 @@
   /// Relative preferred length multiplier for external routes in ImPrEd.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-external-length: x)
+  /// <<<#draw(solve(1.8), unit: 1.1)
   /// >>>#samples.compare((0.6, 1.8), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | float
@@ -1285,10 +1390,11 @@
   /// Maximum intermediate points on each external route, from zero to three.
   ///
   /// ```illustration
-  /// >>>#let g = samples.triangle
+  /// #let g = samples.triangle
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-external-length: 2,
   ///   impred-external-max-points: x)
+  /// <<<#draw(solve(3), unit: 1.1)
   /// >>>#samples.compare((0, 3), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | int
@@ -1296,11 +1402,12 @@
   /// Segment length threshold for subdivision, relative to spacing.
   ///
   /// ```illustration
-  /// >>>#let g = samples.triangle
+  /// #let g = samples.triangle
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-external-length: 0.5, impred-pull: 2,
   ///   impred-contract-chord-ratio: 0.4,
   ///   impred-split-length-ratio: x)
+  /// <<<#draw(solve(6), unit: 1.1)
   /// >>>#samples.compare((0.75, 6), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | float
@@ -1309,10 +1416,11 @@
   /// The threshold must be lower than the subdivision threshold.
   ///
   /// ```illustration
-  /// >>>#let g = samples.triangle
+  /// #let g = samples.triangle
   /// #let view = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-external-length: 0.5, impred-pull: 2,
   ///   impred-split-length-ratio: 0.9, impred-contract-chord-ratio: 0.4)
+  /// <<<#draw(view, unit: 1.4)
   /// >>>#draw(view, unit: 1.4)
   /// ```
   /// -> auto | float
@@ -1320,9 +1428,10 @@
   /// ImPrEd node/edge clearance.
   ///
   /// ```illustration
-  /// >>>#let g = samples.dense
+  /// #let g = samples.dense
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-edge-clearance: x)
+  /// <<<#draw(solve(3), unit: 1.1)
   /// >>>#samples.compare((0.15, 3), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | float
@@ -1330,9 +1439,10 @@
   /// ImPrEd point-to-segment repulsion multiplier.
   ///
   /// ```illustration
-  /// >>>#let g = samples.dense
+  /// #let g = samples.dense
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-node-edge-strength: x)
+  /// <<<#draw(solve(30), unit: 1.1)
   /// >>>#samples.compare((0.1, 30), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | float
@@ -1342,9 +1452,10 @@
   /// bubbles and spread incident edges apart.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// #let g = samples.bubble
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///   impred-edge-repulsion: x)
+  /// <<<#draw(solve(4), unit: 1.1)
   /// >>>#samples.compare((0.1, 4), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | float
@@ -1354,11 +1465,12 @@
   /// the annotation search favors that side. Disabled by default.
   ///
   /// ```illustration
-  /// >>>#let g = samples.fork
+  /// #let g = samples.fork
   /// #context {
   ///   let g = style(g, unit: 1.3, edge-label: e => [$k_1 - k_2$])
   ///   let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
   ///     impred-labels: x)
+  /// <<<  draw(solve(true))
   /// >>>  samples.compare((false, true), x => draw(solve(x)))
   /// }
   /// ```
@@ -1734,10 +1846,11 @@
 /// initialize a subsequent force relaxation.
 ///
 /// ```illustration
-/// >>>#let g = samples.fork
+/// #let g = samples.fork
 /// #let ranks = (algorithm: "dot", spacing: 1.6)
 /// #let relax = (algorithm: "force", steps: 25, epochs: 8)
 /// #let result = layout-sequence(g, (ranks, relax))
+/// <<<#draw(result, unit: 1.4)
 /// >>>#samples.compare((layout(g, ..ranks), result), v => draw(v, unit: 1.4, node-label: n => str(n.name)), captions: ("ranks", "after relaxation"))
 /// ```
 /// -> dictionary

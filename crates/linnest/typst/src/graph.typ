@@ -9,7 +9,7 @@
 /// labels, remains in the graph object and must be retained separately.
 ///
 /// ```illustration
-/// >>>#let g = samples.link-graph()
+/// #let g = samples.link-graph()
 /// #let saved = graph-bytes(g)
 /// #draw(with-bytes(g, saved))
 /// ```
@@ -20,7 +20,7 @@
 /// must match so indices continue to identify the same nodes and edges.
 ///
 /// ```illustration
-/// >>>#let g = samples.link-graph()
+/// #let g = samples.link-graph()
 /// #let bent = map(g, edge: _ => (pos: pos(x: 0, y: 1)))
 /// #draw(with-bytes(g, graph-bytes(bent)))
 /// ```
@@ -33,9 +33,12 @@
 ///
 /// ```illustration
 /// #let spec = (schema: "linnest-graph-spec", version: 1,
-///   graph: (nodes: ((name: "a"), (name: "b")),
-///     edges: ((source: (node: 0), sink: (node: 1)),)))
-/// #draw(layout(from-spec(cbor.encode(spec)), algorithm: "tree"), unit: 2)
+///   graph: (nodes: ((name: "a"), (name: "b"), (name: "c")),
+///     edges: ((source: (node: 0), sink: (node: 1)),
+///             (source: (node: 0), sink: (node: 2)),
+///             (source: (node: 1), sink: (node: 2)))))
+/// #draw(layout(from-spec(cbor.encode(spec)), algorithm: "dot"),
+///   unit: 1.8, node-label: n => str(n.name))
 /// ```
 /// -> dictionary
 #let from-spec(input) = _impl.from-spec(input)
@@ -58,6 +61,7 @@
   ///   edge(source(<b>), sink(<c>))
   ///   edge(source(<a>), sink(<c>))
   /// })
+  /// <<<#draw(layout(g))
   /// >>>#align(center+horizon, draw(layout(g)))
   /// ```
   /// -> array
@@ -65,10 +69,11 @@
   /// Graph name returned by `info(g).name`.
   /// ```example
   /// #let g = build(name: "Exchange", {
-  ///   node(<a>); node(<b>)
-  ///   edge(source(<a>), sink(<b>))
+  ///   node(<a>, label: [a]); node(<b>, label: [b]); node(<c>, label: [c])
+  ///   edge(sink(<a>)); edge(source(<a>), sink(<b>))
+  ///   edge(source(<a>), sink(<c>)); edge(source(<b>), sink(<c>))
   /// })
-  /// #draw(layout(g), title: auto)
+  /// #draw(layout(g, algorithm: "impred"), unit: 1.4, title: auto)
   /// ```
   ///  -> none | string
   name: none,
@@ -109,40 +114,45 @@
   /// Data to merge into each node. Fields on the node take precedence.
   /// ```example
   /// #let g = build(default-node-data: (label: [$v$]), {
-  ///   node(<a>); node(<b>, label: [B])
-  ///   edge(source(<a>), sink(<b>))
+  ///   node(<a>); node(<b>, label: [B]); node(<c>)
+  ///   edge(source(<a>), sink(<b>)); edge(source(<a>), sink(<c>))
+  ///   edge(source(<b>), sink(<c>))
   /// })
-  /// #draw(layout(g))
+  /// #draw(layout(g, algorithm: "dot"), unit: 1.7)
   /// ```
   ///  -> any
   default-node-data: none,
   /// Data to merge into each edge. Fields on the edge take precedence.
   /// ```example
   /// #let g = build(default-edge-data: (label: [$k$]), {
-  ///   node(<a>); node(<b>, label: [B])
-  ///   edge(source(<a>), sink(<b>))
+  ///   node(<a>, label: [a]); node(<b>, label: [b]); node(<c>, label: [c])
+  ///   edge(source(<a>), sink(<b>), label: [$q$])
+  ///   edge(source(<a>), sink(<c>)); edge(source(<b>), sink(<c>))
   /// })
-  /// #draw(layout(g), edge-label: e => e.label)
+  /// #draw(layout(g, algorithm: "dot"), unit: 1.7,
+  ///   edge-label: e => box(fill: white, inset: 1.5pt, e.label))
   /// ```
   /// -> any
   default-edge-data: none,
   /// Data to merge into each source half-edge. Fields on the source take precedence.
   /// ```example
-  /// #let g = build(default-source-data: (style: (stroke: teal + 2pt),), {
-  ///   node(<a>); node(<b>, label: [B])
-  ///   edge(source(<a>), sink(<b>))
+  /// #let g = build(default-source-data: (style: (stroke: teal + 1.5pt),), {
+  ///   node(<a>, label: [a]); node(<b>, label: [b]); node(<c>, label: [c])
+  ///   edge(source(<a>, style: (stroke: navy + 1.5pt)), sink(<b>))
+  ///   edge(source(<a>), sink(<c>)); edge(source(<b>), sink(<c>))
   /// })
-  /// #draw(layout(g))
+  /// #draw(layout(g, algorithm: "dot"), unit: 1.7)
   /// ```
   /// -> any
   default-source-data: none,
   /// Data to merge into each sink half-edge. Fields on the sink take precedence.
   /// ```example
-  /// #let g = build(default-sink-data: (style: (stroke: orange + 2pt),), {
-  ///   node(<a>); node(<b>, label: [B])
-  ///   edge(source(<a>), sink(<b>))
+  /// #let g = build(default-sink-data: (style: (stroke: orange + 1.5pt),), {
+  ///   node(<a>, label: [a]); node(<b>, label: [b]); node(<c>, label: [c])
+  ///   edge(source(<a>), sink(<b>, style: (stroke: navy + 1.5pt)))
+  ///   edge(source(<a>), sink(<c>)); edge(source(<b>), sink(<c>))
   /// })
-  /// #draw(layout(g))
+  /// #draw(layout(g, algorithm: "dot"), unit: 1.7)
   /// ```
   /// -> any
   default-sink-data: none,
@@ -322,7 +332,10 @@
 ///
 /// ````example
 /// #let src = ```dot
-/// digraph { a -> b [id=1, label=later]; b -> c [id=0, label=first]; }
+/// digraph {
+///   a -> b [id=1, label=later];
+///   b -> c [id=0, label=first];
+/// }
 /// ```
 /// #let parsed-edges = edges(parse(src.text).first())
 /// #parsed-edges.map(e => e.edge)
@@ -336,7 +349,11 @@
 ///
 /// ````example
 /// #let src = ```dot
-/// digraph { a -> b [id=0]; b -> c [id=1, dir=back]; c -> d [id=2, dir=none]; }
+/// digraph {
+///   a -> b [id=0];
+///   b -> c [id=1, dir=back];
+///   c -> d [id=2, dir=none];
+/// }
 /// ```
 /// #edges(parse(src.text).first()).map(e => e.orientation)
 /// ````
@@ -348,9 +365,15 @@
 ///
 /// ````example
 /// #let src = ```dot
-/// digraph { ext [style=invis]; ext -> a [id=0, sink=in]; a -> ext [id=1, source=out]; }
+/// digraph {
+///   ext [style=invis];
+///   ext -> a [id=0, sink=in];
+///   a -> ext [id=1, source=out];
+/// }
 /// ```
-/// #let endpoint-statement(endpoint) = if endpoint == none { none } else { endpoint.at("statement", default: none) }
+/// #let endpoint-statement(endpoint) = if endpoint == none { none } else {
+///   endpoint.at("statement", default: none)
+/// }
 /// #let parsed-edges = edges(parse(src.text).first())
 /// #parsed-edges.map(e => endpoint-statement(e.source))
 /// #parsed-edges.map(e => endpoint-statement(e.sink))
@@ -369,7 +392,13 @@
 ///
 /// ````example
 /// #let src = ```dot
-/// digraph { a -> b [id=0, pos="0,1!", pin="x:@edge", shift="0.1,0", "label-pos"="0,1.2", "label-angle"="0.3rad", bend="0.4rad", particle=g]; }
+/// digraph {
+///   a -> b [
+///     id=0, pos="0,1!", pin="x:@edge", shift="0.1,0",
+///     "label-pos"="0,1.2", "label-angle"="0.3rad",
+///     bend="0.4rad", particle=g
+///   ];
+/// }
 /// ```
 /// #let e = edges(parse(src.text).first()).first()
 /// #e.pos
@@ -386,7 +415,10 @@
 ///
 /// ````example
 /// #let src = ```dot
-/// digraph { ext [style=invis, column=left, shape=none, label=skip]; ext -> a [id=0]; }
+/// digraph {
+///   ext [style=invis, column=left, shape=none, label=skip];
+///   ext -> a [id=0];
+/// }
 /// ```
 /// #edges(parse(src.text).first()).first().statements
 /// ````
@@ -404,8 +436,10 @@
 /// #let e = edges(parse(src.text).first()).first()
 /// #e.source.port-label
 /// #e.sink.hedge
-/// >>>#let g = layout(parse(src.text).first())
-/// >>>#draw(g, subgraph: subgraph.compass(g, "e"), show-half-edge-ids: true)
+/// >>>#let g = map(parse(src.text).first(),
+/// >>>  node: (a: (pos: pos(x: -0.85, y: 0)), b: (pos: pos(x: 0.85, y: 0))))
+/// >>>#draw(g, unit: 5.2, node-label: n => str(n.name),
+/// >>>  subgraph: subgraph.compass(g, "e"), show-half-edge-ids: true)
 /// ````
 ///
 /// - The `compass` field holds the DOT compass point. Valid names include
@@ -453,7 +487,11 @@
 ///
 /// ````example
 /// #let src = ```dot
-/// digraph { a [id=0, pos="1,1!"]; b [id=1, pos="ref(node:0)+2,0!"]; a -> b [id=0, pos="ref(node:1)+0,1!"]; }
+/// digraph {
+///   a [id=0, pos="1,1!"];
+///   b [id=1, pos="ref(node:0)+2,0!"];
+///   a -> b [id=0, pos="ref(node:1)+0,1!"];
+/// }
 /// ```
 /// #let g = parse(src.text).first()
 /// #nodes(g).at(1).pos
@@ -475,7 +513,10 @@
 ///
 /// ````example
 /// #let src = ```dot
-/// digraph { ext [style=invis]; ext -> a [id=0, pos="x:@-left!,y:@row!"]; }
+/// digraph {
+///   ext [style=invis];
+///   ext -> a [id=0, pos="x:@-left!,y:@row!"];
+/// }
 /// ```
 /// #edges(layout(parse(src.text).first(), layout-algo: "tree")).first().pos
 /// ````
@@ -569,7 +610,9 @@
   /// digraph { a:left:e -> b [id=0, source="#port-label"]; }
   /// ```
   /// #let g = parse(src.text, eval-source-fields: "statement").first()
-  /// #draw(layout(g), edge-label: e => e.source-half-edge.data.statement)
+  /// #draw(layout(g, algorithm: "dot"),
+  ///   edge-label: e => e.source-half-edge.data.statement,
+  ///   edge-label-style: (anchor: "west", padding: 0.3))
   /// ````
   /// -> string | array
   eval-source-fields: (),
@@ -584,7 +627,9 @@
   /// digraph { a -> b:0:w [id=0, sink="#str(hedge)"]; }
   /// ```
   /// #let g = parse(src.text, eval-sink-fields: "statement").first()
-  /// #draw(layout(g), edge-label: e => e.sink-half-edge.data.statement)
+  /// #draw(layout(g, algorithm: "dot"),
+  ///   edge-label: e => e.sink-half-edge.data.statement,
+  ///   edge-label-style: (anchor: "west", padding: 0.3))
   /// ````
   /// -> string | array
   eval-sink-fields: (),
@@ -684,14 +729,13 @@
 /// List route points from the source node toward the central edge point.
 ///
 /// ```illustration
-/// >>>#let g = build({
-/// >>>  node(<a>, pos: pos(x: -3, y: 0)); node(<b>, pos: pos(x: 3, y: 0))
-/// >>>  edge(
-///   source(<a>, compass: "e",
-///   route-points: ((-2, 1), (-1, 1)))
-/// >>>, sink(<b>), pos: pos(x: 0, y: 0))
-/// >>>})
-/// >>>#draw(g, unit: 1.6, subgraph: subgraph.compass(g, "e"))
+/// #let g = build({
+///   node(<a>, pos: pos(x: -3, y: 0)); node(<b>, pos: pos(x: 3, y: 0))
+///   edge(
+///     source(<a>, compass: "e", route-points: ((-2, 1), (-1, 1))),
+///     sink(<b>), pos: pos(x: 0, y: 0))
+/// })
+/// #draw(g, unit: 1.6, subgraph: subgraph.compass(g, "e"))
 /// ```
 /// -> dictionary
 #let source(
@@ -728,14 +772,13 @@
 /// List route points from the sink node toward the central edge point.
 ///
 /// ```illustration
-/// >>>#let g = build({
-/// >>>  node(<a>, pos: pos(x: -3, y: 0)); node(<b>, pos: pos(x: 3, y: 0))
-/// >>>  edge(source(<a>),
-///   sink(<b>, compass: "w",
-///   route-points: ((2, 1), (1, 1)))
-/// >>>, pos: pos(x: 0, y: 0))
-/// >>>})
-/// >>>#draw(g, unit: 1.6, subgraph: subgraph.compass(g, "w"))
+/// #let g = build({
+///   node(<a>, pos: pos(x: -3, y: 0)); node(<b>, pos: pos(x: 3, y: 0))
+///   edge(source(<a>),
+///     sink(<b>, compass: "w", route-points: ((2, 1), (1, 1))),
+///     pos: pos(x: 0, y: 0))
+/// })
+/// #draw(g, unit: 1.6, subgraph: subgraph.compass(g, "w"))
 /// ```
 /// -> dictionary
 #let sink(
@@ -774,12 +817,12 @@
 /// The default drawing style uses `data.label` as the visible label when present.
 ///
 /// ```illustration
-/// >>>#let g = build({
-/// >>>  node(<a>, pos: pos(x: -2, y: 0)); node(<b>, pos: pos(x: 2, y: 0))
-/// edge(source(<a>), sink(<b>),
-///   pos: pos(x: 0, y: 1), style: (stroke: teal + 1pt))
-/// >>>})
-/// >>>#draw(g, unit: 1.6)
+/// #let g = build({
+///   node(<a>, pos: pos(x: -2, y: 0)); node(<b>, pos: pos(x: 2, y: 0))
+///   edge(source(<a>), sink(<b>),
+///     pos: pos(x: 0, y: 1), style: (stroke: teal + 1pt))
+/// })
+/// #draw(g, unit: 1.6)
 /// ```
 /// -> array
 #let edge(
@@ -793,13 +836,15 @@
   /// How to orient the edge. Choose `"default"`, `"reversed"`, or `"undirected"`.
   ///
   /// ```illustration
-  /// >>>#let panel(direction) = {
-  /// >>>  let g = build({
-  /// >>>    node(<a>, pos: pos(x: -2, y: 0)); node(<b>, pos: pos(x: 2, y: 0))
-  /// edge(source(<a>), sink(<b>), orientation: direction)
-  /// >>>  })
-  /// >>>  draw(g, unit: 1.5, edge-style: (stroke: navy, mark: (end: ">"), mark-orientation: "edge"))
-  /// >>>}
+  /// #let panel(direction) = {
+  ///   let g = build({
+  ///     node(<a>, pos: pos(x: -2, y: 0)); node(<b>, pos: pos(x: 2, y: 0))
+  ///     edge(source(<a>), sink(<b>), orientation: direction)
+  ///   })
+  ///   draw(g, unit: 1.5, edge-style: (stroke: navy, mark: (end: ">"),
+  ///     mark-orientation: "edge"))
+  /// }
+  /// <<<#panel("reversed")
   /// >>>#samples.compare(("default", "reversed", "undirected"), panel)
   /// ```
   /// -> string
@@ -815,14 +860,14 @@
   /// Edge bend stored as a statement.
   ///
   /// ```illustration
-  /// >>>#let g = build({
-  /// >>>  node(<a>, pos: pos(x: 0, y: 0))
-  /// edge(source(<a>), pos: pos(x: 3, y: 1),
-  ///   bend: "0.7rad", label: [$k$],
-  ///   label-pos: (1.6, 1.2), label-angle: "0.3rad")
-  /// >>>})
-  /// >>>#draw(g, unit: 2, edge-label: e => e.label,
-  /// >>>  edge-label-style: (anchor: "south", padding: 0.2))
+  /// #let g = build({
+  ///   node(<a>, pos: pos(x: 0, y: 0))
+  ///   edge(source(<a>), pos: pos(x: 3, y: 1),
+  ///     bend: "0.7rad", label: [$k$],
+  ///     label-pos: (1.6, 1.2), label-angle: "0.3rad")
+  /// })
+  /// #draw(g, unit: 2, edge-label: e => e.label,
+  ///   edge-label-style: (anchor: "south", padding: 0.2))
   /// ```
   /// -> none | int | float | string
   bend: none,
@@ -835,13 +880,14 @@
   /// statement. The fallback factor is `1`.
   ///
   /// ```illustration
-  /// >>>#let panel(k) = {
-  /// >>>  let g = build({
-  /// >>>    node(<a>); node(<b>)
-  /// edge(source(<a>), sink(<b>), spring-length: k)
-  /// >>>  })
-  /// >>>  draw(layout(g, steps: 25, epochs: 8))
-  /// >>>}
+  /// #let panel(k) = {
+  ///   let g = build({
+  ///     node(<a>); node(<b>)
+  ///     edge(source(<a>), sink(<b>), spring-length: k)
+  ///   })
+  ///   draw(layout(g, steps: 25, epochs: 8))
+  /// }
+  /// <<<#panel(2)
   /// >>>#samples.compare((1, 2), panel)
   /// ```
   /// -> none | int | float
@@ -889,15 +935,15 @@
 ///
 /// ```illustration
 /// #let column(side) = group("rail", side: side)
-/// >>>#let g = build({
-/// >>>  for (i, side) in ("-", "+").enumerate() {
-/// >>>    node(pos: pos(x: column(side), y: 1), label: side)
-/// >>>    node(pos: pos(x: column(side), y: -1), label: side)
-/// >>>    edge(source(2*i), sink(2*i+1))
-/// >>>  }
-/// >>>  edge(source(0), sink(2)); edge(source(1), sink(3))
-/// >>>})
-/// >>>#draw(layout(g, steps: 25, epochs: 8), unit: 1.4)
+/// #let g = build({
+///   for (i, side) in ("-", "+").enumerate() {
+///     node(pos: pos(x: column(side), y: 1), label: side)
+///     node(pos: pos(x: column(side), y: -1), label: side)
+///     edge(source(2*i), sink(2*i+1))
+///   }
+///   edge(source(0), sink(2)); edge(source(1), sink(3))
+/// })
+/// #draw(layout(g, steps: 25, epochs: 8), unit: 1.4)
 /// ```
 /// -> dictionary
 #let group(
@@ -912,11 +958,12 @@
 /// Pins one coordinate during layout.
 ///
 /// ```illustration
-/// >>>#let g = build({
-/// node(<a>, pos: pos(x: pin(0), y: 2, mode: "start"))
-/// node(<b>, pos: pos(x: 2, y: 0))
-/// >>>  edge(source(<a>), sink(<b>))
-/// >>>})
+/// #let g = build({
+///   node(<a>, pos: pos(x: pin(0), y: 2, mode: "start"))
+///   node(<b>, pos: pos(x: 2, y: 0))
+///   edge(source(<a>), sink(<b>))
+/// })
+/// <<<#draw(layout(g), unit: 1.4)
 /// >>>#samples.compare((g, layout(g)), v => draw(v, unit: 1.4), captions: ("seed", "settled"))
 /// ```
 /// -> dictionary
@@ -928,11 +975,12 @@
 /// Sets an initial coordinate that can change during layout.
 ///
 /// ```illustration
-/// >>>#let g = build({
-/// node(<a>, pos: pos(x: start(-1), y: 0, mode: "pin"))
-/// node(<b>, pos: pos(x: 2, y: 0))
-/// >>>  edge(source(<a>), sink(<b>))
-/// >>>})
+/// #let g = build({
+///   node(<a>, pos: pos(x: start(-1), y: 0, mode: "pin"))
+///   node(<b>, pos: pos(x: 2, y: 0))
+///   edge(source(<a>), sink(<b>))
+/// })
+/// <<<#draw(layout(g), unit: 1.4)
 /// >>>#samples.compare((g, layout(g)), v => draw(v, unit: 1.4), captions: ("seed", "settled"))
 /// ```
 /// -> dictionary
@@ -975,12 +1023,13 @@
 /// metadata. The options `ref`, `dx`, and `dy` affect only x and y.
 ///
 /// ```illustration
-/// >>>#let g = build({
-/// node(<a>, pos: pos(x: 0, y: 0, mode: "pin"))
-/// node(<b>, pos: pos(ref: <a>, dx: 3, dy: 1))
-/// node(<c>, pos: pos(x: 0, y: 2, z: 1, mode: "start"))
-/// >>>  edge(source(<a>), sink(<b>)); edge(source(<b>), sink(<c>))
-/// >>>})
+/// #let g = build({
+///   node(<a>, pos: pos(x: 0, y: 0, mode: "pin"))
+///   node(<b>, pos: pos(ref: <a>, dx: 3, dy: 1))
+///   node(<c>, pos: pos(x: 0, y: 2, z: 1, mode: "start"))
+///   edge(source(<a>), sink(<b>)); edge(source(<b>), sink(<c>))
+/// })
+/// <<<#draw(layout(g), unit: 1.4)
 /// >>>#samples.compare((g, layout(g)), v => draw(v, unit: 1.4), captions: ("seed", "settled"))
 /// ```
 /// -> dictionary
@@ -1074,9 +1123,10 @@
 /// functions stay in Typst without serialization or evaluation.
 ///
 /// ```illustration
-/// >>>#let g = samples.diamond
+/// #let g = samples.diamond
 /// #let all = map(g, node: n => (label: str(n.node)))
 /// #let one = map(g, node: (a: (label: [A])))
+/// <<<#draw(one, unit: 1.5)
 /// >>>#samples.compare((all, one), v => draw(v, unit: 1.5), captions: ("callback", "by name"))
 /// ```
 /// -> dictionary
@@ -1113,7 +1163,7 @@
 /// `draw` reuses the stored node, edge, endpoint, and label styles.
 ///
 /// ```illustration
-/// >>>#let g = samples.bubble
+/// #let g = samples.bubble
 /// #context {
 ///   let g = style(g, unit: 1.3, node-style: (fill: aqua.lighten(80%),),
 ///     node-label: n => str(n.name), node-label-style: (padding: 0.05,),
@@ -1189,12 +1239,13 @@
 ///
 /// ```example
 /// #let g = build({
-///   node(<a>)
-///   node(<b>)
+///   node(<a>, label: [a]); node(<b>, label: [b]); node(<c>, label: [c])
 ///   edge(source(<a>), sink(<b>), statements: (mom: "p"))
+///   edge(source(<b>), sink(<c>), statements: (mom: "q"))
+///   edge(source(<c>), sink(<a>), statements: (mom: "r"))
 /// }, default-edge-statements: (display-label: "$#mom$"))
 /// #let g = eval-fields(g, eval-edge-fields: ("display-label",))
-/// #draw(layout(g), edge-label: e => e.display-label)
+/// #draw(layout(g), unit: 1.4, edge-label: e => e.display-label)
 /// ```
 /// -> dictionary
 #let eval-fields(
@@ -1230,8 +1281,12 @@
 /// `default-node-statements`.
 ///
 /// ```example
-/// #let g = build(node(<a>), edge(source(<a>)), name: "Beam")
-/// #draw(layout(g, external-pull: 1), title: info(g).name)
+/// #let g = build(name: "Vertex", {
+///   node(<a>, label: [a]); node(<b>, label: [b]); node(<c>, label: [c])
+///   edge(sink(<a>)); edge(source(<a>), sink(<b>))
+///   edge(source(<a>), sink(<c>))
+/// })
+/// #draw(layout(g, algorithm: "impred"), unit: 1.4, title: info(g).name)
 /// ```
 /// -> dictionary
 #let info(
@@ -1242,10 +1297,14 @@
 /// Writes the graph as a DOT string.
 ///
 /// ```example
-/// #let g = build(node(<a>), node(<b>),
-///   edge(source(<a>), sink(<b>)), name: "demo")
+/// #let g = build(name: "Triangle", {
+///   node(<a>, label: [a]); node(<b>, label: [b]); node(<c>, label: [c])
+///   edge(source(<a>), sink(<b>)); edge(source(<b>), sink(<c>))
+///   edge(source(<c>), sink(<a>))
+/// })
 /// #let saved = dot(g)
-/// #draw(layout(parse(saved).first()), title: auto)
+/// #draw(layout(parse(saved).first()), unit: 1.4,
+///   node-label: n => str(n.name), title: auto)
 /// ```
 /// -> string
 #let dot(
@@ -1258,7 +1317,7 @@
 /// Node `name` values are Typst labels when present.
 ///
 /// ```example
-/// >>>#let g = samples.diamond
+/// #let g = samples.diamond
 /// #let s = subgraph.select(g, edges: (<ab>, <bd>))
 /// #let names = nodes(g, subgraph: s).map(n => str(n.name))
 /// #draw(g, unit: 1.7, subgraph: s, title: names.join(", "))
@@ -1276,7 +1335,7 @@
 /// Edge `name` values are Typst labels when present.
 ///
 /// ```example
-/// >>>#let g = samples.diamond
+/// #let g = samples.diamond
 /// #let s = subgraph.compass(g, "e")
 /// #let names = edges(g, subgraph: s).map(e => str(e.name))
 /// #draw(g, unit: 1.7, subgraph: s, title: names.join(", "))
@@ -1294,7 +1353,7 @@
 /// `name` is a Typst label such as `<a>` or the corresponding string name.
 ///
 /// ```example
-/// >>>#let g = samples.link-graph()
+/// #let g = samples.link-graph()
 /// #let label = node-data(g, <a>).label
 /// #draw(g, unit: 2, title: [Start at #label])
 /// ```
@@ -1329,8 +1388,9 @@
 /// the node record with `(data, node) => new-data`.
 ///
 /// ```example
-/// >>>#let g = samples.link-graph()
+/// #let g = samples.link-graph()
 /// #let renamed = update-node-data(g, <a>, (label: [A]))
+/// <<<#draw(renamed, unit: 1.7)
 /// >>>#samples.compare((g, renamed), v => draw(v, unit: 1.7), captions: ("before", "after"))
 /// ```
 /// -> dictionary
@@ -1349,7 +1409,7 @@
 /// the edge record with `(data, edge) => new-data`.
 ///
 /// ```example
-/// >>>#let g = samples.link-graph()
+/// #let g = samples.link-graph()
 /// #let labeled = update-edge-data(g, <e>, (label: [$p$]))
 /// #draw(labeled, unit: 1.8, edge-label: e => e.label,
 ///   edge-label-style: (anchor: "south", padding: 0.15))
@@ -1369,16 +1429,17 @@
 /// The winding number counts passages through the seam in one direction.
 ///
 /// ```example
-/// >>>#let g = build({
-/// >>>  node(<a>, pos: pos(x: -1, y: 0)); node(<b>, pos: pos(x: 1, y: 0))
-/// >>>  edge(<e>, source(<b>), sink(<a>))
-/// >>>})
+/// #let g = build({
+///   node(<a>, pos: pos(x: -1, y: 0)); node(<b>, pos: pos(x: 1, y: 0))
+///   edge(<e>, source(<b>), sink(<a>))
+/// })
 /// #let left = subgraph.select(g, sink: (<e>,))
 /// #let right = subgraph.select(g, source: (<e>,))
 /// #let open(n) = cut(g, right: right,
 ///   left: subgraph.with-data(g, left, hedge: (winding: n)),
 ///   boundary: b => (pos: pos(x: if b.boundary.side == "left" { -3 } else { 3 },
 ///     y: b.boundary.crossing * 1.6)))
+/// <<<#draw(layout(open(2), steps: 0, epochs: 0), unit: 1.8)
 /// >>>#let view(n) = map(open(n), node: (a: (pos: pos(x: -1, y: (n - 1) * 1.6)),))
 /// >>>#samples.compare((1, 2), n => draw(layout(view(n), steps: 0, epochs: 0), unit: 1.8,
 /// >>>  edge-style: (stroke: navy, mark: (end: ">"), mark-position: "center-if-dangling", mark-orientation: "edge")),
@@ -1449,12 +1510,13 @@
 /// entry to exchange sides.
 ///
 /// ```example
-/// >>>#let g = build({
-/// >>>  node(<a>, pos: pos(x: 0, y: 1)); node(<b>, pos: pos(x: 0, y: -1))
-/// >>>  edge(<p1>, source(<b>), sink(<a>))
-/// >>>})
+/// #let g = build({
+///   node(<a>, pos: pos(x: 0, y: 1)); node(<b>, pos: pos(x: 0, y: -1))
+///   edge(<p1>, source(<b>), sink(<a>))
+/// })
 /// #let open(flip) = cut-edges(g, (p1: (group: "p1", y: 0)),
 ///   x: (left: -2, right: 2), reverse: flip)
+/// <<<#draw(layout(open(false), steps: 0, epochs: 0), unit: 1.6)
 /// >>>#samples.compare((false, true), flip => draw(layout(open(flip), steps: 0, epochs: 0),
 /// >>>  unit: 1.6, source-style: (stroke: teal + 1.5pt), sink-style: (stroke: navy + 1.5pt)),
 /// >>>  captions: ("default", "reversed"))
@@ -1490,7 +1552,7 @@
 /// The same annotation callback can use `pos` for both endpoint types.
 ///
 /// ```illustration
-/// >>>#let g = samples.strip
+/// #let g = samples.strip
 /// #draw(g, unit: 1.8, draw-after: (g, _) => {
 ///   for b in boundaries(g) {
 ///     cetz.draw.circle((b.pos.x, b.pos.y), radius: 0.17, fill: orange)
@@ -1516,6 +1578,7 @@
 /// #let l = build(node(<a>), edge(source(<a>, statement: "j")))
 /// #let r = build(node(<b>), edge(sink(<b>, statement: "j")))
 /// #let both = join(l, r, key: "statement")
+/// <<<#draw(layout(both))
 /// >>>#samples.joining(l, r, both)
 /// ```
 /// -> dictionary
@@ -1537,6 +1600,7 @@
 /// #let l = build(node(<a>), edge(source(<a>), statements: (wire: "j")))
 /// #let r = build(node(<b>), edge(sink(<b>), statements: (wire: "j")))
 /// #let both = join-edges(l, r, key: "wire")
+/// <<<#draw(layout(both))
 /// >>>#samples.joining(l, r, both)
 /// ```
 /// -> dictionary
@@ -1552,9 +1616,10 @@
 /// Returns a subgraph for each cycle in a cycle basis.
 ///
 /// ```example
-/// >>>#let g = samples.diamond
+/// #let g = samples.diamond
 /// #let loops = cycles(g)
 /// #let panel(loop) = draw(g, subgraph: loop, unit: 1.6)
+/// <<<#panel(loops.first())
 /// >>>#samples.compare(loops, panel, captions: ("cycle 1", "cycle 2"))
 /// ```
 /// -> array
@@ -1566,7 +1631,7 @@
 /// Returns a subgraph for each spanning forest.
 ///
 /// ```example
-/// >>>#let g = samples.diamond
+/// #let g = samples.diamond
 /// #let tree = forests(g).first()
 /// #draw(g, subgraph: tree, unit: 1.6)
 /// ```

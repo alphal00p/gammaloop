@@ -10,7 +10,7 @@
 /// Builds a half-edge selection from a base62 label.
 ///
 /// ```example
-/// >>>#let g = samples.diamond
+/// #let g = samples.diamond
 /// #let east = subgraph.compass(g, "e")
 /// #let same = subgraph.label(g, subgraph.to-label(east))
 /// #draw(g, subgraph: same, unit: 1.7)
@@ -32,9 +32,9 @@
 /// Builds a half-edge selection from an array of booleans.
 ///
 /// ```example
-/// >>>#let g = samples.link-graph()
+/// #let g = samples.compact-link
 /// #let first = subgraph.bits(g, (true, false))
-/// #draw(g, subgraph: first, show-half-edge-ids: true, unit: 2)
+/// #draw(g, subgraph: first, show-half-edge-ids: true, unit: 5.2)
 /// ```
 /// -> dictionary
 #let bits(
@@ -54,7 +54,7 @@
 /// Selects half-edges with a given DOT compass point, such as `"n"` or `"s"`.
 ///
 /// ```example
-/// >>>#let g = samples.diamond
+/// #let g = samples.diamond
 /// #let east = subgraph.compass(g, "e")
 /// #draw(g, subgraph: east, unit: 1.7)
 /// ```
@@ -78,9 +78,9 @@
 /// subgraph retains its topology signature and annotations.
 ///
 /// ```example
-/// >>>#let g = samples.link-graph()
+/// #let g = samples.compact-link
 /// #let s = subgraph.select(g, hedges: (0,))
-/// #draw(g, subgraph: s, unit: 2, show-half-edge-ids: true,
+/// #draw(g, subgraph: s, unit: 5.2, show-half-edge-ids: true,
 ///   title: subgraph.to-label(s))
 /// ```
 /// -> string
@@ -92,9 +92,9 @@
 /// Lists the half-edge indices in a selection.
 ///
 /// ```example
-/// >>>#let g = samples.link-graph()
+/// #let g = samples.compact-link
 /// #let s = subgraph.select(g, hedges: (0,))
-/// #draw(g, subgraph: s, unit: 2, show-half-edge-ids: true,
+/// #draw(g, subgraph: s, unit: 5.2, show-half-edge-ids: true,
 ///   title: repr(subgraph.hedges(s)))
 /// ```
 /// -> array
@@ -106,9 +106,9 @@
 /// Checks whether a selection contains a given half-edge.
 ///
 /// ```example
-/// >>>#let g = samples.link-graph()
+/// #let g = samples.compact-link
 /// #let s = subgraph.select(g, hedges: (0,))
-/// #draw(g, subgraph: s, unit: 2, show-half-edge-ids: true,
+/// #draw(g, subgraph: s, unit: 5.2, show-half-edge-ids: true,
 ///   title: repr(subgraph.contains(s, 0)))
 /// ```
 /// -> bool
@@ -148,7 +148,7 @@
 /// Selects half-edges by node, edge, endpoint, or half-edge ID.
 ///
 /// ```example
-/// >>>#let g = samples.diamond
+/// #let g = samples.diamond
 /// #let left = subgraph.select(g, nodes: (<a>,),
 ///   source: (<bd>,), sink: (<cd>,))
 /// #draw(g, subgraph: left, unit: 1.7)
@@ -267,7 +267,7 @@
 /// return it from the updater. Only the function supplied as `hedge` runs.
 ///
 /// ```illustration
-/// >>>#let g = samples.diamond
+/// #let g = samples.diamond
 /// #let s = subgraph.select(g, edges: (<ab>, <bd>))
 /// #let path = subgraph.with-data(g, s, data: [Upper route],
 ///   hedge: h => h.flow)
@@ -323,11 +323,11 @@
 /// unannotated half-edge. The ID must be in range and in the selection.
 ///
 /// ```illustration
-/// >>>#let g = samples.link-graph()
+/// #let g = samples.compact-link
 /// #let s = subgraph.select(g, hedges: (0,))
 /// #let s = subgraph.with-data(g, s, hedge: h => h.flow)
 /// #draw(g, subgraph: s, title: subgraph.hedge-data(s, 0),
-///   show-half-edge-ids: true, unit: 2)
+///   show-half-edge-ids: true, unit: 5.2)
 /// ```
 /// -> any
 #let hedge-data(
@@ -349,9 +349,10 @@
 /// have no annotations.
 ///
 /// ```illustration
-/// >>>#let g = samples.diamond
+/// #let g = samples.diamond
 /// #let s = subgraph.select(g, nodes: (<a>, <b>))
 /// #let rest = subgraph.complement(g, s)
+/// <<<#draw(g, subgraph: rest, unit: 1.6)
 /// >>>#samples.compare((s, rest), part => draw(g, subgraph: part, unit: 1.6), captions: ("selected", "complement"))
 /// ```
 /// -> dictionary
@@ -377,7 +378,7 @@
 /// highlight both halves even when only one is selected.
 ///
 /// ```illustration
-/// >>>#let g = samples.diamond
+/// #let g = samples.diamond
 /// #let s = subgraph.select(g, nodes: (<a>,))
 /// #draw(g, unit: 1.7, subgraph: s, edge-style: e => {
 ///   if subgraph.contains-edge(s, e) { (stroke: teal + 1.5pt) }
@@ -406,7 +407,7 @@
 /// only the selected edges.
 ///
 /// ```illustration
-/// >>>#let g = samples.diamond
+/// #let g = samples.diamond
 /// #let s = subgraph.select(g, edges: (<ab>, <ac>, <bd>))
 /// #let depth = subgraph.node-depths(g, s, root: 0)
 /// #draw(g, subgraph: s, unit: 1.7,

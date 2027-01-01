@@ -61,6 +61,7 @@
 /// #let steps = (0.3, 1.1, 1.9, 2.7)
 /// #let frames = kurvst.frames(base, steps, format: "array")
 /// #let arrows = frames.map(f => (f.point, f.tangent))
+/// <<<#repr(arrows.first())
 /// >>>#sketch(base, vectors: arrows, normals: true)
 /// ```
 ///
@@ -76,6 +77,7 @@
 ///   )
 ///   cbor(data).map(f => f.point)
 /// }
+/// <<<#repr(marks(0.0001))
 /// >>>#swatches((0.5, 0.0001), tol => sketch(base, dots: marks(tol)))
 /// ```
 ///
@@ -117,6 +119,7 @@
 ///   parts, regions: 3, step: step,
 ///   unit: 30, accuracy: 0.0001,
 /// )
+/// <<<#repr(samples(5).len())
 /// >>>#swatches((10, 5), step => cetz.canvas(length: 11mm, {
 /// >>>  kurvst.to-cetz(base, stroke: luma(200) + 0.5pt)
 /// >>>  for (region, points) in samples(step) {
@@ -136,6 +139,7 @@
 /// #let groups = kurvst.region-samples(
 ///   parts, unit: 30, step: 5,
 /// )
+/// <<<#repr(groups.len())
 /// >>>#sketch(guide: p, dots: groups.map(group => group.last()).join())
 /// ```
 ///
@@ -159,6 +163,7 @@
 /// #let a = kurvst.point(0, 0)
 /// #let b = kurvst.point(3, 1)
 /// #let p = kurvst.point(1, 1)
+/// <<<#cetz.canvas(kurvst.to-cetz(kurvst.line(a, p)))
 /// >>>#sketch(kurvst.path(kurvst.line(a, p), kurvst.line-to(b)), guide: kurvst.line(a, b), dots: (a, p, b))
 /// ```
 ///
@@ -177,6 +182,7 @@
 /// #let style = kurvst.layer-defaults
 /// #let short = style + (offset: 0.3, ratio: 0.5)
 /// #let band = kurvst.layer(base, ..short)
+/// <<<#cetz.canvas(kurvst.to-cetz(band))
 /// >>>#sketch(band, guide: kurvst.layer(base, ..style))
 /// ```
 ///
@@ -192,6 +198,7 @@
 ///   rail, pattern: wave(n), wavelength: 3,
 ///   amplitude: 0.45, samples-per-period: n,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(cycle(12)))
 /// >>>#swatches((4, 12), n => sketch(cycle(n), guide: rail,
 /// >>>  dots: wave(n).points.map(p => (3 * p.at, 0.45 * p.y))))
 /// ```
@@ -209,6 +216,7 @@
 ///   rail, pattern: kurvst.zigzag(),
 ///   amplitude: 0.24, wavelength: 0.75,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(teeth))
 /// >>>#sketch(teeth, guide: rail, dots: kurvst.points(teeth).slice(1, 3))
 /// ```
 ///
@@ -228,6 +236,7 @@
 ///   longitudinal-scale: scale,
 ///   samples-per-period: 24,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(kurvst.pattern(rail, pattern: loops(1.8))))
 /// >>>#swatches((0, 1, 1.8), s => sketch(kurvst.pattern(
 /// >>>  rail, pattern: loops(s), amplitude: 0.22, wavelength: 0.65,
 /// >>>  samples-per-period: 24,
@@ -248,6 +257,7 @@
 ///   amplitude: size.amplitude,
 ///   samples-per-period: coil.points.len() - 1,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(fit))
 /// >>>#swatches((("repeat", repeat), ("fit", fit)), p =>
 /// >>>  sketch(p, guide: rail, dots: kurvst.points(rail)))
 /// ```
@@ -293,6 +303,7 @@
 /// #let step(d) = kurvst.outset-point(
 ///   (0, 0), (3, 0), distance: d,
 /// )
+/// <<<#repr(step(1))
 /// >>>#swatches((1, 5), d => sketch(kurvst.line((0, 0), step(d)), guide: rail, dots: (step(d),)))
 /// ```
 ///
@@ -316,6 +327,7 @@
 ///   kurvst.move-to((2, 0.7)),
 ///   kurvst.line-to((3, 0)),
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(pair))
 /// >>>#sketch(pair, dots: ((0, 0), (2, 0.7)))
 /// ```
 ///
@@ -333,6 +345,7 @@
 ///   kurvst.line-to((1.5, 1)),
 ///   kurvst.line-to((3, 0)),
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(roof))
 /// >>>#sketch(roof, guide: rail, dots: kurvst.points(roof))
 /// ```
 ///
@@ -349,6 +362,7 @@
 ///   kurvst.move-to((0, 0)),
 ///   kurvst.quad-to((1, 1.6), (3, 0)),
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(arch))
 /// >>>#sketch(arch, controls: ((0, 0), (1, 1.6), (3, 0)), dots: kurvst.points(arch))
 /// ```
 ///
@@ -367,6 +381,7 @@
 ///   kurvst.move-to((0, 0)),
 ///   kurvst.cubic-to((1, 1), (2, -1), (3, 0)),
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(bend))
 /// >>>#sketch(bend, controls: ((0, 0), (1, 1), (2, -1), (3, 0)), dots: kurvst.points(bend))
 /// ```
 ///
@@ -393,6 +408,7 @@
 /// #let loop(mode) = kurvst.append(
 ///   dome, kurvst.close(mode: mode),
 /// )
+/// <<<#kurvst.to-native(loop("smooth"), unit: 24pt)
 /// >>>#swatches(("straight", "smooth"), mode => kurvst.to-native(
 /// >>>  loop(mode), unit: 24pt, stroke: inks.first() + 1pt, fill: rgb("#dcf2ea"),
 /// >>>))
@@ -413,6 +429,7 @@
 ///   kurvst.quad-to((2, 1.4), (3, 0)),
 /// )
 /// #let p = kurvst.from-elements(commands)
+/// <<<#cetz.canvas(kurvst.to-cetz(p))
 /// >>>#sketch(p, dots: kurvst.points(p))
 /// ```
 ///
@@ -429,6 +446,7 @@
 ///   kurvst.line((0, 0), (1, 0)),
 ///   kurvst.quad((1, 0), (2, 1), (3, 0)),
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(path))
 /// >>>#sketch(path, dots: (kurvst.points(path).at(1),))
 /// ```
 ///
@@ -440,12 +458,13 @@
   ..parts,
 ) = _impl-path(..parts)
 
-/// Appends fragments or elements using the same joining rules as `path`.
-/// The result is a new path dictionary. The input path remains unchanged.
+/// `append` returns a new path assembled with the joining rules of `path`,
+/// preserving the original.
 ///
 /// ```example
 /// #let tail = kurvst.line-to((3.7, 0.25))
 /// #let extended = kurvst.append(base, tail)
+/// <<<#cetz.canvas(kurvst.to-cetz(extended))
 /// >>>#sketch(extended, base, dots: (segment.end,))
 /// ```
 ///
@@ -461,6 +480,7 @@
 ///
 /// ```example
 /// #let slope = kurvst.line((0, 0), (3, 1))
+/// <<<#cetz.canvas(kurvst.to-cetz(slope))
 /// >>>#sketch(slope, guide: rail, dots: kurvst.points(slope))
 /// ```
 ///
@@ -479,6 +499,7 @@
 /// #let arch(x) = kurvst.quad(
 ///   (0, 0), (x, 1.6), (3, 0),
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(arch(0.5)))
 /// >>>#swatches((0.5, 2.5), x => sketch(arch(x),
 /// >>>  controls: ((0, 0), (x, 1.6), (3, 0)), dots: kurvst.points(arch(x)), length: 9mm))
 /// ```
@@ -500,6 +521,7 @@
 /// #let s = kurvst.cubic(
 ///   (0, 0), (0.5, 1), (2.5, -1), (3, 0),
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(s))
 /// >>>#sketch(s, controls: ((0, 0), (0.5, 1), (2.5, -1), (3, 0)), dots: kurvst.points(s))
 /// ```
 ///
@@ -523,6 +545,7 @@
 /// ```example
 /// #let a = kurvst.arc((0, 0), 1, 0deg, 150deg)
 /// #let b = kurvst.arc((0, 0), 0.7, 0deg, -90deg)
+/// <<<#cetz.canvas({ kurvst.to-cetz(a); kurvst.to-cetz(b) })
 /// >>>#sketch(a, b, guide: kurvst.line((0, 0), (1, 0)), dots: ((0, 0), (1, 0), (0.7, 0)))
 /// ```
 ///
@@ -543,6 +566,7 @@
 /// ```example
 /// #let p = kurvst.from-cubic(segment)
 /// #let end = kurvst.trim(p, start-outset: 2)
+/// <<<#cetz.canvas(kurvst.to-cetz(end))
 /// >>>#sketch(end, guide: p, controls: segment.values())
 /// ```
 ///
@@ -558,6 +582,7 @@
 /// ```example
 /// #let s = kurvst.line-segment((0, 0), (3, 0.7))
 /// #let p = kurvst.from-cubic(s)
+/// <<<#cetz.canvas(kurvst.to-cetz(p))
 /// >>>#sketch(p, dots: (s.control-start, s.control-end))
 /// ```
 ///
@@ -581,6 +606,7 @@
 /// #let open = kurvst.from-elements(
 ///   commands.slice(0, -1),
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(open))
 /// >>>#sketch(open, guide: hood, dots: kurvst.points(open))
 /// ```
 ///
@@ -598,6 +624,7 @@
 ///   base, kurvst.line-to((3.6, 0.4)),
 /// )
 /// #let visits = kurvst.points(p)
+/// <<<#repr(visits)
 /// >>>#sketch(p, controls: segment.values(), dots: visits)
 /// ```
 ///
@@ -616,6 +643,7 @@
 /// #let dots = ts.map(t =>
 ///   kurvst.cubic-point(segment, t)
 /// )
+/// <<<#repr(dots)
 /// >>>#sketch(base, dots: dots)
 /// ```
 ///
@@ -635,6 +663,7 @@
 ///   kurvst.cubic-point(segment, t),
 ///   kurvst.cubic-tangent(segment, t),
 /// ))
+/// <<<#repr(arrows.first())
 /// >>>#sketch(base, vectors: arrows, dots: arrows.map(pair => pair.first()))
 /// ```
 ///
@@ -654,6 +683,7 @@
 /// #let p = kurvst.hobby-spline(knots)
 /// #let spans = kurvst.segments(p)
 /// #let paths = spans.map(kurvst.from-cubic)
+/// <<<#cetz.canvas(for s in paths { kurvst.to-cetz(s) })
 /// >>>#sketch(..paths, dots: knots)
 /// ```
 ///
@@ -672,6 +702,7 @@
 ///   digits: 3,
 /// )
 /// #let chord = kurvst.line(segment.start, segment.end)
+/// <<<#size(base), #size(chord)
 /// >>>#swatches((base, chord).map(p => (str(size(p)), p)),
 /// >>>  p => sketch(p, dots: kurvst.points(p)))
 /// ```
@@ -697,6 +728,7 @@
 ///   a, b, accuracy: 0.0001,
 /// )
 /// #let dots = hits.map(hit => hit.point)
+/// <<<#repr(dots)
 /// >>>#sketch(a, b, dots: dots)
 /// ```
 ///
@@ -725,6 +757,7 @@
 ///   3, length: 2, ratio: 0.5, method: method,
 /// )
 /// #let mean = v => (v.length + v.ratio) / 2
+/// <<<#target("min"), #target(mean)
 /// >>>#swatches(("min", "max", "length", "ratio", "mean", "full"), key => {
 /// >>>  let n = target(if key == "mean" { mean } else { key })
 /// >>>  sketch(kurvst.line((0, 0), (if n == none { 3 } else { n }, 0)), guide: rail, dots: ((1.5, 0), (2, 0)))
@@ -777,6 +810,7 @@
 /// #let middle = kurvst.trim(
 ///   rest, start-outset: extra, end-outset: extra,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(middle))
 /// >>>#stack(dir: ttb, spacing: 7pt,
 /// >>>  sketch(rest, guide: rail, dots: kurvst.points(rest)),
 /// >>>  sketch(middle, guide: rail, dots: kurvst.points(middle)),
@@ -816,6 +850,7 @@
 ///   base, start-outset: a, end-outset: b,
 ///   accuracy: 0.0001,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(part(0.5, 0.5)))
 /// >>>#swatches((("start", 1, 0), ("end", 0, 1), ("both", 0.5, 0.5)), (a, b) => {
 /// >>>  let p = part(a, b)
 /// >>>  sketch(p, guide: base, dots: kurvst.points(p))
@@ -850,6 +885,7 @@
 ///   (0, 0), (1, 0.9), (3, 0),
 ///   omega: w, accuracy: 0.0001,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(arch(1.0)))
 /// >>>#swatches((0.2, 1.0, 2.0), w =>
 /// >>>  sketch(arch(w), guide: rail, dots: kurvst.points(arch(w)), length: 9mm))
 /// ```
@@ -878,6 +914,7 @@
 /// #let fit(w) = kurvst.hobby-spline(
 ///   knots, omega: w, accuracy: 0.0001,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(fit(0.2)))
 /// >>>#sketch(fit(0.2), fit(2.0), guide: fit(1.0), dots: knots, length: 14mm)
 /// ```
 ///
@@ -904,6 +941,7 @@
 ///   wavelength: 0.75, samples-per-period: 24,
 ///   coil-longitudinal-scale: 1.5,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(draw("coil")))
 /// >>>#swatches(("wave", "zigzag", "coil"), kind => sketch(draw(kind), guide: rail))
 /// ```
 ///
@@ -920,6 +958,7 @@
 ///   rail, pattern: motif(style), amplitude: 0.36,
 ///   wavelength: 1.5, samples-per-period: 4,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(repeat("smooth")))
 /// >>>#swatches(("linear", "smooth"), s => sketch(repeat(s), guide: rail))
 /// ```
 ///
@@ -930,6 +969,7 @@
 /// #let ripple(a, w) = kurvst.pattern(
 ///   rail, amplitude: a, wavelength: w,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(ripple(0.28, 0.75)))
 /// >>>#swatches((("original", 0.14, 0.75), ("height", 0.28, 0.75), ("spacing", 0.14, 1.5)),
 /// >>>  (a, w) => sketch(ripple(a, w), guide: rail))
 /// ```
@@ -942,6 +982,7 @@
 ///   rail, amplitude: 0.2, phase: angle,
 ///   anchor-start: false, anchor-end: false,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(shifted(calc.pi / 2)))
 /// >>>#swatches((("0", 0), ("π/2", calc.pi / 2)), angle =>
 /// >>>  sketch(shifted(angle), guide: rail, dots: kurvst.points(rail)))
 /// ```
@@ -955,6 +996,7 @@
 ///   amplitude: 0.22, anchor-start: a,
 ///   anchor-end: b,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(anchored(true, true)))
 /// >>>#swatches((("start", true, false), ("end", false, true), ("both", true, true)),
 /// >>>  (a, b) => sketch(anchored(a, b), guide: rail, dots: kurvst.points(rail)))
 /// ```
@@ -968,6 +1010,7 @@
 ///   wavelength: 1.5, phase: calc.pi / 2,
 ///   endpoint-slope: s,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(taper(1)))
 /// >>>#swatches((0, 1, 2.5), s => sketch(taper(s), guide: rail, dots: kurvst.points(rail)))
 /// ```
 ///
@@ -980,6 +1023,7 @@
 ///   split-at: (1.2, 1.65), accuracy: 0.0001,
 /// )
 /// #let (a, gap, b) = wave.parts
+/// <<<#cetz.canvas({ kurvst.to-cetz(a); kurvst.to-cetz(b) })
 /// >>>#stack(dir: ttb, spacing: 8pt, sketch(a, b, gap), sketch(a, b))
 /// ```
 ///
@@ -1072,6 +1116,7 @@
 ///   start-outset: 0.55, end-outset: 0.25,
 /// )
 /// #let right = kurvst.parallel(base, distance: -0.26)
+/// <<<#cetz.canvas({ kurvst.to-cetz(left); kurvst.to-cetz(right) })
 /// >>>#sketch(left, right, guide: base, dots: kurvst.points(left))
 /// ```
 ///
@@ -1084,6 +1129,7 @@
 ///   base, distance: 0.2,
 ///   accuracy: tol, optimize: opt,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(fit(0.0001, true)))
 /// >>>#swatches((("0.01 · off", 0.01, false), ("0.0001 · off", 0.0001, false),
 /// >>>  ("0.0001 · on", 0.0001, true)), (tol, opt) => {
 /// >>>  let p = fit(tol, opt)
@@ -1132,6 +1178,7 @@
 /// #let ribbon(j, c) = kurvst.outline(
 ///   roof, width: 0.5, join: j, cap: c,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(ribbon("round", "round"), fill: teal.lighten(70%)))
 /// >>>#swatches(("miter · butt", "round · round", "bevel · square"), label => {
 /// >>>  let (j, c) = label.split(" · ")
 /// >>>  cetz.canvas(length: 8mm, {
@@ -1154,6 +1201,7 @@
 ///   start-cap: "round", end-cap: "butt",
 ///   accuracy: 0.0001,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(tip(4), fill: teal.lighten(70%)))
 /// >>>#swatches((1, 4), n => cetz.canvas(length: 9mm,
 /// >>>  kurvst.to-cetz(tip(n), fill: rgb("#cbe9dc"), stroke: inks.first() + 0.8pt)))
 /// ```
@@ -1199,6 +1247,7 @@
 /// ```example
 /// #let a = kurvst.layer(base, offset: 0.25, length: 1)
 /// #let b = kurvst.layer(base, offset: -0.25, ratio: 0.7)
+/// <<<#cetz.canvas({ kurvst.to-cetz(a); kurvst.to-cetz(b) })
 /// >>>#sketch(a, b, guide: base)
 /// ```
 ///
@@ -1210,6 +1259,7 @@
 ///   rail, length: 2, ratio: 1/3,
 ///   resolve-length: rule,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(window("min")))
 /// >>>#swatches(("min", "max", "length", "ratio"), rule =>
 /// >>>  sketch(window(rule), guide: rail, dots: kurvst.points(window(rule))))
 /// ```
@@ -1222,6 +1272,7 @@
 ///   rail, length: 1, shift: s,
 ///   start-outset: 0.4, end-outset: 0.2,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(slide(0)))
 /// >>>#swatches((-1, 0, 1), s => sketch(slide(s), guide: rail, dots: ((0.4, 0), (2.8, 0))))
 /// ```
 ///
@@ -1233,6 +1284,7 @@
 ///   side-point: (1.5, y),
 ///   accuracy: 0.0001, optimize: false,
 /// )
+/// <<<#cetz.canvas(kurvst.to-cetz(near(1.6)))
 /// >>>#swatches((1.6, 0.4), y => sketch(near(y), guide: base, dots: ((1.5, y),)))
 /// ```
 ///
@@ -1292,6 +1344,7 @@
 ///   accuracy: 0.0001, optimize: true,
 ///   format: "array",
 /// )
+/// <<<#cetz.canvas(for m in marks { kurvst.to-cetz(m.path) })
 /// >>>#sketch(..marks.map(m => m.path), guide: base, dots: ((1.5, 0.3),))
 /// ```
 ///
@@ -1307,6 +1360,7 @@
 /// #let footprint(u) = cbor(
 ///   packed(u).footprints,
 /// ).first()
+/// <<<#repr(footprint(1).segments.len())
 /// >>>#swatches((1, 2), u => {
 /// >>>  let (origin, closed, commands) = footprint(u).segments.first()
 /// >>>  let path = kurvst.path(kurvst.move-to(origin), ..commands.map(cmd => kurvst.cubic-to(..cmd.slice(1))))
@@ -1397,6 +1451,7 @@
 ///   base, unit: 1.3,
 /// ).first()
 /// #let end = commands.first().last()
+/// <<<#repr((start, end))
 /// >>>#cetz.canvas({
 /// >>>  kurvst.to-cetz(base, unit: 1.3, stroke: inks.first() + 1pt)
 /// >>>  cetz.draw.line(start, ..commands.first().slice(1), stroke: (dash: "dashed", paint: gray, thickness: 0.6pt))
@@ -1445,6 +1500,7 @@
 ///   start-outset: 0.4, end-outset: 0.2,
 ///   accuracy: 0.0001,
 /// )
+/// <<<#cetz.canvas(for p in spans.parts { kurvst.to-cetz(p) })
 /// >>>#sketch(..spans.parts, guide: spans.curve, dots: knots)
 /// ```
 ///

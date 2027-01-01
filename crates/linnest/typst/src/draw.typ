@@ -27,7 +27,7 @@
 ///   if either half-edge is shorter than half the gap.
 ///
 /// ```illustration
-/// >>>#let g = samples.link-graph(rise: 1)
+/// #let g = samples.link-graph(rise: 1)
 /// #let halves = edge-halves(edges(g).first(), nodes(g),
 ///   source-outset: 0.25, sink-outset: 0.25, split-gap: 0.6)
 /// #cetz.canvas(length: 5mm, {
@@ -71,7 +71,7 @@
 /// point, and `sink-style` applies from that point to the sink.
 ///
 /// ```illustration
-/// >>>#let g = samples.link-graph(rise: 1)
+/// #let g = samples.link-graph(rise: 1)
 /// #cetz.canvas(length: 5mm, {
 ///   to-cetz-edge-halves(edges(g).first(), nodes(g),
 ///     source-style: (stroke: teal + 1.5pt),
@@ -140,7 +140,7 @@
 /// records. The source and sink halves can have independent strokes.
 ///
 /// ```example
-/// >>>#let g = samples.diamond
+/// #let g = samples.diamond
 /// #let east = subgraph.compass(g, "e")
 /// #draw(g, subgraph: east, unit: 2.4,
 ///   source-style: e => (stroke: teal + 1.2pt),
@@ -152,7 +152,7 @@
 /// array of layers combines several strokes on one edge.
 ///
 /// ```example
-/// >>>#let g = samples.link-graph()
+/// #let g = samples.link-graph()
 /// #let coil = (stroke: gray + 0.8pt, pattern: "coil",
 ///   pattern-amplitude: 0.16, pattern-wavelength: 0.5)
 /// #let arrow = (stroke: teal + 1pt, offset: 0.6, length: 2)
@@ -165,13 +165,13 @@
 /// `mark-orientation: "edge"`.
 ///
 /// ```example
-/// >>>#let g = build({
-/// >>>  node(<a>, label: [a], pos: pos(x: 0, y: 0))
-/// >>>  node(<c>, label: [c], pos: pos(x: 4, y: 1))
-/// >>>  node(<d>, label: [d], pos: pos(x: 4, y: -1))
-/// >>>  edge(source(<a>), <ac>, sink(<c>))
-/// >>>  edge(source(<a>), <ad>, sink(<d>), orientation: "reversed")
-/// >>>})
+/// #let g = build({
+///   node(<a>, label: [a], pos: pos(x: 0, y: 0))
+///   node(<c>, label: [c], pos: pos(x: 4, y: 1))
+///   node(<d>, label: [d], pos: pos(x: 4, y: -1))
+///   edge(source(<a>), <ac>, sink(<c>))
+///   edge(source(<a>), <ad>, sink(<d>), orientation: "reversed")
+/// })
 /// #let oriented-arrow = (stroke: navy + 1pt, mark: (end: ">"),
 ///   mark-orientation: "edge", mark-position: "center-if-dangling")
 /// #draw(g, unit: 1.7, source-style: oriented-arrow, sink-style: oriented-arrow)
@@ -197,16 +197,18 @@
 /// gap. Layers with crossing gaps cannot participate in a subgraph underlay.
 ///
 /// ```illustration
-/// >>>#let g = build({
-/// >>>  node(<a>, pos: pos(x: -2, y: 1)); node(<b>, pos: pos(x: 2, y: -1))
-/// >>>  node(<c>, pos: pos(x: -2, y: -1)); node(<d>, pos: pos(x: 2, y: 1))
-/// >>>  edge(<over>, source(<a>), sink(<b>)); edge(<under>, source(<c>), sink(<d>))
-/// >>>})
+/// #let g = build({
+///   node(<a>, pos: pos(x: -2, y: 1)); node(<b>, pos: pos(x: 2, y: -1))
+///   node(<c>, pos: pos(x: -2, y: -1)); node(<d>, pos: pos(x: 2, y: 1))
+///   edge(<over>, source(<a>), sink(<b>))
+///   edge(<under>, source(<c>), sink(<d>))
+/// })
 /// #let panel(gap) = draw(g, unit: 1.8, edge-style: e => {
 ///   if e.edge.name == <under> {
 ///     (crossing-under: <over>, crossing-gap: gap, stroke: teal + 1.6pt)
 ///   } else { (stroke: navy + 1pt) }
 /// })
+/// <<<#panel(0.6)
 /// >>>#samples.compare((0.25, 0.9), panel)
 /// ```
 ///
@@ -241,7 +243,7 @@
   /// Additional values merged into node and edge callback dictionaries.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #draw(g, scope: (ink: teal,), unit: 1.8,
   ///   edge-style: e => (stroke: e.ink + 1.5pt))
   /// ```
@@ -251,9 +253,10 @@
   /// With `auto`, the unit comes from `graph.style` and defaults to `1em`.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #let panel(x) = draw(g, unit: x,
   ///   edge-stroke: navy + 1pt)
+  /// <<<#panel(1.5)
   /// >>>#samples.compare((1, 2), panel, captions: ("1 em", "2 em"))
   /// ```
   /// -> auto | int | float | length | ratio
@@ -261,7 +264,7 @@
   /// Optional title displayed above the diagram. Use `auto` for the graph name.
   ///
   /// ```illustration
-  /// >>>#let g = samples.diamond
+  /// #let g = samples.diamond
   /// #draw(g, title: [Two paths], unit: 1.6)
   /// ```
   /// -> none | auto | content | string
@@ -272,7 +275,7 @@
   /// highlight style for an individual selection.
   ///
   /// ```illustration
-  /// >>>#let g = samples.diamond
+  /// #let g = samples.diamond
   /// #let a = subgraph.select(g, nodes: (<a>,))
   /// #let d = subgraph.select(g, nodes: (<d>,))
   /// #draw(g, unit: 1.8, subgraph: (a,
@@ -288,8 +291,8 @@
   /// `--input linnest-identity-targets=true`.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
-  /// #draw(g, identity-targets: true, unit: 1.6,
+  /// #let g = samples.compact-link
+  /// #draw(g, identity-targets: true, unit: 5.2,
   ///   show-half-edge-ids: true)
   /// ```
   /// -> auto | bool
@@ -297,9 +300,10 @@
   /// Debug level `1` displays CeTZ canvas diagnostics and `2` adds edge positions.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph(rise: 0.8)
+  /// #let g = samples.link-graph(rise: 0.8)
   /// #let panel(level) = draw(g, debug: level,
   ///   unit: 2, padding: 0.9)
+  /// <<<#panel(2)
   /// >>>#samples.compare((1, 2), panel)
   /// ```
   /// -> bool | int
@@ -319,9 +323,11 @@
   /// targets unchanged.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph(rise: 0.5)
+  /// #let g = samples.link-graph(rise: 0.5)
   /// #let panel(show-boxes) = draw(g, debug-label-collisions: show-boxes,
-  ///   edge-label: [$p_1$], unit: 2, padding: 1)
+  ///   edge-label: [$p_1$], edge-label-style: (anchor: "south", padding: 0.35),
+  ///   unit: 2, padding: 1)
+  /// <<<#panel(true)
   /// >>>#samples.compare((false, true), panel)
   /// ```
   /// -> bool
@@ -340,9 +346,11 @@
   /// defaults.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph(rise: 0.6)
+  /// #let g = samples.link-graph(rise: 0.6)
   /// #let panel(x) = draw(g, label-collision-padding: x,
-  ///   unit: 2, edge-label: [$q$], debug-label-collisions: true, padding: 1)
+  ///   unit: 2, edge-label: [$q$], edge-label-style: (anchor: "south", padding: 0.35),
+  ///   debug-label-collisions: true, padding: 1)
+  /// <<<#panel(0.45)
   /// >>>#samples.compare((0, 0.45), panel)
   /// ```
   /// -> auto | int | float
@@ -352,12 +360,13 @@
   /// Explicit positions and labels attached to paths take precedence.
   ///
   /// ```illustration
-  /// >>>#let g = build({
-  /// >>>  node(<a>, label: [a], pos: pos(x: 0, y: 0))
-  /// >>>  edge(source(<a>), pos: pos(x: 3, y: 0))
-  /// >>>})
+  /// #let g = build({
+  ///   node(<a>, label: [a], pos: pos(x: 0, y: 0))
+  ///   edge(source(<a>), pos: pos(x: 3, y: 0))
+  /// })
   /// #let panel(x) = draw(g, external-label-gap: x,
   ///   edge-label: [$p$], unit: 2)
+  /// <<<#panel(0.6)
   /// >>>#samples.compare((0.1, 1.2), panel)
   /// ```
   /// -> int | float
@@ -369,8 +378,8 @@
   /// cut, then the drawn `hedge`.
   ///
   /// ```illustration
-  /// >>>#let g = samples.diamond
-  /// #draw(g, show-half-edge-ids: true, unit: 2)
+  /// #let g = samples.compact-diamond
+  /// #draw(g, show-half-edge-ids: true, unit: 5.2)
   /// ```
   /// -> bool
   show-half-edge-ids: false,
@@ -423,9 +432,10 @@
   /// Default CeTZ node radius. Use `auto` to fit the node label.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #let panel(x) = draw(g, node-radius: x,
   ///   unit: 1.8)
+  /// <<<#panel(0.4)
   /// >>>#samples.compare((0.4, 0.8), panel)
   /// ```
   /// -> auto | int | float | array
@@ -433,9 +443,10 @@
   /// Minimum radius used when `node-radius` is `auto`.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #let panel(x) = draw(g, node-min-radius: x,
   ///   unit: 1.8, node-label: none)
+  /// <<<#panel(0.6)
   /// >>>#samples.compare((0.2, 0.6), panel)
   /// ```
   /// -> int | float
@@ -443,9 +454,10 @@
   /// Extra canvas-unit padding around labels when `node-radius` is `auto`.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #let panel(x) = draw(g, node-label-padding: x,
   ///   unit: 1.8, node-label: [$v_i$])
+  /// <<<#panel(0.35)
   /// >>>#samples.compare((0, 0.35), panel)
   /// ```
   /// -> int | float
@@ -453,7 +465,7 @@
   /// Default CeTZ node fill.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #draw(g, node-fill: aqua.lighten(70%), unit: 2)
   /// ```
   /// -> any
@@ -461,7 +473,7 @@
   /// Default CeTZ node stroke.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #draw(g, node-stroke: navy + 1.6pt, unit: 2)
   /// ```
   /// -> any
@@ -470,9 +482,10 @@
   /// Increase this when labels extend beyond the circle.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #let panel(x) = draw(g, node-outset: x,
   ///   unit: 2, node-radius: 0.4)
+  /// <<<#panel(0.85)
   /// >>>#samples.compare((auto, 0.85), panel)
   /// ```
   /// -> auto | int | float
@@ -480,7 +493,7 @@
   /// Default node-label style forwarded to `cetz.draw.content`.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #draw(g, unit: 2, node-label: [$alpha$],
   ///   node-label-style: (padding: 0, anchor: "center"))
   /// ```
@@ -489,7 +502,7 @@
   /// Node style dictionary or callback. A callback receives node data.
   ///
   /// ```illustration
-  /// >>>#let g = samples.diamond
+  /// #let g = samples.diamond
   /// #draw(g, unit: 2, node-style: n => (
   ///   fill: if n.vid == 0 { yellow } else { white },
   ///   stroke: navy + 1pt, radius: 0.46,
@@ -500,7 +513,7 @@
   /// Node label content or callback. `auto` uses the node name.
   ///
   /// ```illustration
-  /// >>>#let g = samples.diamond
+  /// #let g = samples.diamond
   /// #draw(g, unit: 1.8, node-label: n => [$v_(#n.vid)$])
   /// ```
   /// -> auto | content | string | function | none
@@ -514,7 +527,7 @@
   /// zero-size boxes still anchor incident edges.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #draw(g, unit: 2, node-outset: 0.5, draw-node: (n, b) => {
   ///   let (x, y) = b.center
   ///   cetz.draw.line((x - 0.5, y), (x, y+0.5), (x+0.5, y), (x, y - 0.5),
@@ -539,7 +552,7 @@
   /// Overlays share `unit` and can enlarge the canvas without changing graph layout.
   ///
   /// ```illustration
-  /// >>>#let g = samples.diamond
+  /// #let g = samples.diamond
   /// #draw(g, unit: 1.8, draw-after: (g, bounds) => {
   ///   let y = bounds.bottom - 0.4
   ///   cetz.draw.line((bounds.left, y), (bounds.right, y),
@@ -561,11 +574,14 @@
   /// label placement without changing the graph geometry.
   ///
   /// ```illustration
-  /// >>>#let g = layout(samples.bubble, algorithm: "impred", impred-steps: 120)
+  /// #let g = layout(
+  ///   samples.bubble, algorithm: "impred", impred-steps: 120,
+  /// )
   /// #let cut = (g, _) => overlays.cut-through(g, (<bot>, <top>))
   /// #let panel(avoid) = draw(g, unit: 1.5, edge-label: e => {
   ///   if e.edge.name in (<bot>, <top>) { [$k_(#e.eid)$] }
   /// }, draw-after: cut, label-avoid: avoid)
+  /// <<<#panel(cut)
   /// >>>#samples.compare((none, cut), panel, captions: ("paint only", "reserve space"))
   /// ```
   /// -> none | array | dictionary | function
@@ -573,7 +589,7 @@
   /// Default CeTZ edge stroke.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph(rise: 1)
+  /// #let g = samples.link-graph(rise: 1)
   /// #draw(g, edge-stroke: teal + 1.6pt, unit: 1.8)
   /// ```
   /// -> any
@@ -592,7 +608,7 @@
   /// + The endpoint's own style.
   ///
   /// ```illustration
-  /// >>>#let g = samples.diamond
+  /// #let g = samples.diamond
   /// #draw(g, unit: 1.8, edge-style: e => (
   ///   stroke: if e.edge.name == <bc> { orange + 2pt } else { navy + 0.8pt },
   /// ))
@@ -603,9 +619,10 @@
   /// Node outsets trim the shifted path.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph(rise: 0.8)
+  /// #let g = samples.link-graph(rise: 0.8)
   /// #let panel(x) = draw(g, edge-offset: x,
   ///   unit: 2, edge-accuracy: 0.001, edge-optimize: true)
+  /// <<<#panel(0.45)
   /// >>>#samples.compare((-0.45, 0.45), panel)
   /// ```
   /// -> int | float
@@ -614,9 +631,10 @@
   /// the full shifted path.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #let panel(x) = draw(g, edge-length: x,
   ///   unit: 2, edge-offset: 0.45)
+  /// <<<#panel(2.5)
   /// >>>#samples.compare((1, 2.5), panel)
   /// ```
   /// -> none | int | float
@@ -625,9 +643,10 @@
   /// paths. Combined with `edge-length` according to `edge-resolve-length`.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #let panel(x) = draw(g, edge-ratio: x,
   ///   unit: 2, edge-offset: 0.45)
+  /// <<<#panel(0.75)
   /// >>>#samples.compare((0.25, 0.75), panel)
   /// ```
   /// -> none | int | float
@@ -642,9 +661,10 @@
   /// - A function receives `(offset-path-length, length, ratio)`.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #let panel(mode) = draw(g, edge-resolve-length: mode,
   ///   unit: 1.7, edge-length: 1, edge-ratio: 0.7, edge-offset: 0.4)
+  /// <<<#panel("min")
   /// >>>#samples.compare(("min", "max", "none"), panel)
   /// ```
   /// -> string | function
@@ -657,9 +677,10 @@
   /// point. A per-layer `split-gap` overrides this value.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph(rise: 1)
+  /// #let g = samples.link-graph(rise: 1)
   /// #let panel(x) = draw(g, edge-split-gap: x,
   ///   unit: 2)
+  /// <<<#panel(0.8)
   /// >>>#samples.compare((0, 0.8), panel)
   /// ```
   /// -> int | float
@@ -670,12 +691,13 @@
   /// `dangling-tangent`.
   ///
   /// ```illustration
-  /// >>>#let g = build({
-  /// >>>  node(<a>, label: [a], pos: pos(x: 0, y: 0))
-  /// >>>  edge(source(<a>), pos: pos(x: 3, y: 1.5))
-  /// >>>})
+  /// #let g = build({
+  ///   node(<a>, label: [a], pos: pos(x: 0, y: 0))
+  ///   edge(source(<a>), pos: pos(x: 3, y: 1.5))
+  /// })
   /// #let panel(axis) = draw(g, edge-dangling-tangent: axis,
   ///   unit: 2, edge-style: (mark: (end: ">"),))
+  /// <<<#panel("horizontal")
   /// >>>#samples.compare(("horizontal", "vertical"), panel)
   /// ```
   /// -> auto | string
@@ -709,10 +731,11 @@
   /// of a filled head or at the tip of a straight open head.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #let panel(t) = draw(g, unit: 2, edge-style: (
   ///   mark: (end: ">"), mark-position: t, mark-shift: 0.1,
   ///   mark-orientation: "edge", stroke: navy + 1pt))
+  /// <<<#panel("center")
   /// >>>#samples.compare((0.3, "center", 0.7), panel)
   /// ```
   ///
@@ -738,10 +761,11 @@
   /// Every route splits its source and sink styles at the edge point.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph(rise: 1.4)
+  /// #let g = samples.link-graph(rise: 1.4)
   /// #let panel(route) = draw(g, unit: 1.9, edge-style: (
   ///   source-anchor: "north", sink-anchor: "north",
   ///   anchor-control-distance: 1, route: route))
+  /// <<<#panel("hobby-through")
   /// >>>#samples.compare(("straight-through", "direct", "hobby-through"), panel)
   /// ```
   ///
@@ -778,19 +802,21 @@
   /// the pattern phase continues across gaps.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #let panel(kind) = draw(g, unit: 2.3, edge-style: (
   ///   stroke: navy + 0.9pt, pattern: kind, pattern-fit: true,
   ///   pattern-amplitude: 0.19, pattern-wavelength: 0.64))
+  /// <<<#panel("coil")
   /// >>>#samples.compare(("wave", "zigzag", "coil"), panel)
   /// ```
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #let panel(slope) = draw(g, unit: 2.4, edge-style: (
   ///   pattern: "coil", pattern-phase: calc.pi / 2,
   ///   pattern-amplitude: 0.25, pattern-wavelength: 0.8,
   ///   pattern-endpoint-slope: slope, pattern-natural-endpoints: slope == 3))
+  /// <<<#panel(2)
   /// >>>#samples.compare((0, 2, 3), panel, captions: ("tangent", "slope 2", "natural"))
   /// ```
   ///
@@ -806,10 +832,11 @@
   ///   `edge-dangling-tangent` for this layer.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph(rise: 0.7)
+  /// #let g = samples.link-graph(rise: 0.7)
   /// #let panel(s) = draw(g, unit: 2, edge-style: (
   ///   (stroke: navy + 0.8pt,),
   ///   (offset: 0.5, shift: s, ratio: 0.4, stroke: teal + 1.4pt)))
+  /// <<<#panel(0.65)
   /// >>>#samples.compare((-0.65, 0.65), panel)
   /// ```
   ///
@@ -842,20 +869,21 @@
   ///   label leaves the arrow at its configured position.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph(rise: 0.6)
+  /// #let g = samples.link-graph(rise: 0.6)
   /// #let panel(side) = draw(g, unit: 2.2, edge-style: (
   ///   (stroke: navy + 0.9pt,),
   ///   (label: [$p$], label-only: true, label-side: side,
   ///    label-gap: 0.6, label-slide: false, label-shift: 0.2,
   ///    label-path: (offset: 0.36, offset-side: "label",
   ///      length: 1.8, stroke: teal + 0.8pt, mark: (end: ">")))))
+  /// <<<#panel("left")
   /// >>>#samples.compare(("left", "right"), panel)
   /// ```
   ///
   /// The ordinary edge label is drawn when no visible endpoint layer carries a label.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #draw(g, unit: 2, source-style: (stroke: teal + 1.5pt),
   ///   sink-style: (stroke: navy + 1.5pt))
   /// ```
@@ -866,7 +894,7 @@
   /// `sink-anchor` specifying the anchor on the measured sink node box.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph(rise: 1.5)
+  /// #let g = samples.link-graph(rise: 1.5)
   /// #draw(g, unit: 2, source-style: (source-anchor: "north",),
   ///   sink-style: (sink-anchor: "north", anchor-control-distance: 1,
   ///     stroke: teal + 1.5pt))
@@ -876,7 +904,7 @@
   /// Edge label content or callback. A callback receives edge data.
   ///
   /// ```illustration
-  /// >>>#let g = samples.diamond
+  /// #let g = samples.diamond
   /// #draw(g, unit: 2.4, edge-label: e => [$p_(#e.eid)$],
   ///   edge-label-style: e => (
   ///     anchor: if e.edge.name == <bc> { "west" } else { "south" },
@@ -890,7 +918,7 @@
   /// the position computed by layout.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph(rise: 1)
+  /// #let g = samples.link-graph(rise: 1)
   /// #draw(g, unit: 1.8, edge-label: [$q$],
   ///   edge-label-style: (anchor: "south", padding: 0.2))
   /// ```
@@ -899,9 +927,10 @@
   /// Hobby curl used at the endpoints of paired edge curves.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph(rise: 1.8)
+  /// #let g = samples.link-graph(rise: 1.8)
   /// #let panel(x) = draw(g, edge-omega: x,
   ///   unit: 2, edge-trim-accuracy: 0.001)
+  /// <<<#panel(0.1)
   /// >>>#samples.compare((0.1, 3.0), panel)
   /// ```
   /// -> float
@@ -911,9 +940,10 @@
   /// CeTZ canvas padding.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph()
+  /// #let g = samples.link-graph()
   /// #let panel(p) = box(stroke: gray + 0.4pt,
   ///   draw(g, unit: 1.5, padding: p))
+  /// <<<#panel(0.8)
   /// >>>#samples.compare((0.1, 0.8), panel)
   /// ```
   /// -> none | int | float | array | dictionary
@@ -921,7 +951,7 @@
   /// Radius for edge-position markers shown at `debug >= 2`.
   ///
   /// ```illustration
-  /// >>>#let g = samples.link-graph(rise: 0.7)
+  /// #let g = samples.link-graph(rise: 0.7)
   /// #draw(g, debug: 2, unit: 2, padding: 0.8,
   ///   debug-edge-radius: 0.18, debug-edge-fill: yellow,
   ///   debug-edge-stroke: navy, debug-edge-label-fill: navy)
@@ -941,10 +971,11 @@
   /// Draw subgraph shading below the normal half-edge style.
   ///
   /// ```illustration
-  /// >>>#let g = samples.diamond
+  /// #let g = samples.diamond
   /// #let s = subgraph.select(g, edges: (<ab>, <bd>))
   /// #let panel(under) = draw(g, subgraph-edge-underlay: under,
   ///   subgraph: s, unit: 1.7, subgraph-edge-style: (stroke: aqua + 4pt))
+  /// <<<#panel(true)
   /// >>>#samples.compare((true, false), panel, captions: ("under", "over"))
   /// ```
   /// -> bool
