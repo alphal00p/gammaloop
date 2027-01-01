@@ -16,13 +16,14 @@ use serde::{Deserialize, Serialize};
 use color_eyre::Result;
 use colored::Colorize;
 use gammalooprs::settings::RuntimeSettings;
+use gammalooprs::utils::GS;
 use idenso::dirac::GammaSimplifySettings;
 use idenso::tensor::{AlgebraSettings, SymbolicTensor};
 use idenso::{CookMode, CookSettings};
 use linnet::half_edge::subgraph::SubSetLike;
 use spenso::structure::slot::{SlotMatch, SlotMatcher};
 use spenso::structure::IndexedStructure;
-use symbolica::atom::{Atom, AtomCore};
+use symbolica::atom::{Atom, AtomCore, Symbol};
 use tracing::{info, warn};
 
 use crate::completion::CompletionArgExt;
@@ -110,17 +111,21 @@ impl Evaluate {
 
         for source in amplitude.graphs.iter() {
             refuse_fixed_slots(&source.graph)?;
-            // The projector and the overall factor are integrated with the rest of the numerator. An index
-            // summed inside them belongs to no loop and keeps its dimension.
+            // The projector and the overall factor are integrated with the rest of the numerator, in d
+            // dimensions. A constant belongs to no loop and is simplified in its own dimensions.
             let mut graph_term = source.clone();
             let num = &source.graph.global_prefactor.num;
             graph_term.graph.global_prefactor.num = SymbolicTensor::infer_indexed(Atom::one())?;
-            let factors =
-                (graph_term.graph.global_numerator()?).simplify_algebra(&AlgebraSettings {
+            let mut factors = graph_term.graph.global_numerator()?;
+            let momenta = [GS.emr_mom, GS.emr_vec, GS.loop_mom];
+            let depends = |&head: &Symbol| factors.expression().contains_symbol(head);
+            if factors.is_scalar() && !momenta.iter().any(depends) {
+                factors = factors.simplify_algebra(&AlgebraSettings {
                     gamma: Some(GammaSimplifySettings::default()),
                     epsilon: true,
                     ..Default::default()
                 })?;
+            }
             graph_term.graph.global_prefactor.num = num.try_mul(&factors)?;
             let g = &graph_term.graph;
             // A dummy line carries no momentum: it is no propagator and connects nothing.
@@ -754,6 +759,14 @@ mod tests {
             format!("spenso::gamma(spenso::bis(4,{a}),spenso::bis(4,{b}),spenso::mink(4,{index}))")
         };
         let trace = |index| format!("{}*{}", gamma(1, 2, 11), gamma(2, 1, index));
+        let wrap = format!(
+            "{}*{}*{}",
+            gamma(1, 2, 13),
+            gamma(2, 3, 11),
+            gamma(3, 4, 13)
+        );
+        let close = format!("{}*{vectors}", gamma(4, 1, 12));
+        let wrapped = ring(1) * (Atom::num(2) - Atom::var(GS.dim));
         let gamma0 = |a, b| format!("spenso::gamma0(spenso::bis(4,{a}),spenso::bis(4,{b}))");
         for (graph, factor, value) in [
             (
@@ -806,6 +819,19 @@ mod tests {
                 format!("{RING} overall_factor=\"{}\";", trace(11)),
                 16,
                 &ring(0),
+            ),
+            // A sum around a loop momentum is in d dimensions in each of the factors.
+            (format!("{RING} num=\"{wrap}*{close}\";"), 4, &wrapped),
+            (format!("{RING} projector=\"{wrap}*{close}\";"), 4, &wrapped),
+            (
+                format!("{RING} overall_factor=\"{wrap}*{close}\";"),
+                4,
+                &wrapped,
+            ),
+            (
+                format!("{RING} num=\"{close}\"; projector=\"{wrap}\";"),
+                4,
+                &wrapped,
             ),
             // The factors of a generation.
             (
