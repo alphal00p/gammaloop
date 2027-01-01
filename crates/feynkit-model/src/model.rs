@@ -59,15 +59,15 @@ fn parse_expression(
     })
 }
 
-/// The registered symbols that a name of a model has in its expressions, each with whether it is
-/// called. A built-in name has two: `gamma` is the built-in symbol, and `UFO::gamma` is not. Unlike
-/// with `symbol!`, no symbol is created.
+/// The registered symbols that a name of a model can have in its expressions, each with whether it
+/// is called: `UFO::<name>`, the name itself if it has a namespace, and the built-in symbol of this
+/// name, such as `gamma`. Unlike with `symbol!`, no symbol is created.
 fn used_symbols(name: &str, called: bool) -> BTreeSet<(Symbol, bool)> {
     let bare = name.strip_prefix("UFO::").unwrap_or(name);
     let built_in = State::is_builtin(bare).then(|| format!("symbolica::{bare}"));
     let own = name.contains("::").then(|| name.to_owned());
-    let own = own.unwrap_or_else(|| format!("UFO::{name}"));
-    (built_in.iter().chain([&own]))
+    let names = [built_in, own, Some(format!("UFO::{name}"))];
+    (names.iter().flatten())
         .filter_map(|it| Symbol::get_symbol(NamespacedSymbol::parse(it)))
         .map(|symbol| (symbol, called))
         .collect()
@@ -1772,13 +1772,16 @@ impl Model {
 
         // Dependencies may be declared in any order, so close over them first. A call depends on
         // the body of the function too. A variable and a function can have the same name, so each
-        // name is kept with whether it is called. In a body, an argument hides the variable of its
-        // name.
+        // name is kept with whether it is called, and `mass()` counts as both. In a body, an
+        // argument hides the variable of its name.
         let uses = |expression: &Atom| {
             let mut uses = BTreeSet::new();
             expression.visitor(&mut |atom| {
                 let called = matches!(atom, AtomView::Fun(_));
-                uses.extend(atom.get_symbol().map(|symbol| (symbol, called)));
+                let arguments = matches!(atom, AtomView::Fun(call) if call.get_nargs() > 0);
+                if let Some(symbol) = atom.get_symbol() {
+                    uses.extend([(symbol, called), (symbol, arguments)]);
+                }
                 true
             });
             uses
@@ -3863,6 +3866,8 @@ mod tests {
             // In the argument of a call, also if the function has no body.
             ("f(z) = z^2", "1", "3", "f(7*mass)", [false, true]),
             ("f(z)", "1", "3", "f(7*mass)", [false, true]),
+            // A parameter as a call without arguments.
+            ("", "1", "3", "mass()", [false, true]),
             ("f(z) = mass*z", "1", "3", "coeff(f(7))", [false, true]),
             // An argument with the name of the parameter hides it, but only in its own function.
             ("f(mass) = mass^2", "1", "3", "f(7)", [false, false]),
@@ -3994,8 +3999,8 @@ mod tests {
         let value = Some(ComplexValue::new(1.25, 0.0));
         assert_eq!(massless.parameter("g").unwrap().value, value);
 
-        // The zeroed parameter itself has a built-in name.
-        for name in ["gamma", "pi", "euler_gamma"] {
+        // The zeroed parameter itself has a built-in name, or a namespace.
+        for name in ["gamma", "pi", "euler_gamma", "other::g"] {
             file["parameters"][3]["name"] = json!(name);
             for coupling in [format!("7*{name}"), format!("7*UFO::{name}")] {
                 file["couplings"][0]["expression"] = json!(coupling);
