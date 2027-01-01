@@ -65,6 +65,11 @@ pub trait MomTropFloat:
     fn PI(&self) -> Self;
 }
 
+/// Whether `x` is neither infinite nor NaN.
+pub(crate) fn is_finite<T: MomTropFloat>(x: &T) -> bool {
+    x.ref_sub(x) == x.zero()
+}
+
 impl MomTropFloat for f64 {
     fn ln(&self) -> Self {
         f64::ln(*self)

@@ -3,7 +3,7 @@ use std::ops::Range;
 use statrs::function::gamma::{gamma, gamma_lr, gamma_ur};
 use thiserror::Error;
 
-use crate::float::MomTropFloat;
+use crate::float::{MomTropFloat, is_finite};
 
 /// Bound on the terms of the expansions of the incomplete gamma functions. Converging needs about
 /// a hundred terms in quadruple precision and up to some ten thousand at 1000 bits.
@@ -14,11 +14,11 @@ const MAX_EXPANSION_TERMS: usize = 200_000;
 /// Error type for when sampling from the gamma distribution has failed.
 pub struct GammaError {}
 
-/// Largest step of the binary64 iteration, relative to the quantile, at which its result is kept.
+/// Largest error of the binary64 iteration, relative to the quantile, at which its result is kept.
 ///
-/// The residual of the binary64 iteration is absolute. It is meaningless for probabilities far
-/// below it, where the remaining step is large instead.
-const MAX_RELATIVE_STEP: f64 = 1.0e-12;
+/// This applies to the remaining step and to the rounding error of the residual. The tolerance of
+/// the residual is absolute, so a small residual alone does not show that the quantile is accurate.
+const MAX_RELATIVE_ERROR: f64 = 1.0e-12;
 
 /// Arguments that the binary64 iteration accepts. The incomplete gamma functions of `statrs` panic
 /// for infinite arguments and treat arguments below about 1e-15 as zero.
@@ -31,10 +31,11 @@ const BINARY64_QUANTILES: Range<f64> = 1.0e-14..f64::INFINITY;
 /// positive and finite.
 ///
 /// A binary64 iteration first takes at most `max_n_iter` steps. It converges once its error in `p`
-/// is below `epsilon_tolerance` times [`f64::EPSILON`] and its remaining step is negligible in
-/// binary64. If it does not converge, or if `T` resolves more than binary64, a second iteration
-/// starts from its result. This one also takes at most `max_n_iter` steps and only converges to
-/// the precision of `T`, whatever the value of `epsilon_tolerance`.
+/// is below `epsilon_tolerance` times [`f64::EPSILON`] and both its remaining step and the rounding
+/// error of the probability are negligible for the quantile. If it does not converge, or if `T`
+/// resolves more than binary64, a second iteration starts from its result. This one also takes at
+/// most `max_n_iter` steps and only converges to the precision of `T`, whatever the value of
+/// `epsilon_tolerance`.
 ///
 /// The precision matters because the Jacobian of a sample does not depend on `x`. It assumes that
 /// `x` follows the gamma distribution exactly, so an error of the quantile is not compensated.
@@ -106,17 +107,20 @@ pub fn inverse_gamma_lr<T: MomTropFloat>(
 }
 
 fn is_positive_and_finite<T: MomTropFloat>(x: &T) -> bool {
-    x > &x.zero() && x.ref_sub(x) == x.zero()
+    x > &x.zero() && is_finite(x)
 }
 
 /// Solve `P(a, x) = p` in `T` by a bracketed Newton iteration. `q` is `1 - p`. The iteration starts
 /// from `estimate` if this is inside the initial bracket.
 ///
 /// With the density `D(x) = x^a exp(-x) / gamma(a)` of `ln(x)`, the functions `L = P / D` and
-/// `U = Q / D` are a sum of positive terms and a continued fraction. The iteration solves
-/// `ln(P / p) = 0` or, in the upper half, `ln(Q / q) = 0` for `ln(x)`. The derivatives of the
-/// logarithms are `1 / L` and `-1 / U`. They are nearly linear in the tails, and concave, so that
-/// the Newton steps overshoot at most once.
+/// `U = Q / D` have no large or small factors. The iteration solves `ln(P / p) = 0` or, in the
+/// upper half, `ln(Q / q) = 0` for `ln(x)`. The derivatives of the logarithms are `1 / L` and
+/// `-1 / U`. They are nearly linear in the tails, and concave, so that the Newton steps overshoot
+/// at most once.
+///
+/// The powers `x^a` and `p^(1/a)` only enter through their logarithms, because they can overflow or
+/// underflow although the quantile does not.
 fn refine_quantile<T: MomTropFloat>(
     a: &T,
     p: &T,
@@ -127,45 +131,41 @@ fn refine_quantile<T: MomTropFloat>(
     let one = a.one();
     let two = a.from_isize(2);
     let three = a.from_isize(3);
-    let half_a = a.ref_div(&two);
-    // The square root of `x^a exp(-x)`, which itself can overflow.
-    let sqrt_weight = |x: &T| x.powf(&half_a) * (x.ref_neg() / &two).exp();
+    let gamma_functions = ScaledIncompleteGamma::new(a)?;
+    let ln_p = p.ln();
 
-    // `L + U` is the inverse of `D`, which gives the gamma function in the precision of `T`.
-    let reference = a.ref_add(&a.from_isize(32));
-    let reference_weight = sqrt_weight(&reference);
-    let gamma_a = (scaled_lower_gamma(a, &reference)? + scaled_upper_gamma(a, &reference)?)
-        * &reference_weight
-        * &reference_weight;
+    // The logarithm of the solution of x^a / gamma(a + 1) = p, which approximates the lower tail.
+    // It is a lower bound of the quantile, because `P` is smaller than its leading term.
+    let ln_leading_term = if a < &one {
+        // Without the factor gamma(a + 1)^(1/a), which is between exp(-0.58) and one. Its
+        // logarithm is a difference of much larger numbers for small `a`.
+        ln_p.ref_div(a)
+    } else {
+        (gamma_functions.gamma.ref_mul(a).ln() + &ln_p) / a + &gamma_functions.ln_reference
+    };
+    let leading_term = ln_leading_term.exp();
 
-    // The solution of x^a / gamma(a + 1) = p, which approximates the lower tail. It is a lower
-    // bound of the quantile, because `P` is smaller than its leading term.
-    let inverse_a = a.inv();
-    let leading_term = gamma_a.ref_mul(p).powf(&inverse_a) * a.powf(&inverse_a);
-    if !is_positive_and_finite(&leading_term) {
+    // Leave room for the omitted factor and for rounding.
+    let mut lower_bound = ln_leading_term.ref_sub(&one);
+    let is_lower_tail = &leading_term.ref_mul(&three) <= a;
+    let mut upper_bound = if is_lower_tail {
+        // From P(a, x) > x^a exp(-x) / gamma(a + 1).
+        ln_leading_term.ref_add(&three.ln())
+    } else {
+        // From the Chernoff bound Q(a, x) <= (x / a)^a exp(a - x).
+        (a.ref_sub(&q.ln()) * &two).ln()
+    };
+    if upper_bound.exp() == a.zero() {
+        // The quantile underflows.
         return Err(GammaError {});
     }
 
-    // Leave room for the rounding of `leading_term`.
-    let mut lower_bound = leading_term.ref_div(&two);
-    let tripled_leading_term = leading_term.ref_mul(&three);
-    let is_lower_tail = &tripled_leading_term <= a;
-    let mut upper_bound = if is_lower_tail {
-        // From P(a, x) > x^a exp(-x) / gamma(a + 1).
-        tripled_leading_term
-    } else {
-        // From the Chernoff bound Q(a, x) <= (x / a)^a exp(a - x).
-        a.ref_sub(&q.ln()) * &two
-    };
-
-    let estimate = a.from_f64(estimate);
-    let mut x = if estimate > lower_bound && estimate < upper_bound {
-        estimate
-    } else if is_lower_tail {
+    let ln_estimate = is_positive_and_finite(&estimate).then(|| a.from_f64(estimate).ln());
+    let mut ln_x = match ln_estimate {
+        Some(ln_estimate) if ln_estimate > lower_bound && ln_estimate < upper_bound => ln_estimate,
         // Include the next term of the expansion of `P`.
-        (leading_term.ref_div(&a.ref_add(&one)) + &one) * &leading_term
-    } else {
-        geometric_mean(&lower_bound, &upper_bound)
+        _ if is_lower_tail => leading_term / &a.ref_add(&one) + &ln_leading_term,
+        _ => mean(&lower_bound, &upper_bound),
     };
 
     // Whether rounding to `T` loses a relative change. 1/3 has a full mantissa: types without a
@@ -176,28 +176,22 @@ fn refine_quantile<T: MomTropFloat>(
 
     // The smaller probability determines the quantile accurately.
     let solves_for_p = p <= q;
-    // The continued fraction converges slowly for small `x`.
-    let continued_fraction_start = a.ref_add(&one);
     for _ in 0..max_n_iter {
-        let weight = sqrt_weight(&x);
+        let x = ln_x.exp();
+        let ln_weight = gamma_functions.ln_weight(&ln_x, &x);
         // `L` or `U`, and the Newton step of `ln(x)`.
         let (scaled_tail, step) = if solves_for_p {
             let lower = scaled_lower_gamma(a, &x)?;
-            let ratio = lower.ref_div(&gamma_a.ref_mul(p)) * &weight * &weight;
-            let step = -(ratio.ln() * &lower);
+            let ln_ratio = lower.ref_div(&gamma_functions.gamma).ln() - &ln_p + &ln_weight;
+            let step = -(ln_ratio * &lower);
             (lower, step)
         } else {
-            let upper = if x < continued_fraction_start {
-                let inverse_density = gamma_a.ref_div(&weight) / &weight;
-                inverse_density - scaled_lower_gamma(a, &x)?
-            } else {
-                scaled_upper_gamma(a, &x)?
-            };
-            let ratio = upper.ref_div(&gamma_a.ref_mul(q)) * &weight * &weight;
-            let step = ratio.ln() * &upper;
+            let upper = gamma_functions.scaled_upper(&ln_x, &x)?;
+            let ln_ratio = (upper.ref_div(&gamma_functions.gamma) / q).ln() + &ln_weight;
+            let step = ln_ratio * &upper;
             (upper, step)
         };
-        let next = step.exp() * &x;
+        let next = ln_x.ref_add(&step);
 
         // The second-order terms bound the error of `next` and of the probability there.
         let inverse_tail = scaled_tail.inv();
@@ -205,27 +199,139 @@ fn refine_quantile<T: MomTropFloat>(
         let quantile_error = step.ref_mul(&step) * &curvature;
         let probability_error = quantile_error.ref_mul(&inverse_tail);
         if is_negligible(&quantile_error) && is_negligible(&probability_error) {
-            return Ok(next);
+            return Ok(next.exp());
         }
 
         if step > a.zero() {
-            lower_bound = x;
+            lower_bound = ln_x;
         } else {
-            upper_bound = x;
+            upper_bound = ln_x;
         }
-        x = if next > lower_bound && next < upper_bound {
+        ln_x = if next > lower_bound && next < upper_bound {
             next
         } else {
             // Also taken if `next` is NaN.
-            geometric_mean(&lower_bound, &upper_bound)
+            mean(&lower_bound, &upper_bound)
         };
     }
 
     Err(GammaError {})
 }
 
-fn geometric_mean<T: MomTropFloat>(x: &T, y: &T) -> T {
-    x.sqrt() * y.sqrt()
+fn mean<T: MomTropFloat>(x: &T, y: &T) -> T {
+    x.ref_add(y) / x.from_isize(2)
+}
+
+/// Incomplete gamma functions of one shape `a`, without the factor `x^a exp(-x)`.
+///
+/// Powers are taken relative to a reference point `r` above `a`, where the expansions of both
+/// incomplete gamma functions converge fast.
+struct ScaledIncompleteGamma<'a, T> {
+    shape: &'a T,
+    /// `ln(r)`
+    ln_reference: T,
+    /// `gamma(a) / r^a`, in the precision of `T`.
+    gamma: T,
+    /// For `a < 1`, `(gamma(a) - r^a / a) / r^a`. The difference to `gamma` diverges for small `a`.
+    gamma_without_pole: Option<T>,
+}
+
+impl<'a, T: MomTropFloat> ScaledIncompleteGamma<'a, T> {
+    fn new(shape: &'a T) -> Result<Self, GammaError> {
+        let reference = shape.ref_add(&shape.from_isize(32));
+        let weight = reference.ref_neg().exp();
+        let upper = scaled_upper_gamma(shape, &reference)?;
+        let gamma_without_pole = if shape < &shape.one() {
+            let correction = lower_gamma_correction(shape, &reference)?;
+            Some(upper.ref_sub(&correction) * &weight)
+        } else {
+            None
+        };
+        Ok(Self {
+            shape,
+            ln_reference: reference.ln(),
+            gamma: (scaled_lower_gamma(shape, &reference)? + &upper) * &weight,
+            gamma_without_pole,
+        })
+    }
+
+    /// Return `ln((x / r)^a exp(-x))`.
+    fn ln_weight(&self, ln_x: &T, x: &T) -> T {
+        ln_x.ref_sub(&self.ln_reference) * self.shape - x
+    }
+
+    /// Upper incomplete gamma function divided by `x^a exp(-x)`.
+    fn scaled_upper(&self, ln_x: &T, x: &T) -> Result<T, GammaError> {
+        // The continued fraction converges slowly for small `x`.
+        if x >= &self.shape.ref_add(&self.shape.one()) {
+            return scaled_upper_gamma(self.shape, x);
+        }
+        let Some(gamma_without_pole) = &self.gamma_without_pole else {
+            let inverse_density = self.ln_weight(ln_x, x).ref_neg().exp() * &self.gamma;
+            return Ok(inverse_density - scaled_lower_gamma(self.shape, x)?);
+        };
+
+        // Both gamma(a) and the lower incomplete gamma function diverge as 1/a. Their difference
+        // is the sum of the remainders and of (r^a - x^a) / a.
+        let ln_ratio = self.ln_reference.ref_sub(ln_x);
+        let exponent = ln_ratio.ref_mul(self.shape);
+        let pole_difference = relative_exp_m1(&exponent)? * &ln_ratio;
+        let scaled_gamma = exponent.exp() * gamma_without_pole + &pole_difference;
+        Ok(scaled_gamma * x.exp() + lower_gamma_correction(self.shape, x)?)
+    }
+}
+
+/// Return `(exp(x) - 1) / x` for `x >= 0` without cancellation.
+fn relative_exp_m1<T: MomTropFloat>(x: &T) -> Result<T, GammaError> {
+    let one = x.one();
+    if x > &one {
+        return Ok((x.exp() - &one) / x);
+    }
+
+    let mut denominator = one.clone();
+    let mut term = one.clone();
+    let mut sum = one.clone();
+    for _ in 0..MAX_EXPANSION_TERMS {
+        denominator += &one;
+        term = term * x / &denominator;
+        let next = sum.ref_add(&term);
+        if next == sum {
+            return Ok(sum);
+        }
+        sum = next;
+    }
+
+    Err(GammaError {})
+}
+
+/// Return `exp(x) / a` minus the lower incomplete gamma function divided by `x^a exp(-x)`.
+///
+/// This is the sum of `x^n / n! (1 - n! / ((a+1) ... (a+n))) / a` over `n >= 1`. It has only
+/// positive terms and is finite for small `a`.
+fn lower_gamma_correction<T: MomTropFloat>(a: &T, x: &T) -> Result<T, GammaError> {
+    let one = a.one();
+    let mut index = a.zero();
+    // x^n / n!
+    let mut power = one.clone();
+    // n! / ((a+1) ... (a+n)), and its difference to one divided by `a`.
+    let mut product = one.clone();
+    let mut coefficient = a.zero();
+    let mut sum = a.zero();
+
+    for _ in 0..MAX_EXPANSION_TERMS {
+        index += &one;
+        let inverse_denominator = a.ref_add(&index).inv();
+        coefficient += &product.ref_mul(&inverse_denominator);
+        product = product * &index * &inverse_denominator;
+        power = power * x / &index;
+        let next = power.ref_mul(&coefficient) + &sum;
+        if next == sum {
+            return Ok(sum);
+        }
+        sum = next;
+    }
+
+    Err(GammaError {})
 }
 
 /// Lower incomplete gamma function divided by `x^a exp(-x)`, from its power series
@@ -334,9 +440,10 @@ fn estimate_quantile(
 
         if err.abs() < epsilon_tolerance * f64::EPSILON {
             // Binary64 does not resolve a smaller residual.
+            let rounding_step = probability_rounding_error(a, x_n, p, q, gamma_a) / r;
             return QuantileEstimate {
                 quantile: x_n,
-                converged: t_n.abs() <= MAX_RELATIVE_STEP * x_n,
+                converged: t_n.abs().max(rounding_step) <= MAX_RELATIVE_ERROR * x_n,
             };
         }
 
@@ -355,6 +462,23 @@ fn estimate_quantile(
         quantile: x_n,
         converged: false,
     }
+}
+
+/// Estimate of the rounding error of the smaller one of the probabilities `p` and `q` at `x`, as
+/// computed by `statrs`.
+fn probability_rounding_error(a: f64, x: f64, p: f64, q: f64, gamma_a: f64) -> f64 {
+    // `statrs` expands the lower function here and the upper one elsewhere. It subtracts the result
+    // from one to get the other function, which loses the relative precision of a small result.
+    let expands_lower_function = x <= 1.0 || x <= a;
+    let solves_for_p = p <= 0.5;
+    let magnitude = if expands_lower_function == solves_for_p {
+        p.min(q)
+    } else {
+        1.0
+    };
+    // The terms in the exponent of x^a exp(-x) / gamma(a).
+    let exponent_terms = (a * x.ln()).abs() + x + gamma_a.ln().abs();
+    f64::EPSILON * (1.0 + exponent_terms) * magnitude
 }
 
 /// Starting point of the binary64 iteration.
@@ -479,6 +603,8 @@ fn initial_estimate(a: f64, p: f64, q: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::FRAC_PI_4;
+
     use rug::Float;
     use rug::ops::Pow;
     use statrs::function::gamma::gamma_lr;
@@ -560,6 +686,69 @@ mod tests {
                 assert!(error < 2.0e-12, "a {a}, p {p}: relative error {error:e}");
             }
         }
+    }
+
+    #[test]
+    fn test_small_shapes_do_not_converge_on_a_residual_that_rounds_to_zero() {
+        // 1 - P(a, x) has hardly any significant digits here.
+        let a = 2.0_f64.powi(-46);
+        let p = 1.0 - 37.0 * 2.0_f64.powi(-53);
+        let x = inverse_gamma_lr(&a, &p, NITER_FOR_TEST, &EPSILON_TOLERANCE).unwrap();
+        assert_approx_eq(&x, &0.840_078_650_4, &1.0e-10);
+
+        for a in [
+            1.0e-300,
+            1.0e-16,
+            2.0_f64.powi(-46),
+            1.0e-10,
+            1.0e-5,
+            1.0e-2,
+        ] {
+            for ulps in [1.0, 2.0, 37.0, 1.0e3, 1.0e6, 1.0e12] {
+                let p = 1.0 - ulps * f64::EPSILON / 2.0;
+                let Ok(x) = inverse_gamma_lr(&a, &p, NITER_FOR_TEST, &EPSILON_TOLERANCE) else {
+                    // The quantile is close to exp(-q / a) and underflows.
+                    assert!((1.0 - p) / a > 700.0, "a {a}, p {p}");
+                    continue;
+                };
+                let error = relative_error(
+                    &Float::with_val(53, a),
+                    &Float::with_val(53, p),
+                    &Float::with_val(53, x),
+                );
+                assert!(error < 2.0e-12, "a {a}, p {p}: relative error {error:e}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_representable_quantiles_do_not_overflow_or_underflow_intermediates() {
+        for (a, p, expected) in [
+            // gamma(a)^(1/a) overflows.
+            (1.0 / 256.0, 0.5, 4.864_432_35e-78),
+            // The inverse of P(a, x) and of the density of ln(x) overflow.
+            (2.0, 1.0e-310, 2.0e-310_f64.sqrt()),
+            // P(a, x) = x^a / gamma(a + 1) up to rounding.
+            (0.5, 1.0e-150, 1.0e-300 * FRAC_PI_4),
+        ] {
+            let x = inverse_gamma_lr(&a, &p, NITER_FOR_TEST, &EPSILON_TOLERANCE).unwrap();
+            assert_approx_eq(&x, &expected, &1.0e-8);
+            let error = relative_error(
+                &Float::with_val(53, a),
+                &Float::with_val(53, p),
+                &Float::with_val(53, x),
+            );
+            assert!(error < 2.0e-12, "a {a}, p {p}: relative error {error:e}");
+        }
+
+        let precision = 113;
+        let [a, tolerance_in_p] =
+            [1.0e-8, EPSILON_TOLERANCE].map(|value| TestFloat::new(precision, value));
+        let p = TestFloat(1 - TestFloat::new(precision, 2.0_f64.powi(-80)).0);
+        let x = inverse_gamma_lr(&a, &p, NITER_FOR_TEST, &tolerance_in_p).unwrap();
+        assert_approx_eq(&x.0.to_f64(), &33.491_187, &1.0e-7);
+        let error = relative_error(&a.0, &p.0, &x.0);
+        assert!(error < 2.0_f64.powi(-97), "relative error {error:e}");
     }
 
     #[test]

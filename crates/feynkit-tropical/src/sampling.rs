@@ -2,12 +2,12 @@ use itertools::{Itertools, izip};
 use thiserror::Error;
 
 use super::TropicalSubgraphTable;
-use crate::gamma::GammaError;
+use crate::float::{MomTropFloat, is_finite};
+use crate::gamma::{GammaError, inverse_gamma_lr};
 use crate::matrix::{MatrixError, SquareMatrix};
 use crate::mimic_rng::MimicRng;
 use crate::vector::Vector;
 use crate::{Metadata, TropicalSampleResult, TropicalSamplingSettings};
-use crate::{float::MomTropFloat, gamma::inverse_gamma_lr};
 
 fn box_muller<T: MomTropFloat>(x1: &T, x2: &T) -> (T, T) {
     let r = (-x1.from_isize(2) * x1.ln()).sqrt();
@@ -52,6 +52,9 @@ pub enum SamplingError {
     /// The forced sector does not list every edge of the graph exactly once.
     #[error("the forced sector is not a permutation of the edges")]
     InvalidSector,
+    /// A loop momentum or the Jacobian is infinite or NaN.
+    #[error("the loop momenta or the Jacobian of the sample are not finite")]
+    NonFiniteSample,
 }
 
 /// Whether `x` can be used as a unit hypercube coordinate. The boundary has measure zero, and
@@ -199,6 +202,13 @@ pub fn sample<T: MomTropFloat, const D: usize>(
         * (v_trop.ref_div(&v))
             .powf(&const_builder.from_f64(tropical_subgraph_table.tropical_graph.dod))
         * const_builder.from_f64(tropical_subgraph_table.cached_factor);
+
+    let are_momenta_finite = loop_momenta
+        .iter()
+        .all(|momentum| (0..D).all(|component| is_finite(&momentum[component])));
+    if !(are_momenta_finite && is_finite(&jacobian)) {
+        return Err(SamplingError::NonFiniteSample);
+    }
 
     let metadata = if settings.return_metadata {
         Some(Metadata {
@@ -472,7 +482,8 @@ fn compute_loop_momenta<T: MomTropFloat, const D: usize>(
     u_vectors: &[Vector<T, D>],
 ) -> Vec<Vector<T, D>> {
     let num_loops = q_t_inverse.get_dim();
-    let prefactor = (v.ref_div(lambda) / lambda.from_isize(2)).sqrt();
+    // The ratio of `v` and `lambda` can overflow although its square root does not.
+    let prefactor = v.sqrt() / lambda.sqrt() / lambda.from_isize(2).sqrt();
 
     (0..num_loops)
         .map(|l| {
@@ -733,6 +744,69 @@ mod tests {
         let sample = sample_massive_bubble(&sampler, &point).unwrap();
         assert_finite(&sample, 1);
         assert_eq!(sample.metadata.unwrap().lambda, 1.0e-20);
+    }
+
+    #[test]
+    fn test_smallest_lambda_coordinates_have_finite_loop_momenta() {
+        let sampler = massive_bubble([1.0, 1.5])
+            .build_sampler::<3>(vec![vec![1]; 2])
+            .unwrap();
+        let mut point = vec![0.5; sampler.get_dimension()];
+        // The ratio of the V polynomial and lambda overflows, but its square root does not.
+        point[2] = 1.0e-310;
+        let sample = sample_massive_bubble(&sampler, &point).unwrap();
+        assert_finite(&sample, 1);
+        let largest_component = sample.loop_momenta[0]
+            .get_elements()
+            .into_iter()
+            .fold(0.0, |largest: f64, component| largest.max(component.abs()));
+        assert!(
+            (1.0e154..1.0e156).contains(&largest_component),
+            "{sample:?}"
+        );
+        assert_eq!(sample.metadata.unwrap().lambda, 1.0e-310);
+    }
+
+    #[test]
+    fn test_small_degree_of_divergence_has_a_representable_lambda() {
+        // The degree of divergence is 1/256.
+        let sampler = massive_bubble([1.0, 0.503_906_25])
+            .build_sampler::<3>(vec![vec![1]; 2])
+            .unwrap();
+        let point = vec![0.5; sampler.get_dimension()];
+        let sample = sample_massive_bubble(&sampler, &point).unwrap();
+        assert_finite(&sample, 1);
+        assert_approx_eq(&sample.metadata.unwrap().lambda, &4.864_432_35e-78, &1.0e-8);
+    }
+
+    #[test]
+    fn test_tiny_degree_of_divergence_samples_the_upper_tail_of_lambda() {
+        // This degree of divergence is exact, and lambda is not resolved by 1 - P(a, lambda).
+        let dod = 2.0_f64.powi(-46);
+        let sampler = massive_bubble([1.0, 0.5 + dod])
+            .build_sampler::<3>(vec![vec![1]; 2])
+            .unwrap();
+        assert_eq!(sampler.get_dod(), dod);
+        let mut point = vec![0.5; sampler.get_dimension()];
+        point[2] = 1.0 - 37.0 * 2.0_f64.powi(-53);
+        let sample = sample_massive_bubble(&sampler, &point).unwrap();
+        assert_finite(&sample, 1);
+        assert_approx_eq(&sample.metadata.unwrap().lambda, &0.840_078_650_4, &1.0e-10);
+    }
+
+    #[test]
+    fn test_samples_that_are_not_finite_are_an_error() {
+        let sampler = massive_bubble([1.0, 1.5])
+            .build_sampler::<3>(vec![vec![1]; 2])
+            .unwrap();
+        let point = vec![0.5; sampler.get_dimension()];
+        for mass in [1.0e200, f64::INFINITY, f64::NAN] {
+            let edge_data = vec![(Some(mass), Vector::new_from_num(&0.0)); 2];
+            let error = sampler
+                .generate_sample_from_x_space_point(&point, edge_data, &METADATA, None)
+                .unwrap_err();
+            assert_eq!(error, SamplingError::NonFiniteSample, "mass {mass}");
+        }
     }
 
     #[test]
