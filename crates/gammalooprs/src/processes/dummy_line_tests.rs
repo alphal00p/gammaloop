@@ -529,7 +529,8 @@ fn counterterm_of_a_bubble_with_an_index_outside_the_loop() -> Result<()> {
 }
 
 /// Metrics whose indices are all summed outside the loops give 4, not the dimension of the loops,
-/// beside an index that is shared with a loop too. So do momenta.
+/// beside an index that is shared with a loop too. The square of a momentum has four dimensions if
+/// no index is shared with a loop.
 #[test]
 fn closed_traces_outside_the_loops_stay_in_four_dimensions() -> Result<()> {
     let metric = |i: u8, j: u8| format!("spenso::g(spenso::mink(4,{i}),spenso::mink(4,{j}))");
@@ -590,19 +591,47 @@ fn closed_traces_outside_the_loops_stay_in_four_dimensions() -> Result<()> {
             found.expression()
         );
     }
-    // The square of a momentum, with one factor in the `num` of the graph.
-    let square = |place: &str| {
-        let outside = format!("{place} [num=\"{p}\"]; e [num=\"{p}\"];");
-        poles(graph(BUBBLE, &outside)?)
-    };
-    let (found, expected) = (square("graph")?, square("d")?);
+    // The square of a momentum, with one factor in the `num` of the graph or without.
+    let q = "num=\"Q(0,spenso::mink(4,15))\"";
+    let momentum = function!(
+        GS.external_mom,
+        0,
+        (Minkowski {}).new_rep(4).to_symbolic([])
+    );
+    let square = dot!(&momentum, &momentum);
+    for (beside, place) in ["", &shared].into_iter().cartesian_product(["graph", "d"]) {
+        let outside = format!("{beside} {place} [{q}]; f [{q}];");
+        let mut found = poles(graph(BUBBLE, &outside)?)?.expression().clone();
+        let mut expected = poles(graph(BUBBLE, beside)?)?.expression() * &square;
+        if beside == shared {
+            [found, expected] = [found, expected].map(|value| value.replace(GS.dim).with(4));
+        }
+        assert!(
+            (&found - &expected).expand().is_zero(),
+            "{outside}: {found} instead of {expected}"
+        );
+    }
+    Ok(())
+}
+
+/// The counterterm of the loop does not contain the vertex `c`, so that the index 14 stays open. No
+/// loop shares it, and nothing outside the loop goes to `d` dimensions.
+#[test]
+fn an_open_index_that_no_loop_shares_keeps_four_dimensions() -> Result<()> {
+    let [p, q] = [14, 15].map(|index| format!("num=\"Q(0,spenso::mink(4,{index}))\""));
+    let found = poles(graph(
+        TAIL,
+        &format!("c [{p}]; e [{p}]; d [{q}]; f [{q}];"),
+    )?)?;
+    let lorentz = (Minkowski {}).new_rep(4);
+    let vector = function!(GS.external_mom, 0, lorentz.to_symbolic([Atom::num(14)]));
+    let momentum = function!(GS.external_mom, 0, lorentz.to_symbolic([]));
+    let pole = parse!("-1i/(16*pi^2)") / Atom::var(GS.dim_epsilon);
+    let expected = pole * vector * dot!(&momentum, &momentum);
     assert!(
-        (found.expression() - expected.expression())
-            .expand()
-            .is_zero(),
-        "{} instead of {}",
-        found.expression(),
-        expected.expression()
+        (found.expression() - &expected).expand().is_zero(),
+        "{} instead of {expected}",
+        found.expression()
     );
     Ok(())
 }

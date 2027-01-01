@@ -32,7 +32,9 @@ use linnet::half_edge::subgraph::{
 };
 use linnet::half_edge::{HedgeGraph, NoData, NodeIndex};
 use spenso::shadowing::TensorCollectFilter;
+use spenso::structure::dimension::Dimension;
 use spenso::structure::representation::{Minkowski, RepName};
+use spenso::structure::slot::IsAbstractSlot;
 use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure, TensorStructure};
 use symbolica::atom::{Atom, AtomCore, FunctionBuilder};
 use symbolica::function;
@@ -1631,10 +1633,11 @@ impl Forests {
             collect_traces: false,
             ..Default::default()
         };
-        let lorentz = Minkowski {}.new_rep(4).to_lib();
-        let has_lorentz_port = |tensor: &SymbolicTensor<IndexedStructure>| {
-            let structure = tensor.structure().canonical();
-            structure.external_reps_iter().contains(&lorentz)
+        let lorentz_ports = |tensor: &SymbolicTensor<IndexedStructure>, dimension: Dimension| {
+            let lorentz = Minkowski {}.new_rep(dimension).to_lib();
+            let ports = tensor.structure().canonical().external_structure_iter();
+            let ports = ports.filter(|port| port.rep() == lorentz);
+            ports.map(|port| port.aind()).collect::<BTreeSet<_>>()
         };
         for (node, mut crown, key) in self.graph.iter_nodes() {
             if crown.any(|r| self.graph.flow(r).is_source()) {
@@ -1691,20 +1694,21 @@ impl Forests {
                 let mut prefactor = (graph.global_prefactor.scoped_product()?)
                     .try_mul(&overall)?
                     .try_mul(&loose)?;
-                // An index that `loose` shares with a region has `GS.dim` dimensions there. Those
-                // that are summed in the prefactor itself have four.
-                if has_lorentz_port(&loose) {
+                let is_open = !lorentz_ports(&loose, 4.into()).is_empty();
+                if is_open {
                     prefactor = prefactor.contract(contraction)?;
-                    if has_lorentz_port(&prefactor) {
-                        prefactor = prefactor.with_lorentz_dimension(GS.dim.into())?;
-                    }
                 }
-                retained_prefactor = Some(prefactor);
+                retained_prefactor = Some((prefactor, is_open));
             }
-            let prefactor = retained_prefactor
-                .as_ref()
-                .expect("initialized user prefactor")
-                .clone();
+            let (mut prefactor, is_open) = retained_prefactor
+                .clone()
+                .expect("initialized user prefactor");
+            // An index that the prefactor shares with a region has `GS.dim` dimensions there. Those
+            // that are summed in the prefactor itself have four.
+            let in_regions = lorentz_ports(&physical, GS.dim.into());
+            if is_open && !lorentz_ports(&prefactor, 4.into()).is_disjoint(&in_regions) {
+                prefactor = prefactor.with_lorentz_dimension(GS.dim.into())?;
+            }
             let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
             let reduced = physical
                 .try_mul(&prefactor)?
