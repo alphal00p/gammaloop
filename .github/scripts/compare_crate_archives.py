@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import tarfile
 import tomllib
+from collections.abc import Collection, Mapping
 from pathlib import Path, PurePosixPath
 
 # Cargo regenerates these on every packaging run; the manifest is compared parsed.
@@ -23,8 +24,8 @@ GENERATED = {".cargo_vcs_info.json", "Cargo.lock"}
 MANIFEST = "Cargo.toml"
 
 
-def read_crate(path: Path) -> tuple[str, dict[str, bytes | str]]:
-    """Return an archive's root directory and its files and symlinks below it.
+def read_archive(path: Path) -> tuple[str, dict[str, bytes | str]]:
+    """Return a source archive's root directory and its files and symlinks below it.
 
     Regular files map to their bytes and symlinks to their target string, so a
     file and a symlink never compare equal.
@@ -42,7 +43,9 @@ def read_crate(path: Path) -> tuple[str, dict[str, bytes | str]]:
             if member.isdir():
                 continue
             if len(name.parts) < 2:
-                raise ValueError(f"{path}: {member.name!r} is outside the crate root")
+                raise ValueError(f"{path}: {member.name!r} is outside the archive root")
+            if relative in entries:
+                raise ValueError(f"{path}: duplicate archive entry {member.name!r}")
             if member.issym():
                 entries[relative] = member.linkname
             elif member.isfile():
@@ -53,11 +56,46 @@ def read_crate(path: Path) -> tuple[str, dict[str, bytes | str]]:
             else:
                 raise ValueError(f"{path}: unsupported archive entry {member.name!r}")
     if len(roots) != 1:
-        raise ValueError(f"{path}: expected one crate root, found {sorted(roots)}")
+        raise ValueError(f"{path}: expected one archive root, found {sorted(roots)}")
+    return roots.pop(), entries
+
+
+def read_crate(path: Path) -> tuple[str, dict[str, bytes | str]]:
+    """Read a `.crate` archive, which must contain a regular manifest."""
+
+    root, entries = read_archive(path)
     manifest = entries.get(MANIFEST)
     if manifest is None or isinstance(manifest, str):
         raise ValueError(f"{path}: the archive has no regular {MANIFEST}")
-    return roots.pop(), entries
+    return root, entries
+
+
+def entry_differences(
+    expected: Path,
+    expected_entries: Mapping[str, bytes | str],
+    actual: Path,
+    actual_entries: Mapping[str, bytes | str],
+    ignored: Collection[str] = (),
+) -> list[str]:
+    """Describe how the entries of two archives differ, apart from ignored names."""
+
+    expected_names = expected_entries.keys() - ignored
+    actual_names = actual_entries.keys() - ignored
+    return [
+        *(
+            f"only in {expected}: {name}"
+            for name in sorted(expected_names - actual_names)
+        ),
+        *(
+            f"only in {actual}: {name}"
+            for name in sorted(actual_names - expected_names)
+        ),
+        *(
+            f"contents differ: {name}"
+            for name in sorted(expected_names & actual_names)
+            if expected_entries[name] != actual_entries[name]
+        ),
+    ]
 
 
 def differences(expected: Path, actual: Path) -> list[str]:
@@ -72,19 +110,10 @@ def differences(expected: Path, actual: Path) -> list[str]:
         actual_entries[MANIFEST].decode()
     ):
         found.append(f"normalized {MANIFEST} differs")
-    compared = GENERATED | {MANIFEST}
-    expected_names = set(expected_entries) - compared
-    actual_names = set(actual_entries) - compared
     found.extend(
-        f"only in {expected}: {name}" for name in sorted(expected_names - actual_names)
-    )
-    found.extend(
-        f"only in {actual}: {name}" for name in sorted(actual_names - expected_names)
-    )
-    found.extend(
-        f"contents differ: {name}"
-        for name in sorted(expected_names & actual_names)
-        if expected_entries[name] != actual_entries[name]
+        entry_differences(
+            expected, expected_entries, actual, actual_entries, GENERATED | {MANIFEST}
+        )
     )
     return found
 

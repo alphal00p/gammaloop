@@ -442,6 +442,7 @@ let
         (workspaceRoot + "/.github/workflows/publish-typst.yml")
         (workspaceRoot + "/.github/workflows/release.yml")
         (workspaceRoot + "/.github/scripts/compare_crate_archives.py")
+        (workspaceRoot + "/.github/scripts/compare_python_distributions.py")
         (workspaceRoot + "/.github/scripts/release_source.py")
         (workspaceRoot + "/.github/scripts/strip_workspace_hack.py")
         (workspaceRoot + "/.github/scripts/typst_packages.py")

@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out the workflow's scripts
-        uses: actions/checkout@v7
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # The triggering commit, which a branch named like a tag cannot shadow.
           ref: ${{ github.sha }}
@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
 
       - name: Check out GammaLoop
-        uses: actions/checkout@v7
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
           path: source
@@ -149,7 +149,7 @@ jobs:
           fi
 
       - name: Check out Kurvst mirror
-        uses: actions/checkout@v7
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: lcnbr/kurvst
           ref: main
@@ -157,7 +157,7 @@ jobs:
           token: ${{ secrets.TYPST_MIRROR_TOKEN }}
 
       - name: Check out Linnest mirror
-        uses: actions/checkout@v7
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: lcnbr/linnest
           ref: main

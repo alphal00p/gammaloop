@@ -439,6 +439,17 @@ must match once Cargo's generated VCS and lock metadata is removed. If the
 contents differ, or crates.io lists the version as yanked, the release stops
 and the version must be bumped.
 
+A run that finds an existing GitHub release accepts it only if its assets match
+the run's own. Crate archives must be identical. Every file of the wheels and the
+source distribution, including the compiled extension, must equal the file that
+the run built and gated from the release commit;
+#link("../../.github/scripts/compare_python_distributions.py")[`compare_python_distributions.py`]
+ignores only the order, timestamps and compression of the archive entries. A
+complete new run rebuilds the distributions and can therefore stop here if a
+toolchain or system library changed since the release. To resume an interrupted
+release, prefer *Re-run failed jobs*, which reuses the distributions that the run
+already gated, for as long as its artifacts are retained (seven days).
+
 == First release migration
 
 The existing releases predate this process and must not be moved. The first

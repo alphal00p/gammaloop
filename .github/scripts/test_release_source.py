@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -192,6 +193,24 @@ class DocumentationRegistryTests(unittest.TestCase):
                 documented.add(crate)
         self.assertIn("feynkit-tropical", documented)
         self.assertEqual(sorted(documented - registered), [])
+
+
+class PinnedActionTests(unittest.TestCase):
+    def test_publishing_workflows_pin_every_action_to_a_commit(self):
+        for name in (
+            "mirror-typst-packages.yml",
+            "publish-typst.yml",
+            "release-prepare.yml",
+            "release.yml",
+            "zenodo-backfill.yml",
+            "zenodo-sandbox.yml",
+        ):
+            text = (ROOT / ".github/workflows" / name).read_text()
+            actions = re.findall(r"^\s*(?:- )?uses: (.+)$", text, re.MULTILINE)
+            self.assertTrue(actions, name)
+            for action in actions:
+                with self.subTest(workflow=name, action=action):
+                    self.assertRegex(action, r"^[\w./-]+@[0-9a-f]{40} # \S+$")
 
 
 class TagFilterTests(unittest.TestCase):

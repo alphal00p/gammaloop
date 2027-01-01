@@ -1112,6 +1112,13 @@ jobs:
             for archive in release-dist/*.crate; do
               cmp "${archive}" "existing-release/${archive##*/}"
             done
+            # SHA256SUMS only shows that the existing assets agree with each other.
+            # PyPI receives the existing distributions, so they must hold what this
+            # run built and gated from the release commit.
+            if [[ "${RELEASE_MODE}" == monorepo ]]; then
+              python3 .github/scripts/compare_python_distributions.py \
+                release-dist existing-release
+            fi
             echo "GitHub release ${RELEASE_TAG} already contains the canonical assets"
           else
             gh release create "${RELEASE_TAG}" release-dist/* \

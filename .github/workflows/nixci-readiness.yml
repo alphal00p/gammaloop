@@ -61,6 +61,7 @@ jobs:
         run: >-
           python3 -m unittest
           test_compare_crate_archives
+          test_compare_python_distributions
           test_crates_index
           test_export_test_timings
           test_performance_changes

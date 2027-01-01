@@ -3121,7 +3121,10 @@ end_anchor = "documentationRegistry = builtins.fromTOML"
 # No-impact attestation 2026-12-27 (pending owner confirmation): also stage
 # publish-typst.yml and typst_packages.py, which the release note links; producer
 # ownership and cache boundaries are unchanged.
-digest = "7d3682264013e8e2819227c20a6702690701d056"
+# No-impact attestation 2027-01-01 (pending owner confirmation): also stage
+# compare_python_distributions.py, which the release note links; producer
+# ownership and cache boundaries are unchanged.
+digest = "c3db3c2eed3cd09dd6c1a66c31566e3099dab4a0"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
