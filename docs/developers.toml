@@ -771,7 +771,7 @@ anchor = "pub struct Model {"
 # Reviewed 2026-12-31: version 2 also has regularization of the model and laurent of a coupling; model/regulator.rs
 # checks them. The architecture records it. Model ownership is unchanged, and so are the serialization and fingerprints
 # of files without the new keys.
-digest = "18416f575c10e75fc10980e0ad10c90940688ba5"
+digest = "afbb9bfb6a283231b4e1f305282aba314cdd7a10"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"

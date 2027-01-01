@@ -60,9 +60,14 @@ fn assert_refused(mut definition: Value, texts: &[&str]) {
             assert!(error.contains(text), "{text}: {error}");
         }
     }
+    read(&version_1(&mut definition)).unwrap_or_else(|error| panic!("{texts:?}: {error}"));
+}
+
+/// The same file without the keys of version 2.
+fn version_1(definition: &mut Value) -> Value {
     definition["schema_version"] = json!(1);
     (definition["vertex_rules"][0].as_object_mut().unwrap()).remove("grassmann_order");
-    read(&definition).unwrap_or_else(|error| panic!("{texts:?}: {error}"));
+    definition.take()
 }
 
 /// A name that the file does not declare, or that it declares in another form.
@@ -72,7 +77,8 @@ fn an_undeclared_name_is_refused() {
     let form = "it is declared in another form";
     let built_in = "this built-in name has no value in this form";
     let tensor = "a tensor or an index with this name cannot stand here";
-    let conjugate = "only a parameter or a coupling can have this function of UFO";
+    let conjugate = "this function of UFO is read as `conj`, and has one argument";
+    let reserved = "this function name is reserved";
     for (place, text, target, reason) in [
         (STRUCTURE, "lab(1)*Gamma(3,1,2)", "lab", missing),
         (STRUCTURE, "y*Gamma(3,1,2)", "y", missing),
@@ -82,7 +88,10 @@ fn an_undeclared_name_is_refused() {
         // No tensors.
         (STRUCTURE, "idx(1,3)*Gamma(3,1,2)", "idx", tensor),
         (STRUCTURE, "dummy(1)*Gamma(3,1,2)", "dummy", tensor),
-        (STRUCTURE, "Slash(1/ee)*Gamma(3,1,2)", "Slash", missing),
+        (STRUCTURE, "Slash(1/ee)*Gamma(3,1,2)", "Slash", reserved),
+        (COUPLING, "1𝑖*Slash(ee)", "Slash", reserved),
+        (COUPLING, "complex(0,1)*ee", "complex", reserved),
+        (COUPLING, "1𝑖*complex", "complex", missing),
         (COLOR, "y", "y", missing),
         // The tensors of the other kind of structure.
         (STRUCTURE, "f(1,2,3)*Gamma(3,1,2)", "f", tensor),
@@ -106,22 +115,15 @@ fn an_undeclared_name_is_refused() {
         (FUNCTION, "x*y", "y", missing),
         // Any name can stand in this namespace.
         (COUPLING, "1𝑖*ee*symbolica::lab", "symbolica::lab", missing),
-        // The reader replaces this helper of UFO only in parameters and couplings.
-        (
-            STRUCTURE,
-            "complexconjugate(ee)*Gamma(3,1,2)",
-            "complexconjugate",
-            conjugate,
-        ),
-        (
-            FUNCTION,
-            "complexconjugate(x)",
-            "complexconjugate",
-            conjugate,
-        ),
         (
             COUPLING,
             "1𝑖*complexconjugate*ee",
+            "complexconjugate",
+            conjugate,
+        ),
+        (
+            STRUCTURE,
+            "complexconjugate(ee,half)*Gamma(3,1,2)",
             "complexconjugate",
             conjugate,
         ),
@@ -263,7 +265,7 @@ fn a_coupling_in_an_expression_is_refused() {
             let mut definition = with(place, &text.replace("GC_2", coupling));
             push(&mut definition, "couplings", other.clone());
             let reason = if text.contains("(GC_2,4)") || text.contains("mu(GC_2)") {
-                "an index cannot have the name of a coupling"
+                "an index cannot have a name that the file declares"
             } else {
                 "no expression can have a coupling"
             };
@@ -323,6 +325,13 @@ fn a_built_in_name_with_a_prefix_is_refused() {
         (PROPAGATOR, "1𝑖*UFO::𝑖"),
         (FORM_FACTOR, "UFO::𝑖"),
         (STRUCTURE, "Gamma(3,1,2)*Metric(UFO::𝑖,4)"),
+        // Other names of a built-in symbol, and its own.
+        (COUPLING, "1𝑖*UFO::euler_gamma"),
+        (COUPLING, "1𝑖*UFO::𝜋"),
+        (COUPLING, "1𝑖*UFO::𝑒"),
+        (PROPAGATOR, "1𝑖*UFO::euler_gamma"),
+        (FORM_FACTOR, "UFO::root_var"),
+        (STRUCTURE, "Gamma(3,1,2)*Metric(UFO::euler_gamma,4)"),
     ] {
         let mut definition = with(place, text);
         push(&mut definition, "functions", function("gamma", "z", None));
@@ -330,6 +339,38 @@ fn a_built_in_name_with_a_prefix_is_refused() {
             definition,
             &[place[1], "this name is built in: write it without `UFO::`"],
         );
+    }
+    // These signs stand for infinite and undefined numbers, and for no name.
+    for text in ["1𝑖*UFO::∞", "1𝑖*UFO::⧞", "1𝑖*UFO::¿"] {
+        let error = read(&with(COUPLING, text)).unwrap_err().to_string();
+        assert!(error.contains("could not parse"), "{text}: {error}");
+    }
+}
+
+/// A mass that is zero is replaced in the whole propagator, also in an index. A name of the file is
+/// no name of an index in any expression.
+#[test]
+fn an_index_with_a_declared_name_is_refused() {
+    let reason = "but an index cannot have a name that the file declares: rename one of them";
+    for name in ["MV", "P", "dummy", "half", "double", "FF", "sec"] {
+        for (place, text) in [
+            (PROPAGATOR, "1𝑖*Metric(1,NAME)*Metric(NAME,2)"),
+            (PROPAGATOR, "1𝑖*Metric(1,mu(NAME))*Metric(mu(NAME),2)"),
+            (STRUCTURE, "Gamma(NAME,1,2)*Metric(NAME,3)"),
+            (COLOR, "Identity(1,NAME)*Identity(NAME,1)"),
+        ] {
+            let mut definition = with(place, &text.replace("NAME", name));
+            if name == "sec" {
+                push(&mut definition, "functions", function(name, "x", None));
+            }
+            if ["MV", "P", "dummy"].contains(&name) {
+                // Without the parameter, it is the name of an index.
+                read(&definition).unwrap();
+                push(&mut definition, "parameters", external(name, 1.0));
+                entry(&mut definition, "particles", "a")["mass"] = json!(name);
+            }
+            assert_refused(definition, &[place[1], &format!("'{name}', {reason}")]);
+        }
     }
 }
 
@@ -637,7 +678,9 @@ fn a_parameter_with_the_name_zero_is_zero() {
         zero("internal", null, json!("ee")),
         zero("internal", none, json!("ee")),
     ] {
-        assert_refused(refused, &["parameter 'ZERO': the name 'ZERO' is read as 0"]);
+        let fields = "set its `value` to [0,0] and its `expression` to";
+        let expected = format!("parameter 'ZERO': the name 'ZERO' is read as 0: {fields}");
+        assert_refused(refused, &[&expected]);
     }
 }
 
@@ -723,9 +766,52 @@ fn a_name_that_vanishes_is_checked() {
         &["`expression` of parameter 'half' has 'typo'", missing],
     );
     // The reader replaces the first one by the second one.
-    for place in [COUPLING, PARAMETER] {
-        let definition = with(place, "ee+complexconjugate(typo)-conj(typo)");
-        assert_refused(definition, &[place[1], "'typo'", missing]);
+    for place in [STRUCTURE, COLOR, COUPLING, PARAMETER, FUNCTION] {
+        let built_in = "this built-in name has no value in this form";
+        for (name, reason) in [("typo", missing), ("gamma", built_in)] {
+            let text = format!("ee+complexconjugate({name})-conj({name})");
+            assert_refused(with(place, &text), &[place[1], name, reason]);
+        }
+    }
+}
+
+/// `1/complexconjugate(0)` is no number before the function is replaced, and has no value after it.
+#[test]
+fn a_value_is_searched_for_after_the_conjugate_is_replaced() {
+    let conjugate = function("complexconjugate", "z", None);
+    for place in [STRUCTURE, COLOR, COUPLING, PARAMETER, FUNCTION, FORM_FACTOR] {
+        let is_form_factor = place == FORM_FACTOR;
+        for declared in [false, true] {
+            let file = |text: &str| {
+                let mut definition = with(place, text);
+                if declared {
+                    push(&mut definition, "functions", conjugate.clone());
+                }
+                definition
+            };
+            for text in ["1/complexconjugate(0)", "0^complexconjugate(-1)"] {
+                assert_refused(file(text), &[place[1], "a number needs a value"]);
+            }
+            let built_in = "this built-in name has no value in this form";
+            for text in ["polylog(complexconjugate(ee),ee)", "complexconjugate(exp)"] {
+                if is_form_factor {
+                    read(&file(text)).unwrap();
+                } else {
+                    assert_refused(file(text), &[place[1], built_in]);
+                }
+            }
+            // `mu(1)` is the index that is kept.
+            let index = "Gamma(mu(CALL),1,2)*Metric(mu(CALL),3)";
+            if place == STRUCTURE {
+                let model = read(&file(&index.replace("CALL", "complexconjugate(1)"))).unwrap();
+                let expected = read(&file(&index.replace("CALL", "1"))).unwrap();
+                assert_eq!(model.fingerprint(), expected.fingerprint());
+            }
+            let model = read(&file("polylog(complexconjugate(2),ee)")).unwrap();
+            let expected = read(&file("polylog(2,ee)")).unwrap();
+            assert_eq!(model.fingerprint(), expected.fingerprint());
+            read(&serde_json::to_value(&model).unwrap()).unwrap();
+        }
     }
 }
 
@@ -740,26 +826,50 @@ fn the_conjugate_does_not_depend_on_an_earlier_model() {
     assert_eq!(expression(&model), expression(&expected));
 }
 
-/// The UFO importer writes the function without an expression, so the call would have no value.
+/// In every expression, with or without the function in the file. The UFO importer writes it without
+/// an expression, so a call would have no value. Version 1 keeps the call in structures, propagators,
+/// functions and form factors.
 #[test]
-fn a_declared_conjugate_is_the_conjugate() {
-    for name in ["complexconjugate", "UFO::complexconjugate"] {
-        for (place, text) in [
-            (COUPLING, "1𝑖*CALL(ee)*double(CALL(half))"),
-            (PARAMETER, "CALL(ee)/2"),
+fn the_function_of_ufo_is_the_conjugate_in_every_expression() {
+    for (place, text) in [
+        (STRUCTURE, "CALL(ee)*Gamma(3,1,2)"),
+        (COLOR, "double(CALL(ee))"),
+        (COUPLING, "1𝑖*CALL(ee)*double(CALL(half))"),
+        (PARAMETER, "CALL(ee)/2"),
+        (FUNCTION, "x*CALL(x)+CALL(CALL(ee))"),
+        (FORM_FACTOR, "1/(1+CALL(ee))"),
+        (PROPAGATOR, "-1𝑖*Metric(1,2)*CALL(ee)"),
+        (DENOMINATOR, "P(1)^2-ee*CALL(ee)"),
+    ] {
+        for name in [
+            None,
+            Some("complexconjugate"),
+            Some("UFO::complexconjugate"),
         ] {
-            let mut definition = with(place, &text.replace("CALL", "complexconjugate"));
-            push(&mut definition, "functions", function(name, "z", None));
-            let model = read(&definition).unwrap();
-            let expected = read(&with(place, &text.replace("CALL", "conj"))).unwrap();
-            let expressions = |model: &Model| {
-                let coupling = model.coupling("GC").unwrap().expression.clone();
-                (
-                    coupling,
-                    model.parameter("half").unwrap().expression.clone(),
-                )
+            let file = |call: &str| {
+                let mut definition = with(place, &text.replace("CALL", call));
+                if let Some(name) = name {
+                    push(&mut definition, "functions", function(name, "z", None));
+                }
+                read(&definition).unwrap_or_else(|error| panic!("{text}: {error}"))
             };
-            assert_eq!(expressions(&model), expressions(&expected), "{name} {text}");
+            let (model, expected) = (file("complexconjugate"), file("conj"));
+            assert_eq!(model.fingerprint(), expected.fingerprint(), "{text}");
+            let written = |model: &Model| {
+                let [list, name, key] = place;
+                let mut written = serde_json::to_value(model).unwrap();
+                entry(&mut written, list, name)[key].to_string()
+            };
+            let written_2 = written(&model);
+            assert!(written_2.contains("conj("), "{text}: {written_2}");
+            if ![COUPLING, PARAMETER].contains(&place) {
+                let mut definition = with(place, &text.replace("CALL", "complexconjugate"));
+                let written_1 = written(&read(&version_1(&mut definition)).unwrap());
+                assert!(
+                    written_1.contains("complexconjugate("),
+                    "{text}: {written_1}"
+                );
+            }
         }
     }
 }
@@ -784,7 +894,7 @@ fn a_parameter_can_have_the_name_of_the_conjugate() {
 }
 
 /// Names that are declared or built in, and those of indices. Propagators and form factors can have
-/// any name.
+/// every name.
 #[test]
 fn a_declared_name_is_accepted() {
     for (place, text) in [
@@ -819,6 +929,7 @@ fn a_declared_name_is_accepted() {
         (FUNCTION, "x*ee"),
         (FORM_FACTOR, "y*lab(y)"),
         (PROPAGATOR, "1𝑖*y*lab(1)*gamma"),
+        (PROPAGATOR, "1𝑖*complex(1,y)*Slash(y)"),
         (DENOMINATOR, "P(1)^2-y"),
     ] {
         let mut definition = with(place, text);
@@ -836,8 +947,6 @@ fn a_declared_name_is_accepted() {
         let again = again.unwrap_or_else(|error| panic!("{text}: {error}"));
         assert_eq!(again.fingerprint(), model.fingerprint(), "{text}");
     }
-    // In a coupling and a parameter, the reader replaces this helper of UFO.
-    read(&with(PARAMETER, "complexconjugate(ee)")).unwrap();
 }
 
 /// Grouping and the Python binding compare the names of a model with symbols.

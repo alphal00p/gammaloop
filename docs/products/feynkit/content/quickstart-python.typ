@@ -683,10 +683,10 @@ may contain names that nothing defines.
   `f`, `d`, `T6`, `K6` and `K6Bar`.
 - A built-in name, such as `pi` or `sqrt`, needs no declaration, but it must have a value there:
   `sqrt(2)`, not `sqrt`. Write it without `UFO::`.
-- The function `complexconjugate` of UFO is read as `conj` in the expression of a parameter or a
-  coupling, and needs no declaration there. In a structure or a function, write `conj`.
-- The names of indices are free, and so are those in propagators and form factors. A misspelled name
-  is not found there.
+- The function `complexconjugate` of UFO is read as `conj` in every expression, and needs no
+  declaration.
+- The names in propagators and form factors are free. An index can have every name that the file
+  does not declare. A misspelled name is not found there.
 - No expression has the name of a coupling, because nothing would see the orders of that coupling
   there. This holds for propagators, form factors and indices too. The momentum `P(1)` is not a
   coupling `P`.

@@ -410,7 +410,8 @@ In version 2, `Model::validate_names` also refuses a name that the file does not
 two entries have, a declared name that would be read as a built-in symbol or a tensor or that other
 code replaces (`names::read_elsewhere`), a number that hides a name or has no value, and the name of
 a coupling in any expression, because nothing would see the orders of the coupling there. It gets
-the expressions as they were parsed, before a parameter that is zero takes a term away. The other
+the expressions as they were parsed, before a parameter that is zero takes a term away, and searches
+for what has no value after `complexconjugate` is replaced. An index has no declared name. The other
 names in propagators and form factors, and those of indices, stay free, and a propagator can have a
 number without a value. `Model::scalar_names` lists the names of the parameters, couplings,
 functions and form factors, for the generator as well; a model of version 2 has them without

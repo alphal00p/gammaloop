@@ -58,7 +58,14 @@ fn is_indexed(name: &str) -> bool {
 }
 
 /// An expression of a model file, with the kind and the name of its entry and with its key.
-pub(super) type Parsed = (EntityKind, String, &'static str, Atom);
+pub(super) struct Parsed {
+    pub kind: EntityKind,
+    pub name: String,
+    pub field: &'static str,
+    pub read: Atom,
+    /// With `conj` in the place of `complexconjugate`, if the file has that.
+    pub lowered: Option<Atom>,
+}
 
 /// The function of UFO for the conjugate.
 const CONJUGATE: &str = "complexconjugate";
@@ -76,7 +83,7 @@ fn read_elsewhere(kind: EntityKind, name: &str) -> Option<&'static str> {
         "Slash" => Some("is read as a matrix in `Slash(P)`: choose another one"),
         // GammaLoop replaces `complex(1,2)` by a number.
         "complex" => Some("is read as a complex number: choose another one"),
-        // The reader replaces it in parameters and couplings, and GammaLoop everywhere.
+        // The reader replaces it by `conj`.
         CONJUGATE => Some(
             "is that of the conjugate: only a function can have it, with one argument and with \
              `expression` set to null",
@@ -109,8 +116,8 @@ pub(super) fn validate_zero(parameter: &Parameter) -> Result<(), ModelError> {
         kind: EntityKind::Parameter,
         name: parameter.name.clone(),
         target: parameter.name.clone(),
-        reason: "is read as 0: set its `value` to 0 and its `expression` to 0 or null, or choose \
-                 another one",
+        reason: "is read as 0: set its `value` to [0,0] and its `expression` to \"0\" or null, or \
+                 choose another one",
     }
     .into())
 }
@@ -203,6 +210,8 @@ enum Form {
     Index,
     /// Built in, but without a value in this form.
     BuiltIn,
+    /// A built-in function with a name in a fixed argument, which has to be a number.
+    Fixed,
     /// A built-in name behind `UFO::`, or `𝑖`, which is a number without it.
     Prefixed,
     /// In a number, `coeff(...)`.
@@ -238,8 +247,11 @@ fn names_in(expression: AtomView, tensors: fn(&str) -> bool) -> BTreeSet<(String
         {
             let below = tensor.iter().flat_map(|index| names_in(index, no_tensor));
             names.extend(below.map(|(name, form)| match form {
-                Form::Variable | Form::Call(_) | Form::BuiltIn => (name, Form::Index),
-                _ => (name, form),
+                Form::Prefixed | Form::Hidden | Form::Undefined => (name, form),
+                _ => (
+                    name.trim_start_matches("symbolica::").to_owned(),
+                    Form::Index,
+                ),
             }));
             return false;
         }
@@ -253,7 +265,7 @@ fn names_in(expression: AtomView, tensors: fn(&str) -> bool) -> BTreeSet<(String
                         let below = if position < fixed_arguments(symbol) {
                             let below = names_in_fixed(symbol, position, argument);
                             if !below.is_empty() {
-                                names.insert((name.to_owned(), Form::BuiltIn));
+                                names.insert((name.to_owned(), Form::Fixed));
                             }
                             below
                         } else {
@@ -387,26 +399,27 @@ impl Model {
     /// The structures and propagators of a model.
     fn structures(&self) -> Vec<Parsed> {
         use EntityKind as Kind;
+        let parsed = |kind, name: &str, field, read: &Atom| Parsed {
+            kind,
+            name: name.to_owned(),
+            field,
+            read: read.clone(),
+            lowered: None,
+        };
         let propagators = self.propagators.iter().flat_map(|entry| {
             [
                 ("numerator", &entry.numerator),
                 ("denominator", &entry.denominator),
             ]
-            .map(|(field, it)| (Kind::Propagator, entry.name.clone(), field, it.clone()))
+            .map(|(field, it)| parsed(Kind::Propagator, &entry.name, field, it))
         });
         let lorentz = self.lorentz_structures.iter().map(|entry| {
             let kind = Kind::LorentzStructure;
-            (
-                kind,
-                entry.name.clone(),
-                "structure",
-                entry.structure.clone(),
-            )
+            parsed(kind, &entry.name, "structure", &entry.structure)
         });
         let color = self.vertex_rules.iter().flat_map(|entry| {
-            let field = "color_structures";
             (entry.color_structures.iter())
-                .map(move |it| (Kind::VertexRule, entry.name.clone(), field, it.clone()))
+                .map(|it| parsed(Kind::VertexRule, &entry.name, "color_structures", it))
         });
         propagators.chain(lorentz).chain(color).collect()
     }
@@ -418,15 +431,17 @@ impl Model {
     ///
     /// A file of version 2 declares every name, each for one entry, and uses it as it is declared. No
     /// expression has a coupling, and only that of a coupling has the regulator: a counterterm or a
-    /// pole could stand where the orders and the powers of the rule do not show it. The other names in
+    /// pole could stand where the orders and the powers of the rule do not show it. An index has no
+    /// declared name, because a mass that is zero would be replaced in it. The other names in
     /// propagators and in the values of form factors stay free, and so do those of indices. No name is
     /// hidden in a number, and none gets another meaning when the model is written. A propagator can
     /// have a number without a value, because a mass in the denominator of its numerator can become
     /// zero.
     ///
     /// `parsed` has the expressions of a file of version 2 as they were parsed. They can lose a name
-    /// later: a parameter that is zero takes a term away. In version 1, those of the model are
-    /// checked.
+    /// later: a parameter that is zero takes a term away. What needs a value is searched for where
+    /// `complexconjugate` is replaced: `1/complexconjugate(0)` has none. In version 1, the expressions
+    /// of the model are checked.
     pub(super) fn validate_names(&self, parsed: &[Parsed]) -> Result<(), ModelError> {
         use EntityKind::{
             Coupling, FormFactor, LorentzStructure, ModelFunction, Parameter, Propagator,
@@ -450,8 +465,8 @@ impl Model {
         } else {
             parsed
         };
-        for (kind, entry, field, expression) in expressions {
-            let (kind, field) = (*kind, *field);
+        for parsed in expressions {
+            let (kind, entry, field) = (parsed.kind, &parsed.name, parsed.field);
             let tensors = match kind {
                 LorentzStructure => is_lorentz_tensor,
                 VertexRule => is_color_tensor,
@@ -460,7 +475,7 @@ impl Model {
             };
             let mut found = None;
             if matches!(kind, LorentzStructure | VertexRule | Propagator) {
-                expression.visitor(&mut |atom| {
+                parsed.read.visitor(&mut |atom| {
                     if let AtomView::Fun(function) = atom {
                         let symbol = function.get_symbol();
                         let name = bare(symbol.get_name());
@@ -491,7 +506,15 @@ impl Model {
                 let mut functions = self.functions.iter();
                 functions.any(|it| it.name == target && it.arguments.len() == arguments)
             };
-            for (target, form) in names_in(expression.as_view(), tensors) {
+            let mut names = names_in(parsed.read.as_view(), tensors);
+            // An index, a fixed argument and a number are checked as the model keeps them.
+            if let Some(lowered) = &parsed.lowered {
+                let is_kept = |form| matches!(form, Form::Fixed | Form::Undefined | Form::Index);
+                names.retain(|(_, form)| !is_kept(*form));
+                let lowered = names_in(lowered.as_view(), tensors);
+                names.extend(lowered.into_iter().filter(|(_, form)| is_kept(*form)));
+            }
+            for (target, form) in names {
                 let declared_kind = declared.get(target.as_str()).copied();
                 let regulator = Some(target.as_str()) == epsilon;
                 let reason = match form {
@@ -499,8 +522,8 @@ impl Model {
                     Form::Undefined => "a number needs a value, unlike `1/0` and `0/0`",
                     Form::Hidden => "a number hides the names in it: write it without `coeff`",
                     Form::Prefixed => "this name is built in: write it without `UFO::`",
-                    Form::Index if declared_kind == Some(Coupling) => {
-                        "an index cannot have the name of a coupling: rename it"
+                    Form::Index if declared_kind.is_some() => {
+                        "an index cannot have a name that the file declares: rename one of them"
                     }
                     _ if regulator && kind != Coupling => {
                         "only the `expression` of a coupling can have the regulator"
@@ -519,28 +542,24 @@ impl Model {
                         "a propagator has its momentum in this name: rename the parameter"
                     }
                     _ if matches!(kind, Propagator | FormFactor) => continue,
-                    Form::BuiltIn => "this built-in name has no value in this form",
+                    Form::BuiltIn | Form::Fixed => "this built-in name has no value in this form",
                     Form::Variable if is_argument(&target) => continue,
                     Form::Call(count) if is_function(&target, count) => continue,
                     Form::Variable if matches!(declared_kind, Some(Parameter | FormFactor)) => {
                         continue;
                     }
                     Form::Call(_) if declared_kind == Some(FormFactor) => continue,
-                    // The reader replaces it by `conj`.
-                    Form::Call(1)
-                        if target == CONJUGATE
-                            && declared_kind.is_none()
-                            && matches!(kind, Parameter | Coupling) =>
-                    {
-                        continue;
-                    }
                     _ if declared_kind.is_some() || is_argument(&target) => {
                         "it is declared in another form: a function needs its arguments, and a \
                          parameter has none"
                     }
+                    // The reader replaces it by `conj`.
+                    Form::Call(1) if target == CONJUGATE => continue,
                     _ if target == CONJUGATE => {
-                        "only a parameter or a coupling can have this function of UFO, with one \
-                         argument: write `conj(...)`"
+                        "this function of UFO is read as `conj`, and has one argument"
+                    }
+                    Form::Call(_) if ["complex", "Slash"].contains(&target.as_str()) => {
+                        "this function name is reserved: no function can have it"
                     }
                     Form::Call(_) if is_indexed(&target) => {
                         "a tensor or an index with this name cannot stand here"
