@@ -1759,14 +1759,18 @@ impl Model {
             return Ok(self.clone());
         }
 
-        let ufo_symbol = |name: &str| symbol!(&format!("UFO::{name}"));
+        // The expressions have a parameter `gamma` as the built-in symbol of this name.
+        let variables = |name: &str| {
+            let symbols = [Some(symbol!(&format!("UFO::{name}"))), used_symbol(name)];
+            (symbols.into_iter().flatten().map(|it| (it, false))).collect::<BTreeSet<_>>()
+        };
         let mut definition = self.definition();
         let mut affected = BTreeSet::new();
         for id in to_zero {
             let parameter = &mut definition.parameters[id.index()];
             parameter.nature = ParameterNature::Internal;
             parameter.expression = Some("0".to_owned());
-            affected.insert((ufo_symbol(&parameter.name), false));
+            affected.extend(variables(&parameter.name));
         }
 
         // Dependencies may be declared in any order, so close over them first. A call depends on
@@ -1788,16 +1792,16 @@ impl Model {
             .map(|parameter| {
                 let expression = parameter.expression.as_ref();
                 let expression = expression.filter(|_| parameter.is_dependent());
-                let uses = expression.map(uses).unwrap_or_default();
-                ((ufo_symbol(&parameter.name), false), uses)
+                expression.map(uses).unwrap_or_default()
             })
             .collect::<Vec<_>>();
         let couplings = (self.couplings.iter())
-            .map(|coupling| {
-                let name = ufo_symbol(&coupling.name);
-                ((name, false), uses(&coupling.expression))
-            })
+            .map(|coupling| uses(&coupling.expression))
             .collect::<Vec<_>>();
+        let scalars = (self.parameters.iter().map(|it| &it.name))
+            .chain(self.couplings.iter().map(|it| &it.name))
+            .zip(parameters.iter().chain(&couplings))
+            .flat_map(|(name, uses)| variables(name).into_iter().map(|it| (it, uses.clone())));
         let functions = self.functions.iter().filter_map(|function| {
             let mut uses = uses(function.expression.as_ref()?);
             for argument in function.arguments.iter().filter_map(|it| used_symbol(it)) {
@@ -1812,9 +1816,7 @@ impl Model {
             (name.zip(value).into_iter())
                 .flat_map(|(name, uses)| [((name, false), uses.clone()), ((name, true), uses)])
         });
-        let mut definitions = (parameters.iter().chain(&couplings).cloned())
-            .chain(functions)
-            .collect::<Vec<_>>();
+        let mut definitions = scalars.chain(functions).collect::<Vec<_>>();
         // A parameter or a coupling goes before a form factor of its name that is not called, and a
         // function with a body before one that is called.
         let form_factors = form_factors
@@ -1832,12 +1834,12 @@ impl Model {
         }
         // Look at each expression once more, not at the names: a parameter and a coupling can have
         // the same name. What uses this name is cleared if one of the two is affected.
-        for (defined, (_, uses)) in definition.parameters.iter_mut().zip(&parameters) {
+        for (defined, uses) in definition.parameters.iter_mut().zip(&parameters) {
             if !uses.is_disjoint(&affected) {
                 defined.value = None;
             }
         }
-        for (defined, (_, uses)) in definition.couplings.iter_mut().zip(&couplings) {
+        for (defined, uses) in definition.couplings.iter_mut().zip(&couplings) {
             if !uses.is_disjoint(&affected) {
                 defined.value = None;
             }
@@ -3907,6 +3909,9 @@ mod tests {
                 "gamma(double_mass)",
                 [false, true],
             ),
+            // `gamma` is a parameter `double_mass`, and a built-in function.
+            ("", "1", "3*mass", "7*gamma", [true, true]),
+            ("", "1", "3*mass", "7*UFO::gamma", [true, true]),
             // Nothing that is called has the parameter.
             (
                 "f(z) = mass*z; h(z) = z^2",
@@ -3931,6 +3936,10 @@ mod tests {
                 .collect();
             file["form_factors"] = json!([{"name": "F", "type": "real", "value": form_factor}]);
             file["parameters"][2]["expression"] = json!(parameter);
+            let mut gamma = file["parameters"][2].clone();
+            gamma["name"] = json!("gamma");
+            gamma["expression"] = json!("double_mass");
+            file["parameters"].as_array_mut().unwrap().push(gamma);
             file["couplings"][0]["expression"] = json!(coupling);
             let model = Model::from_json(&file.to_string()).unwrap();
             let scalar = model.particle_id("s").unwrap();
@@ -3957,6 +3966,14 @@ mod tests {
         let massless = model.with_massless_particles([scalar]).unwrap();
         let value = Some(ComplexValue::new(1.25, 0.0));
         assert_eq!(massless.parameter("g").unwrap().value, value);
+
+        // The zeroed parameter itself has a built-in name.
+        file["parameters"][3]["name"] = json!("gamma");
+        file["couplings"][0]["expression"] = json!("7*gamma");
+        let model = Model::from_json(&file.to_string()).unwrap();
+        let gamma = model.parameter_id("gamma").unwrap();
+        let zeroed = model.with_zero_parameters([gamma]).unwrap();
+        assert_eq!(zeroed.coupling("GC1").unwrap().value, None);
     }
 
     #[test]
