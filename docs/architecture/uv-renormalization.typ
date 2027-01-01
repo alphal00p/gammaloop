@@ -291,8 +291,9 @@ missing subtraction can leave no logarithm, and the numbers in a pole are not te
 Each divergent component contained in the part must resolve to `PolePart`, also after
 presets and overrides. The check refuses a value that is no complete pole: another
 scheme, no integrated counterterms, or a graph with divergent subgraphs that converges
-itself or has an edge outside every loop. It does not judge another normalization than
-vakint's named ones, times an exact number. For exact constants up
+itself or has an edge outside every loop. It judges only vakint's three named
+normalizations, with an `additional_normalization` that is a nonzero rational number,
+real or complex, such as -1, 1/2 or `1i`. For exact constants up
 to three loops, use `MSbar` and turn `alphaloop.susbstitute_masters`,
 `matad.substitute_hpls` and `matad.direct_numerical_substition` off.
 

@@ -73,10 +73,12 @@ pub enum RenormalizationPartError {
         component: String,
         scheme: ApproximationType,
     },
-    /// The check knows the poles only for vakint's named normalizations, times a number.
+    /// The check knows the poles only for vakint's three named normalizations and for an
+    /// additional normalization that is a nonzero rational number, real or complex.
     #[error(
         "{part}: with this {setting} the check says nothing about the value; it knows only \
-         vakint's named normalizations and an exact additional number other than zero"
+         vakint's three named normalizations and, as additional normalization, a nonzero \
+         rational number, real or complex, such as -1, 1/2 or `1i`"
     )]
     Normalization { part: String, setting: &'static str },
     /// The graph itself is not subtracted: it has divergent subgraphs, and it converges
@@ -246,13 +248,13 @@ fn unknown_normalization(settings: &VakintSettings) -> Option<&'static str> {
     if matches!(normalization, LoopNormalizationFactor::Custom(_)) {
         return Some("vakint.normalization");
     }
-    // Vakint keeps `I` as a name until the end.
+    // Vakint keeps its `𝑖` as a name until the end.
     let factor = try_parse!(&settings.additional_normalization)
         .map(|factor| factor.replace(VS.cmplx_i).with(Atom::i()))
         .unwrap_or_default();
-    let exact = matches!(factor.as_view(), AtomView::Num(number)
+    let rational = matches!(factor.as_view(), AtomView::Num(number)
         if matches!(number.get_coeff_view(), CoefficientView::Natural(..) | CoefficientView::Large(..)));
-    (!exact || factor.is_zero()).then_some("vakint.additional_normalization")
+    (!rational || factor.is_zero()).then_some("vakint.additional_normalization")
 }
 
 pub(crate) fn edge_list<'a>(edges: impl IntoIterator<Item = &'a EdgeIndex>) -> String {
@@ -371,16 +373,16 @@ impl RenormalizationPart {
     /// same constants.
     ///
     /// `normalization` must be one of vakint's three named ones, and
-    /// `additional_normalization` an exact number other than zero, such as -1, 1/2 or i. The
-    /// check refuses every other factor without judging it, because one that does not begin
-    /// at ε^0 changes which logarithms the poles contain.
+    /// `additional_normalization` a nonzero rational number, real or complex, such as -1, 1/2
+    /// or `1i`. The check refuses every other factor without judging it, because one that
+    /// does not begin at ε^0 can change which logarithms the poles contain.
     ///
     /// # Errors
     ///
     /// Every error names the graph or subgraph. [`NotLocal`] gives the lowest power that
-    /// is not confirmed and all that was found there. The other errors say that there is
-    /// no complete pole to check: another scheme than `PolePart`, no integrated
-    /// counterterms, another normalization than described above, a value without
+    /// is not confirmed and all that was found there. The other errors say that the check
+    /// cannot proceed: another scheme than `PolePart`, no integrated counterterms, another
+    /// normalization than described above, a value without
     /// [coefficients](Self::laurent_coefficients), or a graph with divergent subgraphs that
     /// converges itself or has an edge outside every loop, such as two bubbles joined by a
     /// line.
@@ -428,7 +430,9 @@ impl RenormalizationPart {
             match split {
                 Ok(split) => powers_of_pi.extend(split.into_iter().map(|(power, _)| power)),
                 Err(_) => {
-                    names.insert("a dependence on π beyond integer powers".to_owned());
+                    names.insert(
+                        "a dependence on π that cannot be split into integer powers".to_owned(),
+                    );
                 }
             }
             if powers_of_pi.len() > 1 {
@@ -1128,7 +1132,7 @@ mod tests {
     #[test]
     fn an_additional_number_does_not_stop_the_check() -> Result<()> {
         initialisation::test_initialise()?;
-        for number in ["1", "-1", "1𝑖", "-2/3", "vakint::𝑖"] {
+        for number in ["1", "-1", "1i", "-2/3", "vakint::𝑖"] {
             let settings = normalizations("MSbar", number);
             assert_eq!(unknown_normalization(&settings.vakint), None, "{number}");
         }
@@ -1159,7 +1163,8 @@ mod tests {
             let refused = Some("vakint.normalization");
             assert_eq!(unknown_normalization(&settings.vakint), refused);
         }
-        for additional in ["1+ε", "𝜋", "2^(1/2)", "0.5", "coeff(ε)", "1+*", "0"] {
+        // Symbolica reads a bare `i` as a variable.
+        for additional in ["1+ε", "𝜋", "2^(1/2)", "0.5", "i", "coeff(ε)", "1+*", "0"] {
             let settings = normalizations("MSbar", additional);
             let refused = Some("vakint.additional_normalization");
             assert_eq!(unknown_normalization(&settings.vakint), refused);
@@ -1239,11 +1244,11 @@ mod tests {
             (parse!("vakint::cl2"), "gammalooprs::cl2".into()),
             (
                 parse!("1/(1+𝜋^2)"),
-                "a dependence on π beyond integer powers".into(),
+                "a dependence on π that cannot be split into integer powers".into(),
             ),
             (
                 parse!("𝜋^(1/2)"),
-                "a dependence on π beyond integer powers".into(),
+                "a dependence on π that cannot be split into integer powers".into(),
             ),
         ] {
             let mut part = part.clone();
