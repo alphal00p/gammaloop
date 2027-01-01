@@ -11498,6 +11498,38 @@ mod tests {
         }
     }
 
+    /// The mass of phi and chi is zero by its definition, and it is the width of phi too: both have
+    /// the line `P^2 - m^2`.
+    #[test]
+    fn a_mass_that_is_the_width_and_zero_for_good_is_one_line() {
+        let mut model: Value = serde_json::from_str(GROUPING_MODEL).unwrap();
+        for (name, expression) in [("Y", "N"), ("M", "Y-N")] {
+            let internal = json!({
+                "name": name, "lhablock": null, "lhacode": null, "nature": "internal",
+                "parameter_type": "real", "value": null, "expression": expression,
+            });
+            let parameters = model["parameters"].as_array_mut().unwrap();
+            parameters.retain(|parameter| parameter["name"] != name);
+            parameters.push(internal);
+        }
+        model["particles"][0]["width"] = json!("M");
+        model["propagators"] = (["phi", "chi"].iter())
+            .map(|name| {
+                json!({
+                    "name": format!("{name}_prop"), "particle": name,
+                    "numerator": "1", "denominator": "P(1)^2-M^2",
+                })
+            })
+            .collect();
+        let model = Arc::new(Model::from_json(&model.to_string()).unwrap());
+        for order in [[25, 35], [35, 25]] {
+            let diagrams = order.map(|pdg| {
+                DiagramPair::Shared(diagram(&model, &format!("line_{pdg}"), "1", pdg, 21))
+            });
+            assert_eq!(sampled_groups(&model, diagrams.into()), 1, "{order:?}");
+        }
+    }
+
     /// The lines are compared in a graph where the line of `hp` can be one of `hm` running
     /// backwards. A line that has to be refused as `hp` is not in the group of a good one then, and
     /// a pair with two denominators or two widths is in no group with another particle.

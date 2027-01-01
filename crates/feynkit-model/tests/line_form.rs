@@ -352,6 +352,46 @@ fn a_width_through_another_zero_is_no_width() {
     }
 }
 
+/// Mass and width can be one parameter. If its definition makes it zero, the line is `P^2 - m^2` in both spellings.
+#[test]
+fn a_mass_that_is_the_width_and_zero_for_good_is_the_mass() {
+    for (value, zero) in [("y-lam", true), ("y+lam", false)] {
+        for (denominator, has_width) in [
+            ("P(1)^2-m^2", false),
+            ("P(1)^2-Mass(id)^2", false),
+            ("P(1)^2-m^2+1𝑖*m*m", true),
+            ("P(1)^2-Mass(id)^2+1𝑖*Mass(id)*Width(id)", true),
+        ] {
+            let model = phi4(|file| {
+                let parameters = file["parameters"].as_array_mut().unwrap();
+                parameters.extend([("y", "lam"), ("m", value)].map(|(name, expression)| {
+                    json!({
+                        "name": name, "lhablock": null, "lhacode": null, "nature": "internal",
+                        "parameter_type": "real", "value": null, "expression": expression,
+                    })
+                }));
+                file["particles"][0]["mass"] = json!("m");
+                file["particles"][0]["width"] = json!("m");
+                file["propagators"][0]["denominator"] = json!(denominator);
+            });
+            let form = form(&model);
+            if has_width && !zero {
+                assert!(
+                    matches!(form, LineForm::MassAndWidth { .. }),
+                    "{value}, {denominator}"
+                );
+            } else {
+                assert_eq!(form, LineForm::Mass, "{value}, {denominator}");
+            }
+            let phi = model.particle("phi").unwrap();
+            assert!(
+                model.validate_denominator(phi).is_ok(),
+                "{value}, {denominator}"
+            );
+        }
+    }
+}
+
 /// The Standard Model with other entries for two particles, `None` for no entry. The width of the second particle is
 /// `second_width`.
 fn standard_model_with(names: [&str; 2], entries: [Option<&str>; 2], second_width: &str) -> Model {

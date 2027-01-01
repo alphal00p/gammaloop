@@ -104,7 +104,7 @@ impl Model {
         particle: &Particle,
         propagator: &Propagator,
     ) -> Result<LineForm, ModelError> {
-        let mass = particle.symbolic_mass(self);
+        let mut mass = particle.symbolic_mass(self);
         let width = particle.symbolic_width(self);
         let mut own = propagator.denominator.replace_map(|part, _, out| {
             if let AtomView::Fun(function) = part
@@ -125,6 +125,8 @@ impl Model {
         ));
         if own.contains_symbol(width_name) && self.is_always_zero(width_name) {
             own = own.replace(width_name).with(Atom::Zero);
+            // The mass can be the same parameter.
+            mass = mass.replace(width_name).with(Atom::Zero);
         }
         let squared_mass = mass.pow(2);
         let has = |squared: &Atom| same_denominator(&own, &standard_denominator(squared));
