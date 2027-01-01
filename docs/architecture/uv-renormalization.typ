@@ -277,6 +277,26 @@ projection of #link(<signs-and-integrated-projections>)[Signs and Integrated Pro
 without the local term that belongs to it and with the two auxiliary masses set equal,
 so it is not what one puts back into a larger graph.
 
+`RenormalizationPart::check_local` looks on request for what a complete subtraction
+with exact constants does not leave in the poles: a logarithm, the auxiliary mass, the
+renormalization scale, two different powers of π in the value (ζ(2) and ζ(4) count as
+powers of π), a dependence on π that cannot be split into integer powers, such as √π,
+1/(1 + π²) or f(π), a constant of the vacuum integrals other than √3 and zeta values, or
+a decimal number. `exact_vacuum_constants` and
+`split_scale_logarithm` bring the exact constants and the logarithm of the scales into
+one form before the search. A refusal can also come from a factor of the graph, from
+rounding or from an identity that the check does not know. A clean answer is no proof: a
+missing subtraction can leave no logarithm, and the numbers in a pole are not tested.
+
+Each divergent component contained in the part must resolve to `PolePart`, also after
+presets and overrides. The check refuses a value that is no complete pole: another
+scheme, no integrated counterterms, or a graph with divergent subgraphs that converges
+itself or has an edge outside every loop. It judges only vakint's three named
+normalizations, with an `additional_normalization` that is a nonzero rational number,
+real or complex, such as -1, 1/2 or `1i`. For exact constants up
+to three loops, use `MSbar` and turn `alphaloop.susbstitute_masters`,
+`matad.substitute_hpls` and `matad.direct_numerical_substition` off.
+
 Exact finite-component certificates keep the tensor's external interface while
 contracting its finite entries. Scalar normalization extracts numeric content
 from integer powers before protecting their bodies. Functions, fractional

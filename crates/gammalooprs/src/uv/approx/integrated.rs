@@ -2755,7 +2755,7 @@ impl VakintMomentumSolution {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use spenso::chain;
     use spenso::structure::abstract_index::AIND_SYMBOLS;
     use spenso::structure::slot::DummyAind;
@@ -3073,20 +3073,17 @@ pub(crate) mod tests {
     }
 
     use super::*;
+    use crate::uv::renormalization::exact_vacuum_constants;
 
-    pub(crate) fn exact_one_loop_constants(atom: &Atom) -> Atom {
+    fn exact_one_loop_constants(atom: &Atom) -> Atom {
         // MATAD's symbolic mode retains Gamma/PolyGamma atoms, whereas AlphaLoop
         // uses z3. Its numerical constant substitution would approximate zeta(3),
-        // so compare the two backends using only these exact identities. They
-        // cover the Gamma(1+epsilon) expansion needed through epsilon^2 of I2.
-        atom.replace(function!(vakint_symbol!("Gamma"), 1))
-            .with(Atom::one())
-            .replace(function!(vakint_symbol!("PolyGamma"), 0, 1))
-            .with(-Atom::var(vakint_symbol!("EulerGamma")))
-            .replace(function!(vakint_symbol!("PolyGamma"), 1, 1))
-            .with(Atom::var(symbolica::atom::Symbol::PI).pow(2) / Atom::num(6))
-            .replace(function!(vakint_symbol!("PolyGamma"), 2, 1))
-            .with(-Atom::num(2) * Atom::var(vakint_symbol!("z3")))
+        // so compare the two backends using only exact identities. They cover the
+        // Gamma(1+epsilon) expansion needed through epsilon^2 of I2. The references
+        // write zeta(3) as z3.
+        exact_vacuum_constants(atom)
+            .replace(function!(vakint_symbol!("Zeta"), 3))
+            .with(Atom::var(vakint_symbol!("z3")))
     }
 
     #[test]

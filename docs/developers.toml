@@ -1172,7 +1172,10 @@ anchor = "impl Graph {"
 # replaces Graph::renormalization_part. It builds the same forest once and also reads
 # the counterterms of the subgraphs off it on request; the UV note describes both sums.
 # A request for subgraphs without the subtraction or its integrated counterterms is an error.
-digest = "76ae3fa7135f511d1f93263e3aa6f9711576605f"
+# Reviewed 2026-12-30 (pending owner confirmation): Graph::renormalization_parts also tells the
+# forest what each value is the counterterm of, for RenormalizationPart::check_local; the
+# values are unchanged.
+digest = "5f9127c81088e81d28482f04b2236f7a545d1d5e"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"

@@ -28,6 +28,7 @@ use crate::uv::approx::projected_4d::Local4dProjectionContext;
 use crate::uv::approx::{CutStructure, OrientationProjection};
 use crate::uv::hedge_poset::Wood;
 use crate::uv::marker::UvMarker;
+use crate::uv::renormalization::PartOrigins;
 use crate::uv::settings::FinalIntegrandDimension;
 use crate::uv::{
     ApproximationType, Integrands, RenormalizationPart, RenormalizationPartError,
@@ -192,17 +193,18 @@ impl Graph {
         validate_local_counterterm_schemes(self, &cuts, settings)?;
         let mut forest = Wood::new(cuts, self, model, &generation_settings)?.unfold();
         forest.integrate(self, model, utils::vakint()?, settings)?;
+        let origins = PartOrigins::new(self, settings)?;
         let marker = UvMarker::new(settings);
         let finish = |mut part: RenormalizationPart| {
             part.expression = marker.finish(&part.expression);
             part
         };
-        let graph = finish(forest.renormalization_part_of_ends(self, settings)?);
+        let graph = finish(forest.renormalization_part_of_ends(self, settings, &origins)?);
         let subgraphs = match scope {
             RenormalizationScope::Graph => None,
             RenormalizationScope::GraphAndSubgraphs => Some(
                 forest
-                    .renormalization_parts_of_subgraphs(self, settings)?
+                    .renormalization_parts_of_subgraphs(self, settings, &origins)?
                     .into_iter()
                     .map(|(edges, part)| (edges, finish(part)))
                     .collect(),
@@ -446,9 +448,8 @@ pub(crate) fn validate_local_counterterm_schemes(
     let direct_three_d = matches!(settings.final_integrand, FinalIntegrandDimension::ThreeD)
         && !settings.local_uv_cts_from_expanded_4d_integrands;
 
-    let mut uncut = graph.full_filter();
+    let uncut = Wood::filter(graph);
     let mut has_massive_on_shell_component = false;
-    uncut.subtract_with(&graph.initial_state_cut.left);
     for (cut_index, cut) in cuts.cuts.iter().enumerate() {
         let subgraph = uncut.subtract(&cut.union);
         let spinneys = graph

@@ -7,6 +7,7 @@ use gammalooprs::{
     utils::{GS, load_generic_model},
     uv::{
         ApproximationType, RenormalizationPrescriptionSettings, UVgenerationSettings,
+        renormalization::{exact_vacuum_constants, split_scale_logarithm},
         settings::{AlphaLoopSettings, MATADSettings, VakintSettings},
     },
 };
@@ -95,7 +96,7 @@ pub fn align_to_rqft(atom: &Atom, model: &Model) -> Atom {
         .unwrap()
         .to_dots()
         .unwrap();
-    (cooking
+    let expression = cooking
         .uncook(expression.expression().as_view())
         .replace(CS.nc)
         .with(color_cas!(2, coad!(8)))
@@ -106,51 +107,20 @@ pub fn align_to_rqft(atom: &Atom, model: &Model) -> Atom {
         .replace(parse!("UFO::aS"))
         .with(parse!("gs").pow(2) / (Atom::var(Symbol::PI) * 4))
         .replace(parse!("UFO::aEW"))
-        .with(parse!("ge").pow(2) / (Atom::var(Symbol::PI) * 4)))
-    // Symbolic MATAD retains these functions. Resolve their exact values
-    // before comparing with RQFT, without approximating any period constants.
-    .replace(parse!("vakint::Gamma(1)"))
-    .with(Atom::one())
-    .replace(parse!("vakint::PolyGamma(0,1)"))
-    .with(-parse!("vakint::EulerGamma"))
-    .replace(parse!("vakint::PolyGamma(1,1)"))
-    .with(Atom::var(Symbol::PI).pow(2) / Atom::num(6))
-    .replace(parse!("vakint::Sqrt(3)"))
-    .with(parse!("3^(1/2)"))
-    // MATAD uses om1 = exp(i*pi/3), HI = Im(H), and cl2 = Cl2(pi/3).
-    // H(1,0;z) = -Li2(z) - log(z)*log(1-z); the log product is real at om1.
-    .replace(parse!("vakint::HI(1,0,vakint::om1)"))
-    .with(-parse!("vakint::cl2"))
-    // restore_numerator uses this caller symbol for the same Vakint constant.
-    .replace(parse!("vakint::cl2"))
-    .with(parse!("gammalooprs::cl2"))
-    // MATAD's FORM output and master expansions use both exact zeta notations.
-    .replace(parse!("vakint::z3"))
-    .with(parse!("vakint::Zeta(3)"))
-    // Inverting Sqrt(3) produces a separate positive rational-base radical.
-    // Put it over the same base so exact coefficient collection can cancel it.
-    .replace(parse!("(1/3)^(1/2)"))
-    .with(parse!("3^(1/2)") / Atom::num(3))
-    // RQFT's vacuum references use mUV > 0 and mu_r^2 > 0. On this domain,
-    // normalize only the exact caller-owned ratio that Vakint restores.
-    .replace(function!(
-        Symbol::LOG,
-        Atom::var(GS.m_uv_vacuum).pow(2) / Atom::var(GS.mu_r_sq)
-    ))
-    .with(
-        Atom::num(2) * function!(Symbol::LOG, GS.m_uv_vacuum) - function!(Symbol::LOG, GS.mu_r_sq),
-    )
-    // These are contracted Laurent coefficients, not graph numerators. Expand
-    // their scalar sums so identities introduced above cancel before printing.
-    .coefficient_list::<i16>(&[Atom::var(GS.dim_epsilon)])
-    .into_iter()
-    .fold(Atom::Zero, |sum, (power, coefficient)| {
-        sum + power * coefficient.expand()
-    })
-    .collect_factors()
-    .collect_num()
-    .collect_symbol::<i16>(GS.dim_epsilon)
-    .collect_factors()
+        .with(parse!("ge").pow(2) / (Atom::var(Symbol::PI) * 4));
+    // RQFT's vacuum references use mUV > 0 and mu_r^2 > 0.
+    split_scale_logarithm(&exact_vacuum_constants(&expression))
+        // These are contracted Laurent coefficients, not graph numerators. Expand
+        // their scalar sums so identities introduced above cancel before printing.
+        .coefficient_list::<i16>(&[Atom::var(GS.dim_epsilon)])
+        .into_iter()
+        .fold(Atom::Zero, |sum, (power, coefficient)| {
+            sum + power * coefficient.expand()
+        })
+        .collect_factors()
+        .collect_num()
+        .collect_symbol::<i16>(GS.dim_epsilon)
+        .collect_factors()
 }
 
 #[test]
@@ -170,7 +140,7 @@ fn rqft_alignment_normalizes_exact_gamma_constants() {
             .expand()
             .is_zero()
     );
-    let untouched = parse!("user::Gamma(1)+vakint::PolyGamma(2,1)");
+    let untouched = parse!("user::Gamma(1)+vakint::PolyGamma(4,1)");
     assert_eq!(align_to_rqft(&untouched, &model), untouched);
 }
 
@@ -395,6 +365,7 @@ fn scalar_pole_part() {
             )
             .unwrap();
         assert!(!poles.is_zero());
+        assert_eq!(poles.check_local(), Ok(()));
         assert!(poles.contains_symbol(GS.dim_epsilon));
         results.push((a.into_expression(), poles.into_expression()));
     }
@@ -856,6 +827,15 @@ fn finite_part_ghost_2loop() {
          *gs^4*gammalooprs::ε^(-1)"
     );
     assert!((align_to_rqft(&a, &model) - expected).expand().is_zero());
+
+    // The same poles with exact constants and the logarithm of mUV kept.
+    let mut exact = rqft_3loop_settings();
+    exact.vakint.normalization = "MSbar".to_owned();
+    for graph in &mut amp.graphs[..6] {
+        let poles = graph.renormalization_part(&model, &exact).unwrap();
+        assert!(!poles.is_zero());
+        assert_eq!(poles.check_local(), Ok(()));
+    }
 }
 
 #[test]
