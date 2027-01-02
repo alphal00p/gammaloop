@@ -775,7 +775,7 @@ class MirrorScriptTests(unittest.TestCase):
         self.commit("0.2.0")
         names = " ".join(package.name for package in typst_packages.PACKAGES)
         self.assertEqual(names, "kurvst linnest tydenso")
-        for requested in (names, names.replace(" ", "\n"), f"  {names} "):
+        for requested in (names, f"  {names} "):
             with self.subTest(tag_packages=requested):
                 result, outputs = self.select_source(requested)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -786,7 +786,8 @@ class MirrorScriptTests(unittest.TestCase):
         for requested, problem in (
             ("linest", "unknown package linest"),
             ("kurvst linest", "unknown package linest"),
-            ("kurvst\nlinest", "unknown package linest"),
+            ("kurvst\nlinnest", "single line"),
+            ("kurvst\r\nlinnest", "single line"),
             ("kurvst,linnest", "unknown package kurvst,linnest"),
             ("*", "unknown package *"),
             (" ", "names no package"),

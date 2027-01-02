@@ -45,9 +45,9 @@ permissions:
   contents: read
 
 concurrency:
-  # A queued run replaces an older queued run of its group, so each release
-  # snapshot has its own group.
-  group: mirror-typst-packages-${{ github.ref }}-${{ inputs.source_commit || 'head' }}
+  # Each commit has its own group so a rerun of an older commit cannot displace
+  # a pending run for a newer commit on main.
+  group: mirror-typst-packages-${{ github.ref }}-${{ inputs.source_commit || github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -98,9 +98,13 @@ jobs:
             exit 0
           fi
           # A release names all its packages, including those without a mirror.
+          if [[ "$TAG_PACKAGES" == *$'\n'* || "$TAG_PACKAGES" == *$'\r'* ]]; then
+            echo '::error::tag_packages must be a single line of space-separated package names'
+            exit 1
+          fi
           output="$(python3 tools/.github/scripts/typst_packages.py list)"
           mapfile -t known <<< "$output"
-          read -r -d '' -a packages <<< "$TAG_PACKAGES" || true
+          read -r -a packages <<< "$TAG_PACKAGES"
           if [ "${#packages[@]}" -eq 0 ]; then
             echo '::error::tag_packages names no package'
             exit 1
