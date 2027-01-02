@@ -151,7 +151,7 @@ pub struct SpecArgs {
     #[arg(value_name = "TOKENS", num_args = 1..)]
     pub tokens: Vec<String>,
 
-    /// Append the generated process instead of replacing the current process selection.
+    /// Add the graphs to the existing process of this name; for cross sections, the definition it was created with selects the Cutkosky cuts of all its graphs.
     #[arg(short = 'a', default_value_t = false)]
     pub append: bool,
 
@@ -778,11 +778,27 @@ impl Generate {
                             )?);
                         }
                         Some(GenerateCmd::Xs(_)) => {
-                            p.collection
-                                .add_cross_section(CrossSection::from_graph_list(
-                                    integrand_name.clone(),
-                                    graphs,
-                                )?);
+                            let cross_section =
+                                CrossSection::from_graph_list(integrand_name.clone(), graphs)?;
+                            // The graphs hold the cuts of their own request, but the stored
+                            // definition selects the cuts of every integrand of the process.
+                            for supergraph in &cross_section.supergraphs {
+                                let cuts = supergraph.cutkosky_cut_count_for_process(
+                                    model,
+                                    &p.definition,
+                                    &global_settings.generation,
+                                )?;
+                                if cuts.process_compatible_cuts < cuts.multi_edge_candidate_cuts {
+                                    return Err(eyre!(
+                                        "Cannot append to process '{}': the definition it was created with admits only {} of the {} Cutkosky cuts through more than one edge of the new graph '{}', and the others would be lost.\n> Use '--process-name <chosen_process_name>' to generate these graphs in a process of their own.",
+                                        p.definition.folder_name,
+                                        cuts.process_compatible_cuts,
+                                        cuts.multi_edge_candidate_cuts,
+                                        supergraph.graph.name
+                                    ));
+                                }
+                            }
+                            p.collection.add_cross_section(cross_section);
                         }
                         _ => unreachable!(),
                     }
@@ -1760,6 +1776,120 @@ mod tests {
         for supergraph in &cross_section.supergraphs {
             assert!(message.contains(&supergraph.graph.name), "{message}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_append_that_would_lose_cutkosky_cuts_is_refused() -> Result<()> {
+        test_initialise()?;
+        const LO: &str = "a > d d~ | a d d~ g ghG ghG~ QCD^2==0 QED^2==2 [{{1}} QCD=0]";
+        const NLO: &str = "a > d d~ | a d d~ g ghG ghG~ QCD^2==2 QED^2==2 [{{2}} QCD=1]";
+        // Only the cuts without a loop on either side.
+        const NLO_REAL: &str = "a > d d~ | a d d~ g ghG ghG~ QCD^2==2 QED^2==2 [{0} {{2}} QCD=1]";
+        // Two graphs, of which only the one with the other quark would lose its cut.
+        const TWO_QUARKS: &str =
+            "a > {d d~, u u~} | a d d~ u u~ g ghG ghG~ QCD^2==0 QED^2==2 [{{1}} QCD=0]";
+        // Two graphs with one cut each, through one edge.
+        const ONE_EDGE: &str = "e+ e- > z | e+ e- z G0 ghZ ghZ~ [{{0}}]";
+        let temp = tempfile::tempdir()?;
+        let mut global = GlobalSettings::default();
+        let runtime = RuntimeSettings::default();
+        let run = |state: &mut State, global: &GlobalSettings, integrand: &str, request: &str| {
+            let mut args = base_args(request);
+            args.append = true;
+            args.process_name = Some("a_ddx".to_owned());
+            args.integrand_name = Some(integrand.to_owned());
+            args.filter_selfenergies = Some(true);
+            args.filter_snails = Some(true);
+            args.filter_tadpoles = Some(true);
+            args.n_cut_blobs = Some(vec![1, 1]);
+            args.n_cut_spectators = Some(vec![0, 0]);
+            // This request also asks for its integrand: it is refused before that is built.
+            args.only_diagrams = request != TWO_QUARKS;
+            Generate {
+                keep_sources: false,
+                mode: Some(GenerateCmd::Xs(args)),
+            }
+            .run(state, temp.path(), false, global, &runtime)
+        };
+        let new_state = || {
+            let mut state = State::new_test();
+            state.model = load_generic_model("sm");
+            state
+        };
+        // For each graph the cuts that it has and those that the process selects.
+        let cuts = |state: &State, integrand: &str| -> Result<Vec<(usize, usize)>> {
+            let [process] = state.process_list.processes.as_slice() else {
+                panic!("expected one process");
+            };
+            let ProcessCollection::CrossSections(cross_sections) = &process.collection else {
+                panic!("expected a cross-section process");
+            };
+            cross_sections[integrand]
+                .supergraphs
+                .iter()
+                .map(|supergraph| {
+                    let count = supergraph.cutkosky_cut_count_for_process(
+                        &state.model,
+                        &process.definition,
+                        &GlobalSettings::default().generation,
+                    )?;
+                    Ok((
+                        count.multi_edge_candidate_cuts,
+                        count.process_compatible_cuts,
+                    ))
+                })
+                .collect()
+        };
+
+        for (first, second, loss) in [
+            (
+                LO,
+                NLO,
+                "2 of the 3 Cutkosky cuts through more than one edge of the new graph 'GL0'",
+            ),
+            (
+                NLO_REAL,
+                NLO,
+                "1 of the 3 Cutkosky cuts through more than one edge of the new graph 'GL0'",
+            ),
+            (
+                LO,
+                TWO_QUARKS,
+                "0 of the 1 Cutkosky cuts through more than one edge of the new graph 'GL1'",
+            ),
+        ] {
+            let mut state = new_state();
+            run(&mut state, &global, "first", first)?;
+            let before = state.process_list.processes[0].definition.clone();
+            let error = run(&mut state, &global, "second", second)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(loss), "{error}");
+            assert!(error.contains("--process-name"), "{error}");
+            assert!(error.contains("process 'a_ddx'"), "{error}");
+            let [process] = state.process_list.processes.as_slice() else {
+                panic!("expected one process");
+            };
+            assert_eq!(process.definition, before);
+            assert_eq!(process.collection.get_integrand_names(), ["first"]);
+        }
+
+        // The NLO request selects every cut of the LO graph. `force_cuts` narrows the
+        // selection later, on purpose, and is no reason to refuse.
+        let mut state = new_state();
+        run(&mut state, &global, "NLO", NLO)?;
+        global.generation.force_cuts = vec![vec!["no_such_edge".to_owned()]];
+        run(&mut state, &global, "LO", LO)?;
+        run(&mut state, &global, "again", NLO)?;
+        assert_eq!(cuts(&state, "NLO")?, [(3, 3), (4, 4)]);
+        assert_eq!(cuts(&state, "LO")?, [(1, 1)]);
+        assert_eq!(cuts(&state, "again")?, cuts(&state, "NLO")?);
+        // Cuts through one edge are never selected, so they are no loss.
+        let mut state = new_state();
+        run(&mut state, &global, "first", ONE_EDGE)?;
+        run(&mut state, &global, "again", ONE_EDGE)?;
+        assert_eq!(cuts(&state, "again")?, [(0, 0), (0, 0)]);
         Ok(())
     }
 

@@ -5710,7 +5710,7 @@
           }
         },
         "append": {
-          "description": "Append the generated process instead of replacing the current process selection.",
+          "description": "Add the graphs to the existing process of this name; for cross sections, the definition it was created with selects the Cutkosky cuts of all its graphs.",
           "type": "boolean"
         },
         "clear_existing_processes": {
