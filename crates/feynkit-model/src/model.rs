@@ -14,6 +14,7 @@ use symbolica::domains::rational::Rational;
 use symbolica::id::{Pattern, Replacement};
 use symbolica::parser::ParseSettings;
 use symbolica::printer::CanonicalOrderingSettings;
+use symbolica::state::State;
 use symbolica::{function, symbol, try_symbol};
 use symbolica_notation::MathMlSubset;
 
@@ -58,6 +59,20 @@ fn parse_expression(
             message,
         }
     })
+}
+
+/// The registered symbols that a name of a model can have in its expressions, each with whether it
+/// is called: `UFO::<name>`, the name itself if it has a namespace, and the built-in symbol of this
+/// name, such as `gamma`. Unlike with `symbol!`, no symbol is created.
+fn used_symbols(name: &str, called: bool) -> BTreeSet<(Symbol, bool)> {
+    let bare = name.strip_prefix("UFO::").unwrap_or(name);
+    let built_in = State::is_builtin(bare).then(|| format!("symbolica::{bare}"));
+    let own = name.contains("::").then(|| name.to_owned());
+    let names = [built_in, own, Some(format!("UFO::{name}"))];
+    (names.iter().flatten())
+        .filter_map(|it| Symbol::get_symbol(NamespacedSymbol::parse(it)))
+        .map(|symbol| (symbol, called))
+        .collect()
 }
 
 /// Export an expression in the UFO interchange syntax.
@@ -1745,8 +1760,9 @@ impl Model {
     /// Each parameter becomes an internal parameter defined as `0`, so it leaves
     /// the parameter card and takes part in the structural-zero analysis: masses
     /// fold into `ZERO` and drop out of propagators. Stored values of internal
-    /// parameters and couplings that depend on a zeroed parameter are cleared;
-    /// use [`Self::recompute_with`] to evaluate them again. The original model is
+    /// parameters and couplings that depend on a zeroed parameter, also through a
+    /// function or a form factor in their expressions, are cleared; use
+    /// [`Self::recompute_with`] to evaluate them again. The original model is
     /// left unchanged.
     pub fn with_zero_parameters(
         &self,
@@ -1762,54 +1778,87 @@ impl Model {
             return Ok(self.clone());
         }
 
-        let ufo_symbol = |name: &str| symbol!(&format!("UFO::{name}"));
         let mut definition = self.definition();
         let mut affected = BTreeSet::new();
         for id in to_zero {
             let parameter = &mut definition.parameters[id.index()];
             parameter.nature = ParameterNature::Internal;
             parameter.expression = Some("0".to_owned());
-            affected.insert(ufo_symbol(&parameter.name));
+            affected.extend(used_symbols(&parameter.name, false));
         }
 
-        // Dependencies may be declared in any order, so close over them first.
-        let expressions = self
-            .parameters
-            .iter()
-            .filter(|parameter| parameter.is_dependent())
-            .filter_map(|parameter| {
-                parameter
-                    .expression
-                    .as_ref()
-                    .map(|expression| (ufo_symbol(&parameter.name), expression))
+        // Dependencies may be declared in any order, so close over them first. A call depends on
+        // the body of the function too. A variable and a function can have the same name, so each
+        // name is kept with whether it is called, and `mass()` counts as both. In a body, an
+        // argument hides the variable of its name, unless this name is also called there.
+        let uses = |expression: &Atom| {
+            let mut uses = BTreeSet::new();
+            expression.visitor(&mut |atom| {
+                let called = matches!(atom, AtomView::Fun(_));
+                let arguments = matches!(atom, AtomView::Fun(call) if call.get_nargs() > 0);
+                if let Some(symbol) = atom.get_symbol() {
+                    uses.extend([(symbol, called), (symbol, arguments)]);
+                }
+                true
+            });
+            uses
+        };
+        let parameters = (self.parameters.iter())
+            .map(|parameter| {
+                let expression = parameter.expression.as_ref();
+                let expression = expression.filter(|_| parameter.is_dependent());
+                expression.map(uses).unwrap_or_default()
             })
-            .chain(
-                self.couplings
-                    .iter()
-                    .map(|coupling| (ufo_symbol(&coupling.name), &coupling.expression)),
-            )
             .collect::<Vec<_>>();
+        let couplings = (self.couplings.iter())
+            .map(|coupling| uses(&coupling.expression))
+            .collect::<Vec<_>>();
+        let define = |name: &str, called, uses: &BTreeSet<_>| {
+            let names = used_symbols(name, called).into_iter();
+            names.map(|it| (it, uses.clone())).collect::<Vec<_>>()
+        };
+        let names = (self.parameters.iter().map(|it| &it.name))
+            .chain(self.couplings.iter().map(|it| &it.name));
+        let mut definitions = (names.zip(parameters.iter().chain(&couplings)))
+            .flat_map(|(name, uses)| define(name, false, uses))
+            .collect::<Vec<_>>();
+        // A form factor without a namespace that is not called gives way to a parameter or a
+        // coupling of exactly its name. One with a namespace, and any call, always takes part.
+        for form_factor in &self.form_factors {
+            let uses = form_factor.value.as_ref().map(uses).unwrap_or_default();
+            let name = &form_factor.name;
+            if name.contains("::") || self.scalar_symbol(name).is_none() {
+                definitions.extend(define(name, false, &uses));
+            }
+            definitions.extend(define(name, true, &uses));
+        }
+        for function in &self.functions {
+            let mut uses = function.expression.as_ref().map(uses).unwrap_or_default();
+            for argument in &function.arguments {
+                if uses.is_disjoint(&used_symbols(argument, true)) {
+                    uses = &uses - &used_symbols(argument, false);
+                }
+            }
+            definitions.extend(define(&function.name, true, &uses));
+        }
         let mut changed = true;
         while changed {
             changed = false;
-            for (symbol, expression) in &expressions {
-                if !affected.contains(symbol)
-                    && expression
-                        .get_all_symbols(false)
-                        .iter()
-                        .any(|used| affected.contains(used))
-                {
-                    changed |= affected.insert(*symbol);
+            for (name, uses) in &definitions {
+                if !affected.contains(name) && !uses.is_disjoint(&affected) {
+                    changed |= affected.insert(*name);
                 }
             }
         }
-        for defined in &mut definition.parameters {
-            if affected.contains(&ufo_symbol(&defined.name)) {
+        // Look at each expression once more, not at the names: a parameter and a coupling can have
+        // the same name. What uses this name is cleared if one of the two is affected.
+        for (defined, uses) in definition.parameters.iter_mut().zip(&parameters) {
+            if !uses.is_disjoint(&affected) {
                 defined.value = None;
             }
         }
-        for defined in &mut definition.couplings {
-            if affected.contains(&ufo_symbol(&defined.name)) {
+        for (defined, uses) in definition.couplings.iter_mut().zip(&couplings) {
+            if !uses.is_disjoint(&affected) {
                 defined.value = None;
             }
         }
@@ -3806,6 +3855,287 @@ mod tests {
                 .with_massless_particles([model.particle_id("Z").unwrap()])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_zeroed_parameter_in_a_function_clears_the_values_that_call_it() {
+        use serde_json::{Value, json};
+
+        // The functions, the value of the form factor `F`, the expressions of `double_mass` and of
+        // the coupling, and which of these two depend on `mass`.
+        for (functions, form_factor, parameter, coupling, depends) in [
+            ("f(z) = mass*z", "1", "3", "f(7)", [false, true]),
+            ("f(z) = mass*z", "1", "f(3)", "7", [true, false]),
+            ("f(z) = mass*z", "1", "f(3)", "7*double_mass", [true, true]),
+            ("f(z) = double_mass*z", "1", "3*mass", "f(7)", [true, true]),
+            // A function in a function, in both orders of the file.
+            (
+                "f(z) = g(z)+1; g(z) = mass*z",
+                "1",
+                "3",
+                "f(7)",
+                [false, true],
+            ),
+            (
+                "g(z) = mass*z; f(z) = g(z)+1",
+                "1",
+                "3",
+                "f(7)",
+                [false, true],
+            ),
+            // In the argument of a call, also if the function has no body.
+            ("f(z) = z^2", "1", "3", "f(7*mass)", [false, true]),
+            ("f(z)", "1", "3", "f(7*mass)", [false, true]),
+            // A parameter as a call without arguments.
+            ("", "1", "3", "mass()", [false, true]),
+            ("f(z) = mass*z", "1", "3", "coeff(f(7))", [false, true]),
+            // An argument with the name of the parameter hides it, but only in its own function.
+            ("f(mass) = mass^2", "1", "3", "f(7)", [false, false]),
+            ("f(UFO::mass) = mass^2", "1", "3", "f(7)", [false, false]),
+            ("f(mass) = mass()^2", "1", "3", "f(7)", [false, true]),
+            (
+                "f(mass) = g(mass); g(z) = mass*z",
+                "1",
+                "3",
+                "f(7)",
+                [false, true],
+            ),
+            (
+                "f(g) = g(g); g(z) = mass*z",
+                "1",
+                "3",
+                "f(7)",
+                [false, true],
+            ),
+            // A function with the name of a parameter.
+            ("mass(z) = z^2", "1", "3", "mass(7)", [false, false]),
+            ("double_mass(z) = mass*z", "1", "3", "7", [false, false]),
+            (
+                "double_mass(z) = mass*z",
+                "1",
+                "3",
+                "double_mass(7)",
+                [false, true],
+            ),
+            // Form factors.
+            ("", "2*mass", "3", "7*F", [false, true]),
+            ("", "2*mass", "3", "7*F(2)", [false, true]),
+            ("f(z) = mass*z", "f(2)", "3", "7*F", [false, true]),
+            // A name with its namespace, and a built-in one.
+            ("UFO::f(z) = mass*z", "1", "3", "f(7)", [false, true]),
+            (
+                "gamma(z) = mass*z",
+                "1",
+                "3",
+                "gamma(double_mass)",
+                [false, true],
+            ),
+            (
+                "gamma(z) = mass*z",
+                "1",
+                "3",
+                "UFO::gamma(double_mass)",
+                [false, true],
+            ),
+            (
+                "UFO::gamma(z) = mass*z",
+                "1",
+                "3",
+                "gamma(double_mass)",
+                [false, true],
+            ),
+            ("other::f(z) = mass*z", "1", "3", "f(7)", [false, false]),
+            // A call takes part with the function and with the form factor of its name.
+            ("F(z) = mass*z", "1", "3", "F(7)", [false, true]),
+            ("F(z) = mass*z", "1", "3", "7*F", [false, false]),
+            (
+                "f(gamma) = UFO::gamma^2",
+                "1",
+                "3*mass",
+                "f(7)",
+                [true, false],
+            ),
+            (
+                "f(UFO::gamma) = gamma^2",
+                "1",
+                "3*mass",
+                "f(7)",
+                [true, false],
+            ),
+            // `gamma` is a parameter `double_mass`, and a built-in function.
+            ("", "1", "3*mass", "7*gamma", [true, true]),
+            ("", "1", "3*mass", "7*UFO::gamma", [true, true]),
+            // Nothing that is called has the parameter.
+            (
+                "f(z) = mass*z; h(z) = z^2",
+                "2*mass",
+                "3",
+                "h(7)",
+                [false, false],
+            ),
+            ("f(z)", "1", "3", "f(7)", [false, false]),
+        ] {
+            let function = |text: &str| {
+                let (head, body) = text
+                    .split_once(" = ")
+                    .map_or((text, None), |(head, body)| (head, Some(body)));
+                let (name, argument) = head.trim_end_matches(')').split_once('(').unwrap();
+                json!({"name": name, "arguments": [argument], "expression": body})
+            };
+            let case = format!("{functions}, F = {form_factor}, {parameter}, {coupling}");
+            let mut file: Value = serde_json::from_str(&model_json("GC1")).unwrap();
+            file["functions"] = (functions.split("; ").filter(|it| !it.is_empty()))
+                .map(function)
+                .collect();
+            file["form_factors"] = json!([{"name": "F", "type": "real", "value": form_factor}]);
+            file["parameters"][2]["expression"] = json!(parameter);
+            let mut gamma = file["parameters"][2].clone();
+            gamma["name"] = json!("gamma");
+            gamma["expression"] = json!("double_mass");
+            file["parameters"].as_array_mut().unwrap().push(gamma);
+            file["couplings"][0]["expression"] = json!(coupling);
+            let model = Model::from_json(&file.to_string()).unwrap();
+            let scalar = model.particle_id("s").unwrap();
+            let massless = model.with_massless_particles([scalar]).unwrap();
+            let values = [
+                massless.parameter("double_mass").unwrap().value,
+                massless.coupling("GC1").unwrap().value,
+            ];
+            let old = ComplexValue::new(2.0, 0.0);
+            assert_eq!(values, depends.map(|it| (!it).then_some(old)), "{case}");
+        }
+
+        // An external parameter needs its value, also if a function with its name depends on `mass`.
+        let mut file: Value = serde_json::from_str(&model_json("GC1")).unwrap();
+        let mut external = file["parameters"][1].clone();
+        external["name"] = json!("g");
+        external["nature"] = json!("external");
+        external["value"] = json!([1.25, 0.0]);
+        external["expression"] = Value::Null;
+        file["parameters"].as_array_mut().unwrap().push(external);
+        file["functions"] = json!([{"name": "g", "arguments": ["z"], "expression": "mass*z"}]);
+        let model = Model::from_json(&file.to_string()).unwrap();
+        let scalar = model.particle_id("s").unwrap();
+        let massless = model.with_massless_particles([scalar]).unwrap();
+        let value = Some(ComplexValue::new(1.25, 0.0));
+        assert_eq!(massless.parameter("g").unwrap().value, value);
+
+        // The zeroed parameter itself has a built-in name, or a namespace.
+        for name in ["gamma", "pi", "euler_gamma", "other::g"] {
+            file["parameters"][3]["name"] = json!(name);
+            for coupling in [format!("7*{name}"), format!("7*UFO::{name}")] {
+                file["couplings"][0]["expression"] = json!(coupling);
+                let model = Model::from_json(&file.to_string()).unwrap();
+                let parameter = model.parameter_id(name).unwrap();
+                let zeroed = model.with_zero_parameters([parameter]).unwrap();
+                assert_eq!(zeroed.coupling("GC1").unwrap().value, None, "{coupling}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_zeroed_parameter_clears_no_value_through_another_thing_of_the_same_name() {
+        use serde_json::{Value, json};
+
+        let mut file: Value = serde_json::from_str(&model_json("GC1")).unwrap();
+        for (name, nature) in [
+            ("external", "external"),
+            ("constant", "internal"),
+            ("UFO::p", "external"),
+            ("symbolica::gamma", "external"),
+        ] {
+            let mut parameter = file["parameters"][1].clone();
+            parameter["name"] = json!(name);
+            parameter["nature"] = json!(nature);
+            parameter["value"] = json!([1.25, 0.0]);
+            file["parameters"].as_array_mut().unwrap().push(parameter);
+        }
+        file["parameters"][2]["expression"] = json!("3");
+        file["functions"] = json!([
+            {"name": "f", "arguments": ["z"], "expression": "z^2"},
+            {"name": "g", "arguments": ["z"], "expression": null}
+        ]);
+        let values = |file: &Value| {
+            let model = Model::from_json(&file.to_string()).unwrap();
+            let scalar = model.particle_id("s").unwrap();
+            let massless = model.with_massless_particles([scalar]).unwrap();
+            let parameters = ["external", "constant", "double_mass"]
+                .map(|name| massless.parameter(name).unwrap().value.map(|it| it.re));
+            (parameters, massless.couplings()[0].value.map(|it| it.re))
+        };
+        let kept = [Some(1.25), Some(1.25), Some(2.0)];
+
+        // The name of a form factor `2*mass`, the expression of the coupling and its value.
+        for (name, coupling, value) in [
+            ("external", "7", Some(2.0)),
+            ("external", "7*external", Some(2.0)),
+            ("external", "7*external(2)", None),
+            ("constant", "7", Some(2.0)),
+            ("constant", "7*constant", Some(2.0)),
+            ("double_mass", "7", Some(2.0)),
+            ("double_mass", "7*double_mass", Some(2.0)),
+            ("GC1", "7", Some(2.0)),
+            ("f", "f(7)", None),
+            ("f", "f(7,2)", None),
+            ("f", "7*f", None),
+            ("gamma", "7*UFO::gamma", None),
+            ("gamma", "7*UFO::gamma(2)", None),
+            ("UFO::gamma", "7*gamma", None),
+            ("other::gamma", "7*gamma", Some(2.0)),
+            ("pi", "7*pi", None),
+            // `p` and `gamma` are not only the parameters `UFO::p` and `symbolica::gamma`.
+            ("p", "7*p", None),
+            ("UFO::p", "7*p", None),
+            ("gamma", "7*gamma", None),
+            // The function `g` has no body.
+            ("g", "g(7)", None),
+        ] {
+            let mut file = file.clone();
+            file["form_factors"] = json!([{"name": name, "type": "real", "value": "2*mass"}]);
+            file["couplings"][0]["expression"] = json!(coupling);
+            assert_eq!(values(&file), (kept, value), "{name}, {coupling}");
+        }
+
+        // A second coupling uses the first one, not the form factor of its name.
+        let mut second = file.clone();
+        second["form_factors"] = json!([{"name": "GC1", "type": "real", "value": "2*mass"}]);
+        second["couplings"][0]["expression"] = json!("7");
+        let mut coupling = second["couplings"][0].clone();
+        coupling["name"] = json!("GC2");
+        coupling["expression"] = json!("3*GC1");
+        second["couplings"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, coupling);
+        assert_eq!(values(&second), (kept, Some(2.0)));
+
+        // Two form factors with one symbol, in both orders.
+        for names in [["UFO::F", "F"], ["F", "UFO::F"]] {
+            let mut file = file.clone();
+            file["form_factors"] = json!([
+                {"name": names[0], "type": "real", "value": "3"},
+                {"name": names[1], "type": "real", "value": "2*mass"}
+            ]);
+            file["couplings"][0]["expression"] = json!("7*F");
+            assert_eq!(values(&file), (kept, None), "{names:?}");
+        }
+
+        // A coupling with the name of a parameter: the expression of `double_mass`, and the name
+        // and the expression of the coupling.
+        for (parameter, name, coupling, double_mass, value) in [
+            ("3", "external", "2*mass", Some(2.0), None),
+            ("3", "constant", "2*mass", Some(2.0), None),
+            ("3", "double_mass", "2*mass", Some(2.0), None),
+            ("2*mass", "double_mass", "7", None, Some(2.0)),
+        ] {
+            let mut file = file.clone();
+            file["parameters"][2]["expression"] = json!(parameter);
+            file["couplings"][0]["name"] = json!(name);
+            file["couplings"][0]["expression"] = json!(coupling);
+            file["vertex_rules"][0]["couplings"] = json!([[name]]);
+            let kept = [Some(1.25), Some(1.25), double_mass];
+            assert_eq!(values(&file), (kept, value), "{name} = {coupling}");
+        }
     }
 
     #[test]

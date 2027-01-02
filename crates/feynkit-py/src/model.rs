@@ -4376,6 +4376,8 @@ else:
             locals.set_item("MODEL_JSON", MODEL_JSON).unwrap();
             let code = CString::new(
                 r#"
+import json
+
 model = fk.Model.from_json(MODEL_JSON)
 
 try:
@@ -4553,6 +4555,21 @@ except TypeError:
 else:
     raise AssertionError("the evaluator must return EvaluatedValues")
 assert model.to_json(pretty=False) == before
+
+through_function = json.loads(before)
+through_function["functions"].append(
+    {"name": "scaled", "arguments": ["x"], "expression": "mass*x"}
+)
+through_function["couplings"][0]["expression"] = "scaled(2)"
+through_function = fk.Model.from_json(json.dumps(through_function))
+assert through_function.coupling("GC1").value == 2.0 + 0.0j
+cleared = through_function.with_massless(["s"]).coupling("GC1")
+try:
+    cleared.value
+except fk.model.ModelError:
+    pass
+else:
+    raise AssertionError("a value with a zeroed mass in a function must be cleared")
 
 sm = fk.Model.standard_model()
 massless = sm.with_massless(["t", 5, sm.particle("ta-")])
