@@ -1,0 +1,25 @@
+{
+  "description": "Typst sources of half-edge tensor indices, byte for byte as feynkit-graph prints them natively and as physics-edge-style.typ derives them. Each index lists its labels in the styles below and its slot with dimensions, in which # stands for the label.",
+  "styles": ["alphabet", "graph", "raw"],
+  "indices": [
+    {"hedge": 0, "kind": "lorentz", "ordinal": null, "labels": ["italic(μ)", "italic(μ)_(0)", "⁰.¹"], "dimensions": "class(\"normal\",\"mink\"_(4))^(#)"},
+    {"hedge": 7, "kind": "lorentz", "ordinal": null, "labels": ["italic(ω)", "italic(μ)_(7)", "⁷.¹"], "dimensions": "class(\"normal\",\"mink\"_(4))^(#)"},
+    {"hedge": 8, "kind": "lorentz", "ordinal": null, "labels": ["italic(μ)_(1)", "italic(μ)_(8)", "⁸.¹"], "dimensions": "class(\"normal\",\"mink\"_(4))^(#)"},
+    {"hedge": 30, "kind": "lorentz", "ordinal": null, "labels": ["italic(κ)_(\"14\")", "italic(μ)_(\"30\")", "³⁰.¹"], "dimensions": "class(\"normal\",\"mink\"_(4))^(#)"},
+    {"hedge": 7, "kind": "lorentz", "ordinal": 2, "labels": ["italic(κ)_(\"182\")", "italic(μ)_(upright(\"7.2\"))", "⁷.²"], "dimensions": "class(\"normal\",\"mink\"_(4))^(#)"},
+    {"hedge": 4, "kind": "adjoint", "ordinal": null, "labels": ["e", "a_(4)", "⁴.¹"], "dimensions": "class(\"normal\",\"coad\"_(8))^(#)"},
+    {"hedge": 6, "kind": "bispinor", "ordinal": null, "labels": ["a_(1)", "a_(6)", "⁶.¹"], "dimensions": "class(\"normal\",\"bis\"_(4))_(#)"},
+    {"hedge": 0, "kind": "fundamental", "ordinal": null, "labels": ["i", "i_(0)", "⁰.¹"], "dimensions": "class(\"normal\",\"cof\"_(3))^(#)"},
+    {"hedge": 9, "kind": "antifundamental", "ordinal": null, "labels": ["n_(1)", "i_(9)", "⁹.¹"], "dimensions": "class(\"normal\",\"cof\"_(3)^(\"*\"))_(#)"},
+    {"hedge": 12, "kind": "sextet", "ordinal": null, "labels": ["M_(3)", "I_(\"12\")", "¹².¹"], "dimensions": "class(\"normal\",\"cos\"_(6))^(#)"},
+    {"hedge": 13, "kind": "antisextet", "ordinal": null, "labels": ["J_(4)", "I_(\"13\")", "¹³.¹"], "dimensions": "class(\"normal\",\"cos\"_(6)^(\"*\"))_(#)"},
+    {"hedge": 10600000, "kind": "lorentz", "ordinal": 2, "labels": ["italic(τ)_(\"175562615937529\")", "italic(μ)_(upright(\"10600000.2\"))", "¹⁰⁶⁰⁰⁰⁰⁰.²"], "dimensions": "class(\"normal\",\"mink\"_(4))^(#)"},
+    {"hedge": 11000000, "kind": "lorentz", "ordinal": 2, "labels": ["italic(τ)_(\"271938314652144\")", "italic(μ)_(upright(\"11000000.2\"))", "¹¹⁰⁰⁰⁰⁰⁰.²"], "dimensions": "class(\"normal\",\"mink\"_(4))^(#)"},
+    {"hedge": 1000000000, "kind": "lorentz", "ordinal": 2, "labels": ["italic(λ)_(\"218773343580131\")", "italic(μ)_(upright(\"1000000000.2\"))", "¹⁰⁰⁰⁰⁰⁰⁰⁰⁰.²"], "dimensions": "class(\"normal\",\"mink\"_(4))^(#)"},
+    {"hedge": 281474976710663, "kind": "lorentz", "ordinal": null, "labels": ["italic(σ)_(\"175921860444160\")", "italic(μ)_(\"281474976710663\")", "²⁸¹⁴⁷⁴⁹⁷⁶⁷¹⁰⁶⁶³.¹"], "dimensions": "class(\"normal\",\"mink\"_(4))^(#)"},
+    {"hedge": 281474976710664, "kind": "lorentz", "ordinal": null, "labels": ["italic(ρ)_(\"226138947083807\")", "italic(μ)_(\"281474976710664\")", "²⁸¹⁴⁷⁴⁹⁷⁶⁷¹⁰⁶⁶⁴.¹"], "dimensions": "class(\"normal\",\"mink\"_(4))^(#)"},
+    {"hedge": 9223372036854775807, "kind": "lorentz", "ordinal": null, "labels": ["italic(μ)_(\"284278321122526\")", "italic(μ)_(\"9223372036854775807\")", "⁹²²³³⁷²⁰³⁶⁸⁵⁴⁷⁷⁵⁸⁰⁷.¹"], "dimensions": "class(\"normal\",\"mink\"_(4))^(#)"},
+    {"hedge": 9223372036854775807, "kind": "lorentz", "ordinal": 2, "labels": ["italic(σ)_(\"284278320781323\")", "italic(μ)_(upright(\"9223372036854775807.2\"))", "⁹²²³³⁷²⁰³⁶⁸⁵⁴⁷⁷⁵⁸⁰⁷.²"], "dimensions": "class(\"normal\",\"mink\"_(4))^(#)"},
+    {"hedge": 1, "kind": "lorentz", "ordinal": 9223372036854775807, "labels": ["italic(λ)_(\"265176694425106\")", "italic(μ)_(upright(\"1.9223372036854775807\"))", "¹.⁹²²³³⁷²⁰³⁶⁸⁵⁴⁷⁷⁵⁸⁰⁷"], "dimensions": "class(\"normal\",\"mink\"_(4))^(#)"}
+  ]
+}

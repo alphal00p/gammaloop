@@ -5,6 +5,10 @@
   const POLE = { height: 4, reach: 2.4, width: 1.2, badge: 7 };
   // Points per drawing unit, in which Rust records nominal gaps.
   const UNIT = 13.5;
+  // Rust's half-edge labels and the leaders tying each to its half-edge.
+  const HALF_EDGE_MARKS = ".linnet-half-edge-leader, .linnet-half-edge-label";
+  // The transparent inspector targets over those labels, never exported.
+  const HALF_EDGE_TARGETS = "[data-linnet-half-edge-target]";
   // Presentation inlined into exported SVGs, which leave the notebook stylesheet.
   const EXPORTED = [
     "fill",
@@ -345,7 +349,10 @@
     function mountGraph(st) {
       if (st.svg) return;
       const svg = native.cloneNode(true);
-      svg.querySelectorAll("script").forEach((el) => el.remove());
+      // The targets' inspection details may live in the SVG's compact table.
+      svg
+        .querySelectorAll("script:not([data-linnet-details])")
+        .forEach((el) => el.remove());
       scopeIds(svg, instance);
       const labels = root
         .querySelector("[data-drawing]")
@@ -357,9 +364,18 @@
         ]),
       );
       // The explorer paints only energy annotations, cloned from the geometry
-      // bank. Particle drawings, labels and inspector targets are not mounted.
+      // bank, and keeps Rust's half-edge labels with their leaders and
+      // inspector targets. Particle drawings, other labels and other targets
+      // are not mounted.
       for (const child of [...svg.children])
-        if (!["style", "defs"].includes(child.localName)) child.remove();
+        if (
+          !["style", "defs", "script"].includes(child.localName) &&
+          !child.matches(`${HALF_EDGE_MARKS}, ${HALF_EDGE_TARGETS}`)
+        )
+          child.remove();
+      svg
+        .querySelectorAll(HALF_EDGE_TARGETS)
+        .forEach((target) => inspectLabelledEdge(st, target));
       svg.classList.add("lp-graph");
       svg.dataset.linnetViewportHeight = "180";
       svg.setAttribute("role", "group");
@@ -375,6 +391,25 @@
       if (svg.linnetSelection === undefined)
         document.dispatchEvent(new Event("linnet:activate"));
     }
+    // Choosing a half-edge label inspects its edge, as choosing the curve does,
+    // instead of selecting the half-edge for actions the explorer lacks.
+    function inspectLabelledEdge(st, target) {
+      const { edge } = detail(target);
+      // Choosing it never pins its card, which therefore shows all details at once.
+      target.dataset.linnetHoverOnly = "";
+      const choose = (event) => {
+        if (event.type === "keydown" && !["Enter", " "].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const index = selected(st).g.edges.indexOf(edge);
+        if (index < 0) return;
+        selectGraphEdge(st, index);
+        // Rendering detaches the graph, which blurs the label and closes its popup.
+        target.focus({ preventScroll: true });
+      };
+      target.addEventListener("click", choose);
+      target.addEventListener("keydown", choose);
+    }
     function scopeIds(svg, prefix) {
       const ids = new Map();
       svg.querySelectorAll("[id]").forEach((el) => {
@@ -386,8 +421,9 @@
           let value = attr.value;
           if (value.startsWith("#") && ids.has(value.slice(1)))
             value = "#" + ids.get(value.slice(1));
-          value = value.replace(/url\(#([^)]+)\)/g, (match, id) =>
-            ids.has(id) ? `url(#${ids.get(id)})` : match,
+          value = value.replace(
+            /url\(\s*(["']?)#([^)"'\s]+)\1\s*\)/g,
+            (match, quote, id) => (ids.has(id) ? `url(${quote}#${ids.get(id)}${quote})` : match),
           );
           if (value !== attr.value)
             el.setAttributeNS(attr.namespaceURI, attr.name, value);
@@ -495,9 +531,18 @@
       previous?.querySelectorAll("foreignObject").forEach((page) => {
         labelObserver.unobserve(page.firstElementChild);
       });
-      previous?.remove();
       const viewport = svg.querySelector(".linnet-viewport");
+      const leaders = [...viewport.querySelectorAll(".linnet-half-edge-leader")];
+      previous?.remove();
       const layer = make("g", { "data-ltd-drawing": "" }, viewport);
+      // Half-edge labels, each followed by its inspector target, stay above the
+      // residue's drawing. They keep their place, so hover and focus survive a
+      // redraw. Leaders sit between edges and momentum arrows/nodes inside the
+      // drawing layer.
+      viewport.insertBefore(
+        layer,
+        viewport.querySelector(":scope > .linnet-half-edge-label"),
+      );
       // The partition is the bank's vector outline: no masks, no shading.
       const contour = contours.get(key);
       if (contour)
@@ -516,8 +561,10 @@
         );
       make("g", { "data-cycle-layer": "", "pointer-events": "none" }, layer);
       const paths = make("g", { "data-ltd-edges": "" }, layer),
+        leaderLayer = make("g", { "data-ltd-leaders": "" }, layer),
         nodes = make("g", {}, layer),
         marks = make("g", {}, layer);
+      leaderLayer.append(...leaders);
       make("g", { "data-cycle-arrows": "", "pointer-events": "none" }, layer);
       for (const [e] of halves) {
         const index = g.edges.indexOf(e),
@@ -794,14 +841,19 @@
         );
       }
     }
-    // Exports copy the displayed drawing with its computed presentation
-    // inlined, over the current paper color, framed like the native SVG.
+    // Exports copy the displayed drawing, which holds Rust's half-edge leaders,
+    // and the half-edge labels above it, with their computed presentation
+    // inlined and the definitions they reference, over the current paper color,
+    // framed like the native SVG.
     function exportedSvg(st) {
       const content = st.svg?.querySelector("[data-ltd-drawing]");
       if (!content) return null;
-      const copy = content.cloneNode(true),
-        originals = [content, ...content.querySelectorAll("*")],
-        copies = [copy, ...copy.querySelectorAll("*")],
+      const painted = [...content.parentNode.children].filter(
+          (el) => el === content || el.matches(HALF_EDGE_MARKS),
+        ),
+        copied = painted.map((el) => el.cloneNode(true)),
+        originals = painted.flatMap((el) => [el, ...el.querySelectorAll("*")]),
+        copies = copied.flatMap((el) => [el, ...el.querySelectorAll("*")]),
         dropped = [];
       originals.forEach((original, index) => {
         const target = copies[index];
@@ -827,6 +879,7 @@
           target.removeAttribute(name);
       });
       dropped.forEach((el) => el.remove());
+      const defs = exportedDefs(st.svg, copied);
       const probe = make("rect", { style: "fill:var(--lp-bg)" }, st.svg);
       const paper = getComputedStyle(probe).fill;
       probe.remove();
@@ -840,9 +893,39 @@
         height,
       }))
         svg.setAttribute(name, value);
+      if (defs) svg.append(defs);
       make("rect", { x, y, width, height, fill: paper }, svg);
-      svg.append(copy);
+      svg.append(...copied);
       return new XMLSerializer().serializeToString(svg);
+    }
+    // Copies of the definitions, such as label glyphs, that `roots` reference
+    // by `#id` or `url(#id)`, including those referenced by the copies.
+    function exportedDefs(svg, roots) {
+      const definitions = new Map(
+          [...svg.querySelectorAll("defs [id]")].map((el) => [el.id, el]),
+        ),
+        defs = document.createElementNS(ns, "defs"),
+        seen = new Set(),
+        pending = [...roots];
+      while (pending.length) {
+        const root = pending.pop();
+        for (const el of [root, ...root.querySelectorAll("*")])
+          for (const { value } of el.attributes) {
+            const ids = value.startsWith("#")
+              ? [value.slice(1)]
+              : [...value.matchAll(/url\(\s*(["']?)#([^)"'\s]+)\1\s*\)/g)].map(
+                  (match) => match[2],
+                );
+            for (const id of ids) {
+              if (seen.has(id) || !definitions.has(id)) continue;
+              seen.add(id);
+              const copy = definitions.get(id).cloneNode(true);
+              defs.append(copy);
+              pending.push(copy);
+            }
+          }
+      }
+      return defs.childElementCount ? defs : null;
     }
     function status(text, error = false) {
       const node = st.el.querySelector(".hs-status");

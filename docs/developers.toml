@@ -153,7 +153,11 @@ anchor = "fn load_selected_at_revision("
 # retires the `idenso::cooked_dimension_v1_*` encodings and persists native composite and slice
 # slot dimensions; version 33 keeps version 32's `integrand/format.toml` LU threshold helper
 # layout tag, and architecture-current documents rejecting states through version 32.
-digest = "c3b004597991c70d7e02fe82077579fc4e8db2c6"
+# Reviewed 2026-12-31 (pending owner confirmation): bumped state manifest version to 34 because
+# amplitude threshold overlap groups no longer persist evaluators of their multichannel weights;
+# version 34 keeps version 32's `integrand/format.toml` LU threshold helper layout tag, and
+# architecture-current documents rejecting states through version 33. Load order is unchanged.
+digest = "366caaf912597a436051cfb369db4e6adf76fd0f"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -749,7 +753,11 @@ anchor = "pub struct Model {"
 # Rebased 2026-12-29 (pending owner confirmation): reconciled with main through #430;
 # Particle::symbolic_parameter (masses and #426 widths) reads the cached parameter_symbol;
 # model ownership, serialization and fingerprints are unchanged.
-digest = "9dd7b69709608ffa4d4f0f4d93d587168dd1b9b2"
+# Reviewed 2026-12-30 (pending owner confirmation): the private half_edge_index
+# module adds HalfEdgeIndexKind, HalfEdgeIndexSlot and Particle::half_edge_tensor_indices, and
+# generate_edge_typst_dict also writes the UFO spin and color codes. The architecture records
+# the half-edge label modes; model ownership, serialization and fingerprints are unchanged.
+digest = "29ec42dfcb9ec1df028e94bf3732f6846e86969d"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -919,7 +927,16 @@ anchor = "pub struct FeynmanDiagram {"
 # No-impact attestation 2026-12-31 (pending owner confirmation): global initialization also
 # registers `symbols::hat_dimension`, so parsing its name first cannot claim it with other
 # attributes. Graph ownership, serialization and fingerprints are unchanged.
-digest = "12f37a87e2348a4d0a654cc5b89257066f21fff7"
+# Reviewed 2026-12-30 (pending owner confirmation): the private half_edge_labels
+# module prints tensor index labels through idenso::display, the svg feature re-exports
+# paint_theme, themed_svg and with_svg_style, and DiagramError gains IndexLabel and
+# TensorDisplay, which keep the MathML export and display settings errors typed. The
+# architecture records the label modes; diagram ownership, serialization, routing and
+# numerator provenance are unchanged.
+# Rebased 2026-12-31 (pending owner confirmation): the scope combines the split-index checks of
+# #498 and the hat_dimension registration of #495 with the half-edge label exports; their
+# contracts are unchanged.
+digest = "c4b870aad00a50e873e0066de53cf305f8e10808"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -1556,7 +1573,12 @@ anchor = "pub trait IndexTooling {"
 # module path; IndexTooling is unchanged.
 # No-impact attestation 2026-12-29: a test drops the retired representation-dimension cooking
 # selector; IndexTooling ownership and API are unchanged.
-digest = "b5cfd19b256f548b3fe082c8a6aae1c93a95f40f"
+# Reviewed 2026-12-30 (pending owner confirmation): adds the public display module, moved
+# from spynso3, for tensor display settings, index aliases and notation. It only prints
+# expressions; IndexTooling, tensor syntax and rewrites are unchanged.
+# Rebased 2026-12-31 (pending owner confirmation): the scope combines the test change of #498
+# with the display module; both reviews still hold.
+digest = "b3c4e8b8e0bdffa0e16984f464cce46232dfb133"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -1755,7 +1777,12 @@ anchor = "pub trait IndexTooling {"
 # module path; IndexTooling is unchanged.
 # No-impact attestation 2026-12-29: a test drops the retired representation-dimension cooking
 # selector; IndexTooling ownership and API are unchanged.
-digest = "b5cfd19b256f548b3fe082c8a6aae1c93a95f40f"
+# Reviewed 2026-12-30 (pending owner confirmation): adds the public display module, moved
+# from spynso3, for tensor display settings, index aliases and notation. The Idenso note
+# describes its ownership; IndexTooling is unchanged.
+# Rebased 2026-12-31 (pending owner confirmation): the scope combines the test change of #498
+# with the display module; both reviews still hold.
+digest = "b3c4e8b8e0bdffa0e16984f464cce46232dfb133"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -3249,7 +3276,11 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # roots add crates/feynkit-graph/tests/fixtures, whose standard-model DOT a compact-writer unit
 # test embeds; production and runtime source-tier ownership and producer boundaries are
 # unchanged.
-digest = "86488c6c3a083e782359fc3579e7fa8df8ba9733"
+# Reviewed 2026-12-30 (pending owner confirmation): feynkit-graph's compile-time test
+# roots add Clinnet's half-edge-index-sources.json, which its unit tests embed to check the
+# index sources shared with the Typst templates; source-tier ownership and producer/runtime
+# boundaries are unchanged.
+digest = "bbdbf1c915924c7faabc8f54e76f0aa38db86315"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

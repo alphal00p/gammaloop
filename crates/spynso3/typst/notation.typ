@@ -361,6 +361,18 @@
 #let _slot-index(slot, ctx, settings) = {
   let index = _natural-index(slot.index)
   if index != none {
+    for alias in settings.at("index-aliases", default: ()) {
+      if (
+        alias.at(0) == slot.identity
+          and alias.at(1) == index
+          and alias.at(2) == none
+      ) {
+        let label = alias.at(3)
+        if type(label) == content { return label }
+        let display = _palette-index(slot.palette, label)
+        if display != none { return display }
+      }
+    }
     let display = _palette-index(slot.palette, index)
     if display != none { return display }
   }

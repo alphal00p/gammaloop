@@ -1,8 +1,9 @@
 #set page(width: auto, height: auto, margin: 0pt)
 
 #import "crates/linnest/typst/src/curve.typ" as curve
-#import "crates/linnest/typst/src/lib.typ": draw, graph
+#import "crates/linnest/typst/src/lib.typ": draw, graph, layout
 #import "crates/linnest/typst/src/impl/draw.typ" as drawing
+#import "crates/linnest/typst/src/render/layout.typ" as renderer
 #import "@preview/cetz:0.5.1" as cetz
 #import "map-style.typ" as feynman
 #import "annotation-placement-behavior.typ": attachment-distance, edge-intersection
@@ -33,8 +34,10 @@
     }
     groups.push(records)
   }
+  // Consecutive `(left, right)` batches alternate sides, for the base
+  // candidates and then each gap tier, as `label_placement.rs` unpacks them.
   let records = if packet.interleave {
-    groups.first().zip(groups.last()).flatten()
+    range(0, groups.len(), step: 2).map(i => groups.at(i).zip(groups.at(i + 1)).flatten()).flatten()
   } else { groups.flatten() }
   placement + (candidates: records, inspected-candidates: records, packed-candidates: packet)
 }
@@ -750,6 +753,41 @@
                 }
               }
             }
+          }
+        }
+      }
+
+      // A box trailing `along` its carrier is painted where it collides: its
+      // content, drawn at `position` under the transform, lands at the moved
+      // box's center, while its leader still starts at the frame point.
+      for transform in (
+        cetz.matrix.transform-translate(3, -2, 1),
+        cetz.matrix.mul-mat(cetz.matrix.transform-rotate-z(37deg), cetz.matrix.transform-shear-x(0.6)),
+      ) {
+        let transform = transform.map(row => row.map(float))
+        let origin = cetz.matrix.mul4x4-vec3(transform, (0.0, 0.0, 0.0)).map(float)
+        let corners = ((-1.0, 0.5), (1.0, 0.5), (-1.0, -0.5), (1.0, -0.5)).map(point =>
+          cetz.vector.sub(cetz.matrix.mul4x4-vec3(transform, (..point, 0.0)), origin).map(float))
+        let spec = (
+          frames: candidate-frames.slice(0, 2), positions: (0.4, 1.2),
+          transform: transform, origin: origin, corners: corners,
+          total: 3.0, preferred: 1.5, accuracy: 0.005,
+          side: 1.0, preferred-side: 1.0, path-index: 0, path-shift: 0.0,
+          gap: 0.2, clear-box: true, fixed: false,
+        )
+        let still = cbor(drawing._plugin.label_candidates(cbor.encode(spec + (along: 0.0))))
+        for along in (1.0, -1.0) {
+          let trailing = cbor(drawing._plugin.label_candidates(cbor.encode(spec + (along: along))))
+          for (index, candidate) in trailing.enumerate() {
+            let (x, y, ..) = cetz.matrix.mul4x4-vec3(transform, (..candidate.position, 0.0))
+            let box = candidate.bounds
+            let center = ((box.left + box.right) / 2, (box.bottom + box.top) / 2)
+            assert(
+              calc.abs(x - center.at(0)) < 1e-9 and calc.abs(y - center.at(1)) < 1e-9,
+              message: "trailing label content " + repr((along, index, (x, y), center)),
+            )
+            assert.eq(candidate.anchor, still.at(index).anchor)
+            assert.ne(candidate.position, still.at(index).position)
           }
         }
       }
@@ -1556,6 +1594,22 @@
     cetz.draw.get-ctx(ctx => {
       let native = ctx + (length: 2.6mm)
       momentum-label-checks(native, check: true)
+      // Inspection unpacks every batch of a tiered carrier packet, in the
+      // native side-alternating order of each base and tier pair.
+      let tiered = inspect-layer-label-element(
+        native, curve.line((0, 0), (8, 0)),
+        (label: [x], label-gap: 0.2, label-gap-tiers: drawing._carrier-label-gap-tiers),
+        none, (eid: 0), placement: true,
+      )
+      let tier-packet = tiered.packed-candidates
+      assert(tier-packet.interleave and tier-packet.batches.len() == 4,
+        message: "a tiered carrier packs side pairs for its base and tiers: " + repr(tier-packet.batches.map(b => b.positions.len())))
+      assert.eq(tiered.candidates.len(), tier-packet.count, message: "inspection keeps every tiered candidate")
+      assert.eq(tiered.candidates.len(), tier-packet.batches.map(batch => batch.positions.len()).sum())
+      for (index, candidate) in tiered.candidates.enumerate() {
+        let side = tier-packet.batches.at(calc.rem(index, 2)).side
+        assert.eq(candidate.side, side, message: "tiered candidates alternate sides")
+      }
       // Momentum arrows and labels use one collision choice, retaining their
       // independent manual shifts as a fixed relative arc-length displacement.
       for carrier in (curve.line((0, 0), (8, 0)), path) {
@@ -2049,6 +2103,234 @@
           }),
         )
       }
+    }
+  }
+  // A dangling leg that `overlays.to-annulus` glued to the annulus seam, by its
+  // edge or data `annulus-seam` tag, ends on the seam ray rather than at a free
+  // tip: its label follows the carrier beside the leg, as a paired edge's does,
+  // instead of sitting past the endpoint on the seam.
+  for tagged in (false, true) {
+    draw(graph.build({
+      graph.node(<blob>, pos: graph.pos(x: 0, y: 0))
+      graph.edge(<leg>, graph.source(<blob>), pos: graph.pos(x: 4, y: 0), annulus-seam: tagged)
+    }), unit: 10pt, node-label: none,
+      edge-label: box(width: 15pt, height: 7pt, fill: red),
+      edge-label-style: (name: "seam-label"),
+      draw-after: (g, bounds) => cetz.draw.get-ctx(ctx => {
+        let (x, y, _) = (ctx.nodes.at("seam-label").anchors)("center")
+        if tagged {
+          assert(x > 0.75 and x < 3.25 and calc.abs(y) >= 0.35, message: "seam legs label their carrier: " + repr((x, y)))
+        } else {
+          assert(x - 0.75 > 4 - 1e-6 and calc.abs(y) < 1e-6, message: "free legs label past their tip: " + repr((x, y)))
+        }
+        ()
+      }),
+    )
+  }
+  // An explicit label gap keeps a seam leg's label beside its carrier, at
+  // least that gap clear of it, rather than restoring tip placement.
+  draw(graph.build({
+    graph.node(<blob>, pos: graph.pos(x: 0, y: 0))
+    graph.edge(<leg>, graph.source(<blob>), pos: graph.pos(x: 4, y: 0),
+      statements: ("layout-label-gap": "0.7"), annulus-seam: true)
+  }), unit: 10pt, node-label: none,
+    edge-label: box(width: 15pt, height: 7pt, fill: red),
+    edge-label-style: (name: "gapped-seam-label"),
+    draw-after: (g, bounds) => cetz.draw.get-ctx(ctx => {
+      let (x, y, _) = (ctx.nodes.at("gapped-seam-label").anchors)("center")
+      assert(x > 0.75 and x < 3.25 and calc.abs(y) >= 0.35 + 0.7 - 1e-6,
+        message: "gapped seam legs label their carrier: " + repr((x, y)))
+      ()
+    }),
+  )
+  // Label positions computed by layout are not authored. An unpositioned label
+  // on a seam leg still follows its carrier rather than the tip position the
+  // layout chose past the seam.
+  for label-layout in ("dangling-tangent", "fixed-gap") {
+    let laid = layout(graph.build({
+      graph.node(<blob>, pos: graph.pos(x: 0, y: 0))
+      graph.edge(<leg>, graph.source(<blob>), pos: graph.pos(x: 4, y: 0), annulus-seam: true)
+    }), label-layout: label-layout)
+    let record = graph.edges(laid).first()
+    assert(record.label-pos.x > 4 and record.label-pos-set == false,
+      message: "layout places seam leg labels past the tip: " + repr(record))
+    draw(laid, unit: 10pt, node-label: none,
+      edge-label: box(width: 15pt, height: 7pt, fill: red),
+      edge-label-style: (name: "laid-seam-label"),
+      draw-after: (g, bounds) => cetz.draw.get-ctx(ctx => {
+        let (x, y, _) = (ctx.nodes.at("laid-seam-label").anchors)("center")
+        assert(x > 0.75 and x < 3.25 and calc.abs(y) >= 0.35 - 1e-6,
+          message: label-layout + " seam legs still label their carrier: " + repr((x, y)))
+        ()
+      }),
+    )
+  }
+  // A fixed-gap paired edge keeps its automatic clearance after layout, also
+  // through DOT: its label box clears the carrier by the default `label-gap`,
+  // which exceeds this small layout gap, rather than sitting on the layout's
+  // anchor point.
+  let laid-paired = layout(graph.build({
+    graph.node(<blob>, pos: graph.pos(x: 0, y: 0))
+    graph.node(<end>, pos: graph.pos(x: 4, y: 0))
+    graph.edge(<pair>, graph.source(<blob>), graph.sink(<end>))
+  }), label-layout: "fixed-gap", internal-label-length-scale: 0.02)
+  for scene in (laid-paired, graph.parse(graph.dot(laid-paired)).first()) {
+    let record = graph.edges(scene).first()
+    let gap = calc.max(float(record.statements.at("layout-label-gap")), 0.15)
+    assert(record.label-pos != none and record.label-pos-set == false and gap > float(record.statements.at("layout-label-gap")),
+      message: "fixed-gap layout leaves a computed label position: " + repr(record))
+    draw(scene, unit: 10pt, node-label: none,
+      edge-label: box(width: 15pt, height: 7pt, fill: red),
+      edge-label-style: (name: "laid-paired-label"),
+      draw-after: (g, bounds) => cetz.draw.get-ctx(ctx => {
+        let (x, y, _) = (ctx.nodes.at("laid-paired-label").anchors)("center")
+        assert(calc.abs(x - record.pos.x) < 1e-3 and calc.abs(calc.abs(y - record.pos.y) - 0.35 - gap) < 1e-3,
+          message: "fixed-gap labels keep their carrier clearance: " + repr(((x, y), record.pos, gap)))
+        ()
+      }),
+    )
+  }
+  // A label offset widens a computed carrier label's gap without authoring its
+  // position, so the label keeps its automatic clearance; zero changes nothing.
+  let layout-gap = float(graph.edges(laid-paired).first().statements.at("layout-label-gap"))
+  for offset in (0, 0.3) {
+    let shifted = renderer._apply-label-offsets(
+      graph.map(laid-paired, edge: _ => (label-offset: offset)),
+    )
+    let record = graph.edges(shifted).first()
+    let shifted-gap = float(record.statements.at("layout-label-gap"))
+    assert(record.label-pos-set == false and calc.abs(shifted-gap - layout-gap - offset) < 1e-9,
+      message: "label offsets keep carrier labels computed: " + repr(record))
+    let gap = calc.max(shifted-gap, 0.15)
+    draw(shifted, unit: 10pt, node-label: none,
+      edge-label: box(width: 15pt, height: 7pt, fill: red),
+      edge-label-style: (name: "offset-paired-label"),
+      draw-after: (g, bounds) => cetz.draw.get-ctx(ctx => {
+        let (x, y, _) = (ctx.nodes.at("offset-paired-label").anchors)("center")
+        assert(calc.abs(x - record.pos.x) < 1e-3 and calc.abs(calc.abs(y - record.pos.y) - 0.35 - gap) < 1e-3,
+          message: "offset carrier labels keep their clearance: " + repr(((x, y), record.pos, gap, offset)))
+        ()
+      }),
+    )
+  }
+  // DOT layout leaves a free leg's label unpositioned. A zero offset keeps its
+  // automatic clearance past the tip, and a nonzero one widens that clearance
+  // rather than inventing a position beside the tip.
+  let laid-free = layout(graph.build({
+    graph.node(<blob>, pos: graph.pos(x: 0, y: 0))
+    graph.edge(<leg>, graph.source(<blob>), pos: graph.pos(x: 4, y: 0))
+  }), layout-algo: "dot", layout-nodes: "fixed")
+  assert(graph.edges(laid-free).first().label-pos == none,
+    message: "DOT layout leaves free leg labels unpositioned")
+  for offset in (0, 0.5) {
+    let mapped = graph.map(laid-free, edge: _ => (label-offset: offset))
+    let shifted = renderer._apply-label-offsets(mapped)
+    assert(shifted == mapped, message: "label offsets leave unpositioned free tips to drawing")
+    draw(shifted, unit: 10pt, node-label: none,
+      edge-label: box(width: 15pt, height: 7pt, fill: red),
+      edge-label-style: (name: "offset-free-label"),
+      draw-after: (g, bounds) => cetz.draw.get-ctx(ctx => {
+        let (x, y, _) = (ctx.nodes.at("offset-free-label").anchors)("center")
+        assert(calc.abs(x - (5 + offset)) < 1e-6 and calc.abs(y) < 1e-6,
+          message: "offset free legs keep their tip clearance: " + repr((x, y, offset)))
+        ()
+      }),
+    )
+  }
+  // A glued seam leg without a layout gap takes drawing's implicit zero gap as
+  // the base its offset widens, so the offset moves its label off the carrier.
+  // A zero offset leaves the leg untouched.
+  let seam = graph.build({
+    graph.node(<blob>, pos: graph.pos(x: 0, y: 0))
+    graph.edge(<leg>, graph.source(<blob>), pos: graph.pos(x: 4, y: 0), annulus-seam: true)
+  })
+  for offset in (0, 1.5) {
+    let mapped = graph.map(seam, edge: _ => (label-offset: offset))
+    let shifted = renderer._apply-label-offsets(mapped)
+    assert((shifted == mapped) == (offset == 0),
+      message: "only nonzero offsets adjust seam legs: " + repr(offset))
+    draw(shifted, unit: 10pt, node-label: none,
+      edge-label: box(width: 15pt, height: 7pt, fill: red),
+      edge-label-style: (name: "offset-seam-label"),
+      draw-after: (g, bounds) => cetz.draw.get-ctx(ctx => {
+        let (x, y, _) = (ctx.nodes.at("offset-seam-label").anchors)("center")
+        assert(x > 0.75 and x < 3.25, message: "offset seam legs label their carrier: " + repr((x, y)))
+        let gap = calc.max(offset, 0.15)
+        assert(calc.abs(calc.abs(y) - 0.35 - gap) < 1e-6,
+          message: "seam leg offsets widen the carrier clearance: " + repr((x, y, offset)))
+        ()
+      }),
+    )
+  }
+  // The public annulus renderer applies label offsets before
+  // `overlays.to-annulus` tags its dangling legs as seam legs, yet still treats
+  // them as such: a nonzero offset widens the label's clearance from the leg's
+  // carrier on the annulus rather than being dropped with its flat-strip label
+  // position.
+  for offset in (0, 1.5) {
+    let opened = graph.map(graph.build({
+      graph.node(<blob>, pos: graph.pos(x: 0, y: 0))
+      graph.edge(<leg>, graph.source(<blob>), pos: graph.pos(x: 4, y: 0))
+    }), edge: _ => (label-offset: offset))
+    context renderer.layout-graph((
+      layouts: none,
+      style: (unit: 10pt, node-label: none,
+        edge-label: box(width: 15pt, height: 7pt, fill: red),
+        edge-label-style: (name: "annulus-leg-label")),
+      draw: (annulus: true, title: none, draw-after: (g, bounds) => cetz.draw.get-ctx(ctx => {
+        let anchors = ctx.nodes.at("annulus-leg-label").anchors
+        let corners = ("north-west", "north-east", "south-east", "south-west")
+          .map(name => anchors(name).slice(0, 2))
+        let leg = graph.edges(g).first()
+        let xy = point => (float(point.x), float(point.y))
+        let carrier = curve.hobby-spline((
+          xy(graph.nodes(g).at(leg.source.node).pos),
+          ..leg.source.route-points.map(xy),
+          xy(leg.pos),
+        ))
+        let clearance = attachment-distance(
+          scalar-label-path-lines(ctx, carrier, 0.005),
+          corners,
+        )
+        assert(if offset == 0 { clearance < 0.25 } else { calc.abs(clearance - offset) < 0.05 },
+          message: "annulus seam leg offsets widen the carrier clearance: " + repr((offset, clearance)))
+        ()
+      })),
+    ), opened)
+  }
+  // Authored positions win over carrier following, on seam legs and on
+  // label-gap carriers alike, including through DOT and when re-authored after
+  // layout.
+  for paired in (false, true) {
+    let built = graph.build({
+      graph.node(<blob>, pos: graph.pos(x: 0, y: 0))
+      if paired {
+        graph.node(<end>, pos: graph.pos(x: 4, y: 0))
+        graph.edge(<leg>, graph.source(<blob>), graph.sink(<end>),
+          label-pos: (3, 2), statements: ("layout-label-gap": "0.7"))
+      } else {
+        graph.edge(<leg>, graph.source(<blob>), pos: graph.pos(x: 4, y: 0),
+          label-pos: (3, 2), annulus-seam: true)
+      }
+    })
+    let relaid = graph.map(
+      layout(built, label-layout: if paired { "fixed-gap" } else { "dangling-tangent" }),
+      edge: edge => (label-pos: (3, 2)),
+    )
+    // DOT drops the leg's `annulus-seam` data, so only the paired edge
+    // round-trips as a carrier.
+    let scenes = (built, relaid) + if paired { (graph.parse(graph.dot(built)).first(),) } else { () }
+    for scene in scenes {
+      assert(graph.edges(scene).first().label-pos-set == true)
+      draw(scene, node-label: none, edge-label: [manual],
+        edge-label-style: (anchor: "center", name: "authored-carrier-label"),
+        draw-after: (g, bounds) => cetz.draw.get-ctx(ctx => {
+          let center = (ctx.nodes.at("authored-carrier-label").anchors)("center")
+          assert(calc.abs(center.at(0) - 3) < 1e-6 and calc.abs(center.at(1) - 2) < 1e-6,
+            message: "authored carrier labels stay put: " + repr(center))
+          ()
+        }),
+      )
     }
   }
   // Authored positions remain exact, even with a larger automatic gap.

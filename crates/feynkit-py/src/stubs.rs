@@ -247,6 +247,11 @@ fn normalize_defaults(module: &mut Module) {
                         parameter.default = ParameterDefault::Expr("'auto'".to_owned());
                     }
                 }
+            } else if class.name == "DiagramStyle" && method.name == "replace" {
+                // Omitted arguments keep their fields, unlike an explicit `None`.
+                for parameter in &mut method.parameters.keyword_only {
+                    parameter.default = ParameterDefault::Expr("...".to_owned());
+                }
             }
         }
     }

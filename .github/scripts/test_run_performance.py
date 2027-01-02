@@ -1,5 +1,8 @@
+import contextlib
 import copy
+import errno
 import hashlib
+import io
 import json
 import math
 import os
@@ -1344,8 +1347,80 @@ class ProducerTests(unittest.TestCase):
                     },
                 )
 
-    def state_io_run(self, name, change=lambda process, export, state: None):
-        """Measure the state I/O case with a fake CLI and genuine export parsing."""
+    @staticmethod
+    def mount(path, kind=b"tmpfs"):
+        return b"%b %b %b rw 0 0\n" % (kind, producer.mount_table_path(path), kind)
+
+    @staticmethod
+    def room(free_bytes=1024**3, free_inodes=100_000, inodes=200_000):
+        """Free space for unprivileged users; root may also use a reserve."""
+        return SimpleNamespace(
+            f_frsize=4096,
+            f_bsize=1024**2,
+            f_bavail=free_bytes // 4096,
+            f_bfree=1024**3,
+            f_files=inodes,
+            f_favail=free_inodes,
+            f_ffree=100_000,
+        )
+
+    def shared_memory(self, name="shm"):
+        """Replace `/dev/shm` and its state, so no test depends on the host."""
+        shared = self.directory / name
+        shared.mkdir()
+        mounts = self.directory / "mounts"
+        mounts.write_bytes(self.mount("/proc", b"proc") + self.mount(shared))
+        for replacement in (
+            patch.object(producer, "SHARED_MEMORY", shared),
+            patch.object(producer, "MOUNT_TABLE", mounts),
+            patch.object(producer.os, "statvfs", return_value=self.room()),
+        ):
+            replacement.start()
+            self.addCleanup(replacement.stop)
+        return shared
+
+    def failed_scratch(self, shared, code):
+        """Let only the creation of a temporary folder in `shared` fail."""
+        create = tempfile.mkdtemp
+
+        def mkdtemp(suffix=None, prefix=None, dir=None):
+            if dir is not None and Path(dir) == shared:
+                raise OSError(code, os.strerror(code), str(dir))
+            return create(suffix, prefix, dir)
+
+        return patch.object(tempfile, "mkdtemp", side_effect=mkdtemp)
+
+    @staticmethod
+    def failed_removal(*paths):
+        """Let only the removal of these folders fail."""
+        remove = os.rmdir
+
+        def rmdir(path, *, dir_fd=None):
+            # The runner names a child only relative to its open folder.
+            status = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+            if any(
+                os.path.samestat(status, kept.lstat())
+                for kept in paths
+                if kept.exists()
+            ):
+                raise OSError(errno.EROFS, os.strerror(errno.EROFS), str(path))
+            return remove(path, dir_fd=dir_fd)
+
+        return patch.object(os, "rmdir", side_effect=rmdir)
+
+    @staticmethod
+    def identity(path):
+        status = path.lstat()
+        return status.st_dev, status.st_ino
+
+    def state_io_run(
+        self, name, change=lambda process, export, state: None, task=None, suite=None
+    ):
+        """Measure the state I/O case with a fake CLI and genuine export parsing.
+
+        Given a `task` of the prepared `suite`, run its adapter command instead of
+        measuring directly.
+        """
         fixture = producer.Fixture.from_suite(
             self.suite, "sm-gl1-state-io", self.repository
         )
@@ -1415,18 +1490,37 @@ class ProducerTests(unittest.TestCase):
         self.hyperfine_read.stop()
         try:
             with patch.object(producer, "run_cli", side_effect=run):
-                result = producer.measure(
-                    sys.executable,
-                    self.repository,
-                    directory,
-                    fixture,
-                    time.monotonic() + 10,
-                )
+                if task is None:
+                    result = producer.measure(
+                        sys.executable,
+                        self.repository,
+                        directory,
+                        fixture,
+                        time.monotonic() + 10,
+                    )
+                else:
+                    result = directory.parent / "result.json"
+                    context = {
+                        "{suite_dir}": suite.parent,
+                        "{workdir}": directory.parent,
+                        "{result}": result,
+                        "{deadline}": time.monotonic() + 10,
+                        "{tool:python}": sys.executable,
+                        "{tool:" + task["variant"] + "}": sys.executable,
+                    }
+                    arguments = task["argv"][1:]
+                    for key, value in context.items():
+                        arguments = [
+                            argument.replace(key, str(value)) for argument in arguments
+                        ]
+                    with patch.object(sys, "argv", arguments):
+                        self.assertEqual(producer.sample_main(), 0)
         finally:
             self.hyperfine_read.start()
         return directory, calls, result
 
     def test_state_io_times_a_save_and_a_load_then_evaluates_the_resaved_state(self):
+        self.shared_memory()
         directory, calls, (metrics, outputs, metadata) = self.state_io_run("good")
         self.assertEqual(
             metrics,
@@ -1440,35 +1534,26 @@ class ProducerTests(unittest.TestCase):
         )
         self.assertEqual(outputs, {"SingleParametric": [1.0, 0.5] * 2})
         self.assertEqual(metadata["symbolica_state_bytes"], 7)
-        self.assertEqual(metadata["resaved_symbolica_state_bytes"], [7] * 20)
+        self.assertEqual(metadata["resaved_symbolica_state_bytes"], [7] * 50)
         self.assertEqual(
             [(process, state) for process, state, _, _ in calls],
             [
                 ("generation", "state"),
                 ("state_save", "state"),
                 ("state_load", "state"),
-                ("benchmark", "resaved-state-19"),
+                ("benchmark", "resaved-state-49"),
             ],
         )
         for _, _, target, commands in calls[1:]:
             # These options exist on every supported baseline CLI.
             self.assertEqual(target[1:4], ["--read-only-state", "-n", "-s"])
             self.assertEqual(commands[-1], "quit --no-save-state")
-        self.assertEqual(len(calls[1][3]), 21)
+        self.assertEqual(len(calls[1][3]), 51)
         self.assertEqual(calls[2][3], ["quit --no-save-state"])
 
         # Gammabench must be able to match every export to its registered target.
-        args = SimpleNamespace(
-            baseline_commit="a" * 40,
-            candidate_commit="b" * 40,
-            baseline_binary=Path(sys.executable),
-            candidate_binary=Path(sys.executable),
-            input_root=self.repository,
-            work_dir=self.directory / "private",
-            output_dir=self.directory / "public",
-        )
         with patch("gammabench.gate.run", return_value=0) as gate:
-            producer.run_case(args, self.suite, "sm-gl1-state-io")
+            producer.run_case(self.state_io_args("good"), self.suite, "sm-gl1-state-io")
         definition = json.loads(gate.call_args.args[0].read_text())
         policy = json.loads(gate.call_args.kwargs["policy_path"].read_text())
         self.assertEqual(policy["thresholds"].keys(), metrics.keys())
@@ -1500,7 +1585,753 @@ class ProducerTests(unittest.TestCase):
                     (directory.parent / value["path"]).is_file(), value["path"]
                 )
 
+    def state_io_args(self, name):
+        return SimpleNamespace(
+            baseline_commit="a" * 40,
+            candidate_commit="b" * 40,
+            baseline_binary=Path(sys.executable),
+            candidate_binary=Path(sys.executable),
+            input_root=self.repository,
+            work_dir=self.directory / f"{name}-private",
+            output_dir=self.directory / f"{name}-public",
+        )
+
+    @staticmethod
+    def saved_copies(calls):
+        return [Path(shlex.split(text)[3]) for text in calls[1][3][:-1]]
+
+    def test_state_io_stages_saves_on_tmpfs_and_keeps_the_evaluated_copy(self):
+        shared = self.shared_memory()
+        staged = []
+
+        def observe(process, _export, _state):
+            if process == "state_load":
+                staged.extend(shared.glob("*/*/symbolica_state.bin"))
+
+        directory, calls, _ = self.state_io_run("staged", observe)
+        copies = self.saved_copies(calls)
+        (scratch,) = {copy.parent for copy in copies}
+        self.assertEqual(scratch.parent, shared)
+        self.assertRegex(scratch.name, "^gammaloop-state-io-")
+        # Every copy exists until both timed processes have finished.
+        self.assertEqual({path.parent for path in staged}, set(copies))
+        self.assertEqual(list(shared.iterdir()), [])
+        # Only the evaluated copy reaches the trial directory, complete.
+        evaluated = directory / copies[-1].name
+        self.assertEqual(list(directory.glob("resaved-state-*")), [evaluated])
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in evaluated.iterdir()},
+            {"state_manifest.toml": b"version = 1", "symbolica_state.bin": b"archive"},
+        )
+        target = calls[-1][2]
+        self.assertEqual(target[target.index("-s") + 1], str(evaluated))
+
+    def test_mount_table_paths_are_escaped_bytes(self):
+        self.assertEqual(
+            producer.mount_table_path(Path("/a b\tc\nd\\e\r\udcff")),
+            rb"/a\040b\011c\012d\134e" + b"\r\xff",
+        )
+        shared = self.shared_memory("shm with\tspaces\\")
+        self.assertIn(rb"shm\040with\011spaces\134 tmpfs", self.mount(shared))
+        # Mounts of other programs must neither fail the check nor hide the tmpfs.
+        producer.MOUNT_TABLE.write_bytes(
+            b"\n \nshort\nshort /mnt\n"
+            + b"ext4 /mnt/\xff\xfe ext4 rw 0 0\n"
+            + b"ext4 /mnt/\r\x0b\x0c ext4 rw 0 0\n"
+            + self.mount(shared)
+            + b"ext4 /mnt/\xe9 ext4 rw 0 0\n\nshort"
+        )
+        self.assertTrue(producer.is_usable_tmpfs(shared, 50))
+        _, calls, _ = self.state_io_run("escaped")
+        (scratch,) = {copy.parent for copy in self.saved_copies(calls)}
+        self.assertEqual(scratch.parent, shared)
+
+    def test_tmpfs_room_scales_with_the_saves(self):
+        shared = self.shared_memory()
+        mib = 1024**2
+        for saves, room, usable in (
+            (50, {"free_bytes": 150 * mib}, True),
+            (50, {"free_bytes": 150 * mib - 4096}, False),
+            (1, {"free_bytes": 64 * mib}, True),
+            (1, {"free_bytes": 64 * mib - 4096}, False),
+            (50, {"free_inodes": 2048}, True),
+            (50, {"free_inodes": 2047}, False),
+            (100, {"free_inodes": 4000}, True),
+            (100, {"free_inodes": 3999}, False),
+            # Without an inode limit, tmpfs reports zero for every count.
+            (50, {"free_inodes": 0, "inodes": 0}, True),
+        ):
+            with self.subTest(saves=saves, **room):
+                producer.os.statvfs.return_value = self.room(**room)
+                self.assertEqual(producer.is_usable_tmpfs(shared, saves), usable)
+
+    def test_state_io_saves_to_the_trial_directory_without_a_usable_tmpfs(self):
+        shared = self.shared_memory()
+        mounts = producer.MOUNT_TABLE
+        tmpfs = self.mount(shared)
+        other = self.mount(shared, b"ext4")
+        for name, table, statvfs, writable in (
+            ("other-filesystem", other, self.room(), True),
+            ("not-mounted", self.mount("/proc", b"proc"), self.room(), True),
+            ("hidden-tmpfs", tmpfs + other, self.room(), True),
+            ("no-mount-table", None, self.room(), True),
+            # Root may write to any folder, so mode bits cannot model this case.
+            ("not-writable", tmpfs, self.room(), False),
+            ("little-space", tmpfs, self.room(free_bytes=16 * 1024**2), True),
+            ("few-inodes", tmpfs, self.room(free_inodes=1000), True),
+            ("no-statistics", tmpfs, OSError(errno.EACCES, "denied"), True),
+        ):
+            if table is None:
+                mounts.unlink()
+            else:
+                mounts.write_bytes(table)
+            with (
+                self.subTest(name),
+                patch.object(producer.os, "statvfs", side_effect=[statvfs]),
+                patch.object(producer.os, "access", return_value=writable),
+            ):
+                self.assert_saved_on_disk(shared, name)
+
+    def assert_saved_on_disk(self, shared, name, **options):
+        directory, calls, _ = self.state_io_run(name, **options)
+        copies = self.saved_copies(calls)
+        self.assertEqual({copy.parent for copy in copies}, {directory})
+        self.assertTrue(all(copy.is_dir() for copy in copies))
+        self.assertEqual(calls[-1][1], copies[-1].name)
+        self.assertEqual(list(shared.iterdir()), [])
+
+    def test_state_io_saves_to_the_trial_directory_if_no_folder_can_be_created(self):
+        shared = self.shared_memory()
+        for code in (errno.EACCES, errno.EROFS, errno.ENOSPC):
+            name = errno.errorcode[code]
+            with self.subTest(name), self.failed_scratch(shared, code) as create:
+                self.assert_saved_on_disk(shared, name)
+                self.assertEqual(create.call_count, 1)
+
+    def test_state_io_case_owns_one_tmpfs_folder_for_both_revisions(self):
+        from gammabench.schema import validate_suite
+
+        shared = self.shared_memory()
+        roots = []
+
+        def killed(suite, _output, **_options):
+            definition = validate_suite(json.loads(suite.read_text()))
+            self.assertRegex(
+                definition["metrics"]["state_save_seconds"]["scope"], " on tmpfs$"
+            )
+            for task in definition["tasks"]:
+                root = Path(task["argv"][task["argv"].index("--state-save-root") + 1])
+                self.assertEqual(root.parent, shared)
+                status = root.lstat()
+                self.assertEqual(
+                    task["argv"][-2:],
+                    ["--state-save-root-id", f"{status.st_dev}:{status.st_ino}"],
+                )
+                roots.append(root)
+                # The tmpfs may fill up or become read-only after the comparison
+                # has started, so a trial must not need another folder.
+                with patch.object(
+                    tempfile, "mkdtemp", side_effect=AssertionError("new folder")
+                ):
+                    _, calls, _ = self.state_io_run(
+                        f"owned-{task['variant']}", task=task, suite=suite
+                    )
+                self.assertEqual(
+                    {copy.parent for copy in self.saved_copies(calls)}, {root}
+                )
+                self.assertEqual(list(root.iterdir()), [])
+                # A killed adapter cannot remove its own saves.
+                leftover = root / "resaved-state-0"
+                leftover.mkdir()
+                (leftover / "symbolica_state.bin").write_bytes(b"partial")
+            raise TimeoutError("gate budget exhausted")
+
+        with (
+            patch("gammabench.gate.run", side_effect=killed),
+            self.assertRaisesRegex(TimeoutError, "gate budget exhausted"),
+        ):
+            producer.run_case(
+                self.state_io_args("killed"), self.suite, "sm-gl1-state-io"
+            )
+        self.assertEqual(len(roots), 2)
+        self.assertEqual(len(set(roots)), 1)
+        self.assertEqual(list(shared.iterdir()), [])
+
+    def test_trial_empties_but_keeps_the_folder_of_the_comparison(self):
+        shared = self.shared_memory()
+        root = shared / f"{producer.STATE_SCRATCH_PREFIX}parent"
+        outside = self.directory / "outside"
+        outside.mkdir()
+        (outside / "kept").touch()
+
+        def fill():
+            (root / "resaved-state-0").mkdir()
+            (root / "resaved-state-0" / "symbolica_state.bin").write_bytes(b"partial")
+            (root / ".state-write-guard").mkdir()
+            (root / "file").touch()
+            (root / "link").symlink_to(outside, target_is_directory=True)
+
+        root.mkdir()
+        fill()
+        with patch.object(
+            tempfile, "mkdtemp", side_effect=AssertionError("new folder")
+        ):
+            for failure in (None, ValueError("trial failed")):
+                with (
+                    self.subTest(failure=failure),
+                    self.assertRaisesRegex(ValueError, "trial failed")
+                    if failure
+                    else contextlib.nullcontext(),
+                    producer.trial_save_root(self.directory, root, 50) as trial,
+                ):
+                    self.assertEqual(trial, root)
+                    self.assertEqual(list(root.iterdir()), [])
+                    fill()
+                    if failure:
+                        raise failure
+                self.assertEqual(list(root.iterdir()), [])
+                fill()
+        self.assertTrue((outside / "kept").is_file())
+        # Never empty a folder of the user, such as a mistyped argument.
+        with (
+            self.assertRaisesRegex(ValueError, "did not create"),
+            producer.trial_save_root(self.directory, outside, 50),
+        ):
+            pass
+        self.assertTrue((outside / "kept").is_file())
+
+    def scratch_and_outside(self):
+        """Create a folder for the saves and an unrelated one with a file."""
+        root = self.shared_memory() / f"{producer.STATE_SCRATCH_PREFIX}parent"
+        root.mkdir()
+        outside = self.directory / "outside"
+        outside.mkdir()
+        (outside / "kept").touch()
+        return root, outside
+
+    def test_trial_never_empties_a_link_or_a_replaced_folder(self):
+        root, outside = self.scratch_and_outside()
+        moved = root.with_name("moved")
+
+        def link():
+            root.symlink_to(outside, target_is_directory=True)
+
+        def other_folder():
+            root.mkdir()
+            (root / "kept").touch()
+
+        def trial(replace, failure=None):
+            with producer.emptied_save_root(root):
+                root.rename(moved)
+                replace()
+                if failure:
+                    raise failure
+
+        for replace in (link, other_folder):
+            for failure, message in (
+                (None, "did not create"),
+                # The rejection must not replace the error of the trial itself.
+                (RuntimeError("trial failed"), "trial failed"),
+            ):
+                errors = io.StringIO()
+                with (
+                    self.subTest(replace=replace.__name__, failure=failure),
+                    contextlib.redirect_stderr(errors),
+                ):
+                    with self.assertRaisesRegex(
+                        type(failure) if failure else ValueError, message
+                    ):
+                        trial(replace, failure)
+                    self.assertEqual(
+                        "did not create" in errors.getvalue(), bool(failure)
+                    )
+                    self.assertTrue((root / "kept").is_file())
+                if root.is_symlink():
+                    root.unlink()
+                else:
+                    shutil.rmtree(root)
+                moved.rename(root)
+
+        root.rmdir()
+        link()
+        with (
+            patch.object(os, "scandir", side_effect=AssertionError("listed")),
+            self.assertRaisesRegex(ValueError, "did not create"),
+            producer.emptied_save_root(root),
+        ):
+            self.fail("lent a link")
+        self.assertTrue((outside / "kept").is_file())
+
+    def test_trial_never_empties_a_folder_of_another_owner_or_identity(self):
+        root, _ = self.scratch_and_outside()
+        (root / "kept").touch()
+        device, inode = self.identity(root)
+        other_user = patch.object(producer.os, "geteuid", return_value=os.geteuid() + 1)
+        for name, context, identity in (
+            ("owner", other_user, None),
+            ("owner-with-identity", other_user, (device, inode)),
+            ("inode", contextlib.nullcontext(), (device, inode + 1)),
+            ("device", contextlib.nullcontext(), (device + 1, inode)),
+        ):
+            with (
+                self.subTest(name),
+                context,
+                self.assertRaisesRegex(ValueError, "did not create"),
+                producer.emptied_save_root(root, identity),
+            ):
+                self.fail("lent a foreign folder")
+            self.assertTrue((root / "kept").is_file())
+        # Root can open any folder, so mode bits cannot model an unreadable one.
+        for code, error in (
+            (errno.EACCES, ValueError),
+            (errno.ENOENT, FileNotFoundError),
+            (errno.EMFILE, OSError),
+        ):
+            failure = OSError(code, os.strerror(code), str(root))
+            with (
+                self.subTest(errno.errorcode[code]),
+                patch.object(os, "open", side_effect=failure),
+                self.assertRaises(error) as raised,
+                producer.emptied_save_root(root),
+            ):
+                self.fail("lent an unverified folder")
+            self.assertEqual(
+                isinstance(raised.exception, ValueError), code == errno.EACCES
+            )
+        self.assertTrue((root / "kept").is_file())
+        with producer.emptied_save_root(root, (device, inode)):
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_comparison_never_removes_a_replaced_folder(self):
+        shared = self.shared_memory()
+        errors = io.StringIO()
+        with (
+            contextlib.redirect_stderr(errors),
+            producer.state_save_root(self.directory, 50) as (root, identity),
+        ):
+            self.assertEqual(identity, self.identity(root))
+            root.rename(shared / "moved")
+            root.mkdir()
+            (root / "kept").touch()
+        self.assertIn(f"Warning: could not clean up {root}", errors.getvalue())
+        self.assertTrue((root / "kept").is_file())
+
+    def replace_after_first_removal(self, root, replace):
+        """Move `root` away as soon as the runner has removed its first child."""
+        remove = os.rmdir
+        replaced = []
+
+        def rmdir(path, *, dir_fd=None):
+            remove(path, dir_fd=dir_fd)
+            if not replaced:
+                replaced.append(path)
+                root.rename(root.with_name("moved"))
+                replace()
+
+        return patch.object(os, "rmdir", side_effect=rmdir)
+
+    def test_cleanup_stays_in_the_validated_folder_if_its_path_is_replaced(self):
+        root, outside = self.scratch_and_outside()
+        moved = root.with_name("moved")
+        names = ["resaved-state-0", "resaved-state-1", "resaved-state-2"]
+
+        def fill(folder):
+            for name in names:
+                (folder / name).mkdir()
+                (folder / name / "symbolica_state.bin").write_bytes(b"archive")
+
+        def other_folder():
+            root.mkdir()
+            fill(root)
+
+        def link():
+            root.symlink_to(outside, target_is_directory=True)
+
+        def entry():
+            fill(root)
+            with producer.emptied_save_root(root):
+                self.assertEqual(list(moved.iterdir()), [])
+
+        def leave():
+            with producer.emptied_save_root(root):
+                fill(root)
+
+        def comparison():
+            with (
+                patch.object(tempfile, "mkdtemp", return_value=str(root)),
+                producer.state_save_root(self.directory, 50),
+            ):
+                fill(root)
+
+        fill(outside)
+        for cleanup, rejected, warned in (
+            # The trial saves into a replacement, so its own exit must reject it.
+            (entry, True, False),
+            # The replacement came after the saves were checked and copied.
+            (leave, False, False),
+            # The moved folder stays behind, and so does the replacement.
+            (comparison, False, True),
+        ):
+            for replace in (other_folder, link):
+                errors = io.StringIO()
+                swap = self.replace_after_first_removal(root, replace)
+                with (
+                    self.subTest(cleanup=cleanup.__name__, replace=replace.__name__),
+                    contextlib.redirect_stderr(errors),
+                ):
+                    swap.start()
+                    try:
+                        with (
+                            self.assertRaisesRegex(ValueError, "did not create")
+                            if rejected
+                            else contextlib.nullcontext()
+                        ):
+                            cleanup()
+                    finally:
+                        swap.stop()
+                    self.assertEqual(list(moved.iterdir()), [])
+                    self.assertEqual("did not create" in errors.getvalue(), warned)
+                    self.assertEqual(
+                        sorted(
+                            str(path.relative_to(root))
+                            for path in root.glob("resaved-state-*/*")
+                        ),
+                        [f"{name}/symbolica_state.bin" for name in names],
+                    )
+                    self.assertTrue((outside / "kept").is_file())
+                if root.is_symlink():
+                    root.unlink()
+                else:
+                    shutil.rmtree(root)
+                moved.rename(root)
+
+    def test_comparison_never_removes_an_empty_replacement(self):
+        shared = self.shared_memory()
+        errors = io.StringIO()
+        with (
+            contextlib.redirect_stderr(errors),
+            producer.state_save_root(self.directory, 50) as (root, _),
+        ):
+            (root / "resaved-state-0").mkdir()
+            swap = self.replace_after_first_removal(root, root.mkdir)
+            swap.start()
+            self.addCleanup(swap.stop)
+        self.assertIn("did not create", errors.getvalue())
+        self.assertEqual({path.name for path in shared.iterdir()}, {root.name, "moved"})
+        self.assertEqual(list((shared / "moved").iterdir()), [])
+
+    def test_comparison_cleanup_continues_after_a_failed_child(self):
+        shared = self.shared_memory()
+        errors = io.StringIO()
+        with (
+            contextlib.redirect_stderr(errors),
+            producer.state_save_root(self.directory, 50) as (root, _),
+        ):
+            for index in range(3):
+                (root / f"resaved-state-{index}").mkdir()
+            stuck = root / "resaved-state-1"
+            failure = self.failed_removal(stuck)
+            failure.start()
+            self.addCleanup(failure.stop)
+        self.assertEqual(list(shared.glob("*/*")), [stuck])
+        self.assertIn(f"Warning: could not clean up {stuck}", errors.getvalue())
+
+    def test_cleanup_never_follows_a_child_that_becomes_a_link(self):
+        root, outside = self.scratch_and_outside()
+        child = root / "resaved-state-0"
+        child.mkdir()
+        open_folder = os.open
+
+        def replace_child(path, flags, mode=0o777, *, dir_fd=None):
+            if path == child.name:
+                child.rmdir()
+                child.symlink_to(outside, target_is_directory=True)
+            return open_folder(path, flags, mode, dir_fd=dir_fd)
+
+        with (
+            patch.object(os, "open", side_effect=replace_child),
+            producer.emptied_save_root(root),
+        ):
+            self.assertEqual(list(root.iterdir()), [])
+        self.assertTrue((outside / "kept").is_file())
+
+    def test_state_io_case_keeps_the_identity_of_the_folder_it_created(self):
+        shared = self.shared_memory()
+        create = producer.state_save_root
+        created = []
+
+        @contextlib.contextmanager
+        def replaced(*arguments):
+            with create(*arguments) as value:
+                (root,) = shared.iterdir()
+                created.append(self.identity(root))
+                root.rename(shared / "moved")
+                root.mkdir()
+                (root / "kept").touch()
+                yield value
+
+        def gate(suite, _output, **_options):
+            (root,) = shared.glob(f"{producer.STATE_SCRATCH_PREFIX}*")
+            (original,) = created
+            self.assertNotEqual(original, self.identity(root))
+            tasks = json.loads(suite.read_text())["tasks"]
+            self.assertEqual(len(tasks), 2)
+            for task in tasks:
+                self.assertEqual(
+                    task["argv"][-4:],
+                    [
+                        "--state-save-root",
+                        str(root),
+                        "--state-save-root-id",
+                        "{}:{}".format(*original),
+                    ],
+                )
+                with self.assertRaisesRegex(ValueError, "did not create"):
+                    self.state_io_run(
+                        f"replaced-{task['variant']}", task=task, suite=suite
+                    )
+                self.assertTrue((root / "kept").is_file())
+            return 0
+
+        errors = io.StringIO()
+        with (
+            patch.object(producer, "state_save_root", side_effect=replaced),
+            patch("gammabench.gate.run", side_effect=gate) as run,
+            contextlib.redirect_stderr(errors),
+        ):
+            producer.run_case(
+                self.state_io_args("replaced"), self.suite, "sm-gl1-state-io"
+            )
+        self.assertEqual(run.call_count, 1)
+        self.assertIn("did not create", errors.getvalue())
+
+    def test_trial_removes_a_leftover_link_to_an_inaccessible_folder(self):
+        root, outside = self.scratch_and_outside()
+        link = root / "link"
+        outside.chmod(0)
+        self.addCleanup(outside.chmod, 0o700)
+        link.symlink_to(outside / "kept")
+        with producer.emptied_save_root(root):
+            self.assertEqual(list(root.iterdir()), [])
+        outside.chmod(0o700)
+        self.assertTrue((outside / "kept").is_file())
+
+    def test_state_io_adapter_requires_the_identity_of_the_folder(self):
+        root, _ = self.scratch_and_outside()
+        (root / "kept").touch()
+        device, inode = self.identity(root)
+        with patch("gammabench.gate.run", return_value=0) as gate:
+            producer.run_case(
+                self.state_io_args("identity"), self.suite, "sm-gl1-state-io"
+            )
+        suite = gate.call_args.args[0]
+        task = json.loads(suite.read_text())["tasks"][0]
+        arguments = task["argv"][: task["argv"].index("--state-save-root")]
+        for index, (identity, message) in enumerate(
+            (
+                ([], "Missing or malformed identity"),
+                (["--state-save-root-id", ""], "Missing or malformed identity"),
+                (["--state-save-root-id", f"{inode}"], "Missing or malformed identity"),
+                (["--state-save-root-id", f"{device}:{inode + 1}"], "did not create"),
+            )
+        ):
+            task["argv"] = [*arguments, "--state-save-root", str(root), *identity]
+            with (
+                self.subTest(identity=identity),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                self.state_io_run(f"identity-{index}", task=task, suite=suite)
+            self.assertTrue((root / "kept").is_file())
+
+    def test_failed_trial_cleanup_warns_and_keeps_the_trial(self):
+        shared = self.shared_memory()
+        root = shared / f"{producer.STATE_SCRATCH_PREFIX}parent"
+        root.mkdir()
+        stuck = root / "resaved-state-0"
+
+        def trial(failure=None):
+            with producer.trial_save_root(self.directory, root, 50):
+                for index in range(3):
+                    (root / f"resaved-state-{index}").mkdir()
+                if failure:
+                    raise failure
+
+        errors = io.StringIO()
+        with self.failed_removal(stuck), contextlib.redirect_stderr(errors):
+            trial()
+            self.assertEqual(list(root.iterdir()), [stuck])
+            # A trial must not start with paths that it cannot save to.
+            with self.assertRaises(OSError) as raised:
+                trial()
+            self.assertEqual(raised.exception.errno, errno.EROFS)
+        self.assertEqual(errors.getvalue().count("Warning: could not clean up"), 1)
+        self.assertIn(str(stuck), errors.getvalue())
+        # The cleanup must not replace the error of the trial itself.
+        shutil.rmtree(stuck)
+        with (
+            self.failed_removal(stuck),
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(ValueError, "trial failed"),
+        ):
+            trial(ValueError("trial failed"))
+
+        unreadable = patch.object(
+            os,
+            "scandir",
+            side_effect=[contextlib.nullcontext(()), OSError(errno.EIO, "unreadable")],
+        )
+        shutil.rmtree(stuck)
+        errors = io.StringIO()
+        with (
+            contextlib.redirect_stderr(errors),
+            unreadable,
+            producer.trial_save_root(self.directory, root, 50),
+        ):
+            pass
+        self.assertIn("unreadable", errors.getvalue())
+
+    def state_io_main(self, name, binary):
+        """Run the state I/O case through the command line of the runner."""
+        ci = self.directory / f"{name}-ci.json"
+        producer.write_json(
+            ci,
+            {
+                "repository": "alphal00p/gammaloop",
+                "repository_url": "https://github.com/alphal00p/gammaloop",
+                "baseline": "a" * 40,
+                "candidate": "b" * 40,
+                "framework_revision": "c" * 40,
+                "run_id": 1,
+                "run_attempt": 1,
+                "event": "push",
+            },
+        )
+        public = self.directory / f"{name}-public"
+        arguments = ["run_performance.py", "--case", "sm-gl1-state-io"]
+        for option, value in {
+            "input-root": self.repository,
+            "baseline-binary": binary,
+            "candidate-binary": binary,
+            "baseline-commit": "a" * 40,
+            "candidate-commit": "b" * 40,
+            "work-dir": self.directory / f"{name}-private",
+            "output-dir": public,
+            "ci-metadata": ci,
+        }.items():
+            arguments += [f"--{option}", str(value)]
+        errors = io.StringIO()
+        with (
+            patch.object(sys, "argv", arguments),
+            contextlib.redirect_stderr(errors),
+        ):
+            return producer.main(), public, errors.getvalue()
+
+    @contextlib.contextmanager
+    def stuck_scratch(self, scratch):
+        """Create the comparison's folder as `scratch` and keep it unremovable."""
+        create = tempfile.mkdtemp
+
+        def mkdtemp(suffix=None, prefix=None, dir=None):
+            if dir is None or Path(dir) != scratch.parent:
+                return create(suffix, prefix, dir)
+            scratch.mkdir()
+            return str(scratch)
+
+        with (
+            patch.object(tempfile, "mkdtemp", side_effect=mkdtemp),
+            self.failed_removal(scratch),
+        ):
+            yield
+
+    def test_failed_cleanup_after_the_gate_keeps_its_evidence(self):
+        scratch = self.shared_memory() / f"{producer.STATE_SCRATCH_PREFIX}stuck"
+
+        def gate(_suite, output, **_options):
+            output.mkdir()
+            (output / "gate.json").write_text("{}")
+            return 0
+
+        with (
+            self.stuck_scratch(scratch),
+            patch("gammabench.gate.run", side_effect=gate),
+        ):
+            status, public, errors = self.state_io_main("stuck", sys.executable)
+        self.assertEqual(status, 0)
+        self.assertIn(f"Warning: could not clean up {scratch}", errors)
+        self.assertIn(os.strerror(errno.EROFS), errors)
+        self.assertEqual(json.loads((public / "run.json").read_text())["status"], 0)
+        self.assertEqual(
+            [path.name for path in (public / "sm-gl1-state-io").iterdir()],
+            ["gate.json"],
+        )
+
+    @unittest.skipUnless(shutil.which("hyperfine"), "requires pinned Hyperfine")
+    def test_sealed_state_io_delivery_survives_a_failed_cleanup(self):
+        from gammabench.ci import validate_bundle
+
+        self.use_real_hyperfine()
+        self.tolerate_host_noise()
+        shared = self.shared_memory()
+        scratch = shared / f"{producer.STATE_SCRATCH_PREFIX}stuck"
+        for name, cleanup, left in (
+            ("sealed", contextlib.nullcontext(), []),
+            ("sealed-stuck", self.stuck_scratch(scratch), [scratch]),
+        ):
+            with self.subTest(name):
+                with cleanup:
+                    status, public, errors = self.state_io_main(
+                        name, self.synthetic_cli()
+                    )
+                self.assertEqual(status, 0, errors)
+                self.assertEqual("could not clean up" in errors, bool(left))
+                self.assertEqual(list(shared.iterdir()), left)
+                self.assertEqual(list(public.rglob("failure.json")), [])
+                _, ((case, snapshots, outcome),), _ = validate_bundle(public)
+                self.assertEqual((case, outcome), ("sm-gl1-state-io", 0))
+                definition = json.loads((snapshots[0] / "suite.json").read_text())
+                self.assertRegex(
+                    definition["metrics"]["state_save_seconds"]["scope"], " on tmpfs$"
+                )
+
+    def test_state_io_case_locks_both_revisions_to_disk(self):
+        shared = self.shared_memory()
+        low = patch.object(
+            producer.os, "statvfs", return_value=self.room(free_bytes=16 * 1024**2)
+        )
+        for name, unusable in (
+            ("little-space", low),
+            ("no-folder", self.failed_scratch(shared, errno.EROFS)),
+        ):
+            with (
+                self.subTest(name),
+                patch("gammabench.gate.run", return_value=0) as gate,
+            ):
+                with unusable:
+                    producer.run_case(
+                        self.state_io_args(name), self.suite, "sm-gl1-state-io"
+                    )
+                suite = gate.call_args.args[0]
+                definition = json.loads(suite.read_text())
+                self.assertRegex(
+                    definition["metrics"]["state_save_seconds"]["scope"],
+                    " next to the generated state$",
+                )
+                # The tmpfs is usable again, but the comparison has started.
+                self.assertTrue(producer.is_usable_tmpfs(shared, 50))
+                for task in definition["tasks"]:
+                    self.assertEqual(
+                        task["argv"][-2:], ["--state-save-root", "{workdir}/trial"]
+                    )
+                    self.assert_saved_on_disk(
+                        shared, f"{name}-{task['variant']}", task=task, suite=suite
+                    )
+                task["argv"] = task["argv"][:-2]
+                with self.assertRaisesRegex(ValueError, "Missing the storage"):
+                    self.state_io_run(f"{name}-missing", task=task, suite=suite)
+
     def test_state_io_rejects_failed_mismatched_or_blank_state_processes(self):
+        shared = self.shared_memory()
+
         def failed(process):
             def change(actual, export, _state):
                 if actual == process:
@@ -1523,9 +2354,10 @@ class ProducerTests(unittest.TestCase):
             if actual == "generation":
                 (state / "symbolica_state.bin").write_bytes(b"")
 
-        def missing_copy(actual, _export, state):
+        def missing_copy(actual, _export, _state):
             if actual == "state_save":
-                shutil.rmtree(state.parent / "resaved-state-7")
+                (copy,) = shared.glob("*/resaved-state-7")
+                shutil.rmtree(copy)
 
         for index, (change, message) in enumerate(
             (
@@ -1543,6 +2375,7 @@ class ProducerTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, message),
             ):
                 self.state_io_run(f"bad-{index}", change)
+            self.assertEqual(list(shared.iterdir()), [], "leaked a staged save")
 
     def test_only_the_state_io_case_times_state_processes(self):
         for name, (workload, _) in producer.Fixture.cases(self.suite).items():
@@ -1574,7 +2407,7 @@ class ProducerTests(unittest.TestCase):
             producer.Fixture(
                 self.fixture.card,
                 self.fixture.corpus,
-                self.fixture.config | {"state_saves_per_process": 20},
+                self.fixture.config | {"state_saves_per_process": 50},
                 self.repository,
             )
 
@@ -1676,13 +2509,23 @@ class ProducerTests(unittest.TestCase):
                     self.repository,
                 )
 
-    @unittest.skipUnless(shutil.which("hyperfine"), "requires pinned Hyperfine")
-    def test_all_revision_cases_run_through_real_hyperfine_and_seal(self):
-        from gammabench.snapshot import load, verify
-
+    def use_real_hyperfine(self):
         self.hyperfine_read.stop()
         self.hyperfine_peak_ram.stop()
         self.hyperfine_resolve.stop()
+
+    def tolerate_host_noise(self):
+        """Widen the limits where only the delivery matters, not the timings."""
+        tolerant = {
+            metric: (relative, absolute * 1000)
+            for metric, (relative, absolute) in producer.THRESHOLDS.items()
+        }
+        thresholds = patch.dict(producer.THRESHOLDS, tolerant)
+        thresholds.start()
+        self.addCleanup(thresholds.stop)
+
+    def synthetic_cli(self):
+        """Write a CLI that saves, loads and benchmarks states without physics."""
         binary = self.directory / "synthetic-cli"
         binary.write_text(
             "#!"
@@ -1696,6 +2539,9 @@ args = sys.argv[1:]
 fixture = json.loads((Path.cwd().parent / 'fixture.json').read_text())
 state = Path(args[args.index('-s') + 1])
 print('PRIVATE-SYNTHETIC-CLI-OUTPUT')
+# Linux counts resident pages per CPU in batches of two pages per CPU of the host.
+# On a large host the peak of a bare interpreter can therefore read as zero.
+resident = bytearray(b'x') * (32 * 1024**2)
 def save(target):
     target.mkdir()
     (target / 'state_manifest.toml').write_text('version = 1')
@@ -1754,6 +2600,15 @@ else:
 """
         )
         binary.chmod(0o755)
+        return binary
+
+    @unittest.skipUnless(shutil.which("hyperfine"), "requires pinned Hyperfine")
+    def test_all_revision_cases_run_through_real_hyperfine_and_seal(self):
+        from gammabench.snapshot import load, verify
+
+        self.use_real_hyperfine()
+        self.tolerate_host_noise()
+        binary = self.synthetic_cli()
         baseline_producer, _ = self.synthetic_idenso_producer("baseline", "a" * 40)
         candidate_producer, _ = self.synthetic_idenso_producer("candidate", "b" * 40)
         arguments = [
@@ -2066,8 +2921,19 @@ else:
                 {"evaluator_count": 1, "generation_peak_ram_bytes": 1024},
             )
 
-        def measure(binary, repository, directory, selected, actual_deadline, state):
+        def measure(
+            binary,
+            repository,
+            directory,
+            selected,
+            actual_deadline,
+            state,
+            save_root,
+            save_root_identity,
+        ):
             self.assertEqual(actual_deadline, deadline)
+            self.assertIsNone(save_root)
+            self.assertIsNone(save_root_identity)
             paths.append(state)
             return (
                 {

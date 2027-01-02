@@ -25,7 +25,7 @@ def assert_compact(page, panel):
     """The popover fits its content and stays whole inside the viewport."""
     size = page.viewport_size
     box = panel.bounding_box()
-    assert 0 < box["width"] <= min(260, size["width"] - 16), box
+    assert 0 < box["width"] <= min(340, size["width"] - 16), box
     assert box["x"] >= 8 and box["y"] >= 8, box
     assert box["x"] + box["width"] <= size["width"] - 8, box
     assert box["y"] + box["height"] <= size["height"] - 8, box
