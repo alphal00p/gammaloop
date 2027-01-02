@@ -757,7 +757,11 @@ anchor = "pub struct Model {"
 # module adds HalfEdgeIndexKind, HalfEdgeIndexSlot and Particle::half_edge_tensor_indices, and
 # generate_edge_typst_dict also writes the UFO spin and color codes. The architecture records
 # the half-edge label modes; model ownership, serialization and fingerprints are unchanged.
-digest = "a06bee91136ca04d072b95d89a755d986eb75600"
+# Reviewed 2027-01-02 (pending owner confirmation): Parameter::is_zero is not the only structural-zero
+# test any more. The model keeps the names of all parameters that are zero by definition, such as
+# 2*ZERO, and cards reject nonzero values for them. The architecture records it; model ownership,
+# serialization and fingerprints are unchanged.
+digest = "a72bdfbac1694a9fe7ed5902bfb81f3094730410"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
