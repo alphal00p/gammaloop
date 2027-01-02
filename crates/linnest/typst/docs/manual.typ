@@ -2905,10 +2905,6 @@
     if function-doc.name in function-aliases {
       docs.functions.at(index).name = function-aliases.at(function-doc.name)
     }
-    if function-doc.name == "draw" {
-      import "../src/impl/draw.typ": _label-collision-padding
-      docs.functions.at(index).args.label-collision-padding.default = repr(_label-collision-padding.extra)
-    }
   }
   tidy.show-module(
     docs,
