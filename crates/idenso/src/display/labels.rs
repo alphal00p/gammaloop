@@ -1,10 +1,12 @@
 //! Imported names of scalar symbols, used only while an expression is displayed.
-use super::DisplaySettings;
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock, RwLock};
+
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::printer::{Precedence, PrintFragment, RenderOptions};
 use symbolica_notation::DisplayText;
+
+use super::TensorDisplaySettings;
 
 struct SourceLabel {
     latex: String,
@@ -14,7 +16,7 @@ struct SourceLabel {
 static LABELS: LazyLock<RwLock<BTreeMap<Symbol, Arc<SourceLabel>>>> =
     LazyLock::new(|| RwLock::new(BTreeMap::new()));
 
-impl DisplaySettings {
+impl TensorDisplaySettings {
     /// Register presentation-only LaTeX and native Typst names for an existing scalar symbol.
     ///
     /// Model importers can supply their labels even when the algebraic symbols
@@ -25,6 +27,23 @@ impl DisplaySettings {
     /// # Panics
     ///
     /// Panics if a label is too long or contains control characters.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::display::{TensorDisplayMode, TensorDisplaySettings};
+    /// use symbolica::atom::Atom;
+    /// use symbolica::symbol;
+    ///
+    /// let coupling = symbol!("register_names_doc::alpha_s");
+    /// TensorDisplaySettings::register_names(coupling, r"\alpha_s", "alpha_s");
+    /// let settings = TensorDisplaySettings::default();
+    /// let atom = Atom::var(coupling);
+    /// assert_eq!(settings.format_atom(&atom, TensorDisplayMode::Typst), "alpha_s");
+    /// assert_eq!(TensorDisplaySettings::typst_heads(&atom).len(), 1);
+    /// TensorDisplaySettings::register_names(coupling, "", "");
+    /// assert!(TensorDisplaySettings::typst_heads(&atom).is_empty());
+    /// ```
     pub fn register_names(symbol: Symbol, latex: &str, typst: &str) {
         if latex.trim().is_empty() && typst.trim().is_empty() {
             LABELS.write().unwrap().remove(&symbol);
@@ -52,6 +71,22 @@ impl DisplaySettings {
                 typst,
             }),
         );
+    }
+
+    /// The registered Typst names of the symbols of `atom`, by full symbol name.
+    ///
+    /// See [`Self::register_names`] for an example.
+    #[must_use]
+    pub fn typst_heads(atom: &Atom) -> BTreeMap<String, String> {
+        let labels = LABELS.read().unwrap();
+        atom.get_all_symbols(true)
+            .into_iter()
+            .filter_map(|symbol| {
+                labels
+                    .get(&symbol)
+                    .map(|label| (symbol.get_name().to_owned(), label.typst.clone()))
+            })
+            .collect()
     }
 }
 
@@ -82,22 +117,10 @@ pub(super) fn fragment(atom: AtomView<'_>, options: &RenderOptions) -> Option<Pr
     Some(PrintFragment::raw(source).with_precedence(precedence))
 }
 
-pub(super) fn typst_heads(atom: &Atom) -> BTreeMap<String, String> {
-    let labels = LABELS.read().unwrap();
-    atom.get_all_symbols(true)
-        .into_iter()
-        .filter_map(|symbol| {
-            labels
-                .get(&symbol)
-                .map(|label| (symbol.get_name().to_owned(), label.typst.clone()))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::display::{TensorDisplayMode, atom_to_latex, format_atom_with_mode};
+    use crate::display::{IndexAliases, TensorDisplayMode, TensorNotation};
     use symbolica::symbol;
 
     #[test]
@@ -106,7 +129,11 @@ mod tests {
         let second = symbol!("latex_labels::second");
         let atom = Atom::var(first) + Atom::var(second);
         let original = atom.clone();
-        let format = |atom: &Atom, mode| format_atom_with_mode(atom, mode, false);
+        let format = |atom: &Atom, mode| {
+            let options = TensorDisplaySettings::display_options(mode, false);
+            let aliases = IndexAliases::for_atom(atom, "alphabet");
+            TensorNotation::new(atom.as_view(), &aliases).format(&options)
+        };
         let unlabelled = [
             TensorDisplayMode::Plain,
             TensorDisplayMode::Latex,
@@ -114,8 +141,8 @@ mod tests {
         ]
         .map(|mode| format(&atom, mode));
         for symbol in [first, second] {
-            DisplaySettings::register_names(symbol, r"\alpha_s", "alpha_s");
-            DisplaySettings::register_names(symbol, r"\alpha_s", "alpha_s");
+            TensorDisplaySettings::register_names(symbol, r"\alpha_s", "alpha_s");
+            TensorDisplaySettings::register_names(symbol, r"\alpha_s", "alpha_s");
         }
         // Equal names stay two terms, because the expression itself is printed.
         let source = format(&atom, TensorDisplayMode::Typst);
@@ -123,22 +150,19 @@ mod tests {
         assert!(!source.contains("mitex"));
         assert_eq!(format(&atom, TensorDisplayMode::Plain), unlabelled[0]);
         assert_eq!(atom, original);
-        assert_eq!(typst_heads(&atom).len(), 2);
-        assert!(
-            atom_to_latex(&atom, &Default::default(), Some(1)).starts_with(r"$$\begin{gathered}")
-        );
+        assert_eq!(TensorDisplaySettings::typst_heads(&atom).len(), 2);
         assert_eq!(
             format(&Atom::var(first).pow(2), TensorDisplayMode::Latex),
             r"\alpha_s^{2}"
         );
-        DisplaySettings::register_names(first, r"\beta^+", "beta^+");
+        TensorDisplaySettings::register_names(first, r"\beta^+", "beta^+");
         assert!(format(&atom, TensorDisplayMode::Latex).contains(r"\beta^+"));
         assert_eq!(
             format(&Atom::var(first).pow(2), TensorDisplayMode::Latex),
             r"(\beta^+)^{2}"
         );
         for symbol in [first, second] {
-            DisplaySettings::register_names(symbol, "", "");
+            TensorDisplaySettings::register_names(symbol, "", "");
         }
         assert_eq!(format(&atom, TensorDisplayMode::Latex), unlabelled[1]);
         assert_eq!(format(&atom, TensorDisplayMode::Typst), unlabelled[2]);

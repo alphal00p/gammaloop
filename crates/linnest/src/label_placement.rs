@@ -5,7 +5,9 @@
 //! per-candidate transforms, collision costs and search without changing positions,
 //! costs, or tie-breaking. Typst certifies every acceptance decision by the search.
 use serde::{de::Error, Deserialize, Deserializer, Serialize};
-use std::{cell::Cell, collections::BTreeMap};
+use std::array;
+use std::cell::Cell;
+use std::collections::{BTreeMap, VecDeque};
 
 #[derive(Deserialize)]
 struct Frame {
@@ -516,6 +518,12 @@ struct CandidateSpec {
     avoid_arrow_edges: bool,
     #[serde(default)]
     tiers: Vec<GapTier>,
+    /// Moves each box along its frame's tangent, forward for a positive value
+    /// and backward for a negative one, until at `±1` its near side reaches
+    /// the frame point: a half-edge label may then trail away from a crowded
+    /// vertex instead of straddling its own point on the half.
+    #[serde(default)]
+    along: f64,
     clear_box: bool,
     fixed: bool,
 }
@@ -583,6 +591,14 @@ impl Bounds {
         width * (self.top.min(other.top) - self.bottom.max(other.bottom) + padding).max(0.0)
     }
 
+    /// Whether these bounds, padded by `padding`, meet `other`, touching
+    /// included: unlike a zero [`Bounds::overlap`], a leader along a shared
+    /// edge still counts as a hit (see [`Leader::length_inside`]).
+    fn meets(self, other: Self, padding: f64) -> bool {
+        self.right.min(other.right) - self.left.max(other.left) + padding >= 0.0
+            && self.top.min(other.top) - self.bottom.max(other.bottom) + padding >= 0.0
+    }
+
     fn union(self, other: Self) -> Self {
         Self {
             left: self.left.min(other.left),
@@ -590,6 +606,27 @@ impl Bounds {
             bottom: self.bottom.min(other.bottom),
             top: self.top.max(other.top),
         }
+    }
+
+    /// Where a half-edge label's leader from `anchor` toward the center of
+    /// these (unpadded) label bounds meets them padded by [`LEADER_BOX_PAD`],
+    /// as native SVG and draw.typ paint it. `None` when `anchor` lies inside
+    /// that padded box or too close to it to leave a visible line (see
+    /// [`LEADER_MAX_EXIT`]).
+    fn leader_end(self, anchor: Point) -> Option<Point> {
+        let center = Point(
+            (self.left + self.right) / 2.0,
+            (self.bottom + self.top) / 2.0,
+        );
+        let half = Point(
+            (self.right - self.left) / 2.0 + LEADER_BOX_PAD,
+            (self.top - self.bottom) / 2.0 + LEADER_BOX_PAD,
+        );
+        let delta = anchor.sub(center);
+        // A zero component never reaches its sides: its ratio is infinite.
+        let exit = (half.0 / delta.0.abs()).min(half.1 / delta.1.abs());
+        (exit < LEADER_MAX_EXIT)
+            .then_some(Point(center.0 + exit * delta.0, center.1 + exit * delta.1))
     }
 }
 
@@ -603,6 +640,10 @@ struct CollisionCandidate {
     arrow_bounds: Vec<Bounds>,
     #[serde(default, rename = "arrow-lines")]
     arrow_lines: Vec<[Point; 2]>,
+    /// The candidate's point on its carrier, in canvas coordinates. Where its
+    /// leader starts when its label has one; see [`LeaderSpec`].
+    #[serde(default)]
+    anchor: Option<Point>,
 }
 
 #[derive(Deserialize)]
@@ -744,6 +785,115 @@ fn segment_distance(a1: Point, a2: Point, b1: Point, b2: Point) -> f64 {
         .min(point_to_segment_distance(a2, b1, b2))
         .min(point_to_segment_distance(b1, a1, a2))
         .min(point_to_segment_distance(b2, a1, a2))
+}
+
+/// Clearance, in drawing units (1.08pt), between a half-edge label leader's
+/// end and its label box: past the 0.275pt round cap of the 0.55pt hairline,
+/// it leaves about 0.8pt of white space before the label. draw.typ's
+/// `_half-edge-leader.pad` matches it.
+pub(crate) const LEADER_BOX_PAD: f64 = 0.08;
+/// The largest fraction of the way from a label's center to its anchor at
+/// which a leader may end: a shorter remainder leaves no visible line.
+/// draw.typ's `_half-edge-leader.max-exit` matches it.
+const LEADER_MAX_EXIT: f64 = 0.96;
+/// The cost of a leader entering another label's padded box: a fixed hit, as
+/// much as two labels covering each other entirely, so that the search
+/// avoids any cut, plus [`LEADER_LABEL_DEPTH`] per box size of leader inside
+/// the box.
+const LEADER_LABEL_HIT: f64 = 4.0;
+/// The cost per box size, its smaller side, of a leader inside another label.
+const LEADER_LABEL_DEPTH: f64 = 4.0;
+/// The cost of two leaders crossing: below [`LEADER_LABEL_HIT`], so leaders
+/// rather cross than cut a label, and untangle where the labels have room.
+const LEADER_CROSSING: f64 = 0.5;
+/// The cost of a label with a leader whose padded box meets another label's.
+/// The pairwise overlap cost alone grows with the overlap from the near
+/// misses that its clearance padding penalizes, so it would trade a cut for a
+/// half-covered label. Above a cut, this keeps the labels apart first; the
+/// leader then steps its label out where neither fits.
+///
+/// A label with a leader pays it as well for each obstacle that covers any of
+/// its text, since nodes are painted over labels: the label then steps out to
+/// open space rather than keep a cheaper place partly behind a node.
+const LEADER_LABEL_OVERLAP: f64 = 16.0;
+/// The most labels that settle to make way for one move of a crowded label,
+/// which bounds that search on large graphs.
+const MAKE_WAY_RIPPLE: usize = 8;
+
+/// A half-edge label's leader in the collision search: the segment its label
+/// paints from the `start` anchor on the labelled half to the `end` where it
+/// meets the label's padded box ([`Bounds::leader_end`]). Too short to paint
+/// a line, it is only the anchor's dot, with `end` at `start`. It stops
+/// outside its own label, which it therefore never cuts.
+#[derive(Clone, Copy)]
+struct Leader {
+    start: Point,
+    end: Point,
+}
+
+impl Leader {
+    fn new(anchor: Point, label: Bounds) -> Self {
+        Self {
+            start: anchor,
+            end: label.leader_end(anchor).unwrap_or(anchor),
+        }
+    }
+
+    fn extent(self) -> Bounds {
+        Bounds {
+            left: self.start.0.min(self.end.0),
+            right: self.start.0.max(self.end.0),
+            bottom: self.start.1.min(self.end.1),
+            top: self.start.1.max(self.end.1),
+        }
+    }
+
+    /// The length of this leader inside `bounds`, or `None` when it misses
+    /// them. A dot is inside, with length zero, when its anchor is.
+    fn length_inside(self, bounds: Bounds) -> Option<f64> {
+        let delta = self.end.sub(self.start);
+        let mut low: f64 = 0.0;
+        let mut high: f64 = 1.0;
+        for (start, delta, min, max) in [
+            (self.start.0, delta.0, bounds.left, bounds.right),
+            (self.start.1, delta.1, bounds.bottom, bounds.top),
+        ] {
+            if delta == 0.0 {
+                if start < min || start > max {
+                    return None;
+                }
+            } else {
+                let [from, to] = [min, max].map(|side| (side - start) / delta);
+                low = low.max(from.min(to));
+                high = high.min(from.max(to));
+            }
+        }
+        (low <= high).then(|| (high - low) * delta.length())
+    }
+
+    /// The cost of this leader entering the padded `label` box: see
+    /// [`LEADER_LABEL_HIT`] and [`LEADER_LABEL_DEPTH`].
+    fn label_cost(self, label: Bounds) -> f64 {
+        self.length_inside(label).map_or(0.0, |inside| {
+            let size = (label.right - label.left).min(label.top - label.bottom);
+            LEADER_LABEL_HIT + LEADER_LABEL_DEPTH * inside / size.max(1e-9)
+        })
+    }
+
+    /// Whether this leader and `other` properly cross: the ends of each lie
+    /// strictly on opposite sides of the other. Dots and touching or
+    /// collinear leaders never cross.
+    fn crosses(self, other: Self) -> bool {
+        let side = |from: Point, to: Point, point: Point| to.sub(from).cross(point.sub(from));
+        let opposite = |a: f64, b: f64| (a > 0.0 && b < 0.0) || (a < 0.0 && b > 0.0);
+        opposite(
+            side(self.start, self.end, other.start),
+            side(self.start, self.end, other.end),
+        ) && opposite(
+            side(other.start, other.end, self.start),
+            side(other.start, other.end, self.end),
+        )
+    }
 }
 
 impl CollisionCandidate {
@@ -998,15 +1148,20 @@ impl CandidateRecords {
             batches.push(records);
         }
         let records = if packed.interleave {
-            if batches.len() != 2 || batches[0].len() != batches[1].len() {
-                return Err("interleaving requires two equally sized candidate batches".to_owned());
+            // Consecutive `(left, right)` batches alternate sides, as native
+            // SVG does for the base candidates and then for each gap tier.
+            let (pairs, unpaired) = batches.as_chunks::<2>();
+            if !unpaired.is_empty() || pairs.iter().any(|[left, right]| left.len() != right.len()) {
+                return Err(
+                    "interleaving requires pairs of equally sized candidate batches".to_owned(),
+                );
             }
-            let right = batches.pop().unwrap();
-            let left = batches.pop().unwrap();
-            left.into_iter()
-                .zip(right)
-                .flat_map(|(a, b)| [a, b])
-                .collect()
+            let mut batches = batches.into_iter();
+            let mut records = Vec::with_capacity(expected);
+            while let (Some(left), Some(right)) = (batches.next(), batches.next()) {
+                records.extend(left.into_iter().zip(right).flat_map(|(a, b)| [a, b]));
+            }
+            records
         } else {
             batches.into_iter().flatten().collect()
         };
@@ -1020,8 +1175,13 @@ impl CandidateRecords {
         }
     }
 
-    fn collision_candidates(&self) -> Result<Vec<CollisionCandidate>, String> {
-        match self {
+    /// The numeric search view of these candidates. Each keeps its `anchor`
+    /// only for a label with a `leader`, which may also fix one anchor for all.
+    fn collision_candidates(
+        &self,
+        leader: Option<&LeaderSpec>,
+    ) -> Result<Vec<CollisionCandidate>, String> {
+        let mut candidates: Vec<CollisionCandidate> = match self {
             Self::Expanded(records) => records
                 .iter()
                 .map(|record| {
@@ -1029,8 +1189,8 @@ impl CandidateRecords {
                         .deserialized()
                         .map_err(|error| format!("Invalid label collision candidate: {error}"))
                 })
-                .collect(),
-            Self::Packed(records) => Ok(records
+                .collect::<Result<_, _>>()?,
+            Self::Packed(records) => records
                 .iter()
                 .map(|record| CollisionCandidate {
                     bounds: record.geometry.bounds,
@@ -1043,9 +1203,52 @@ impl CandidateRecords {
                         .iter()
                         .map(|&[[x0, y0], [x1, y1]]| [Point(x0, y0), Point(x1, y1)])
                         .collect(),
+                    anchor: record.geometry.anchor.map(|[x, y]| Point(x, y)),
                 })
-                .collect()),
+                .collect(),
+        };
+        for candidate in &mut candidates {
+            candidate.anchor = match leader {
+                None => None,
+                Some(LeaderSpec {
+                    anchor: Some(anchor),
+                }) => Some(*anchor),
+                Some(LeaderSpec { anchor: None }) => {
+                    Some(candidate.anchor.ok_or(MISSING_LEADER_ANCHOR)?)
+                }
+            };
         }
+        Ok(candidates)
+    }
+
+    /// Checks that every candidate carries the `anchor` a sliding `leader`,
+    /// one without a fixed anchor, starts at. Records without a leader, or
+    /// with a fixed leader anchor, need none. Unlike
+    /// [`Self::collision_candidates`], this reads no other collision field, so
+    /// fixed selection still accepts records that only paint.
+    fn require_leader_anchors(&self, leader: Option<&LeaderSpec>) -> Result<(), String> {
+        #[derive(Deserialize)]
+        struct Anchored {
+            #[serde(default)]
+            anchor: Option<Point>,
+        }
+        if !matches!(leader, Some(LeaderSpec { anchor: None })) {
+            return Ok(());
+        }
+        let anchored = match self {
+            Self::Expanded(records) => records.iter().try_fold(true, |all, record| {
+                record
+                    .deserialized::<Anchored>()
+                    .map(|record| all && record.anchor.is_some())
+                    .map_err(|error| format!("Invalid label collision candidate: {error}"))
+            })?,
+            Self::Packed(records) => records
+                .iter()
+                .all(|record| record.geometry.anchor.is_some()),
+        };
+        anchored
+            .then_some(())
+            .ok_or_else(|| MISSING_LEADER_ANCHOR.to_owned())
     }
 
     fn selected(
@@ -1084,21 +1287,48 @@ impl<'de> Deserialize<'de> for CandidateRecords {
     }
 }
 
+/// The error for a sliding leader's candidate without its own `anchor`.
+const MISSING_LEADER_ANCHOR: &str = "label leader candidates must have an anchor";
+
+/// A half-edge label's leader, the optional `leader` of a search placement:
+/// every candidate then paints a leader from its anchor toward its box (see
+/// [`Leader`]), which no other label should cover and no other leader cross.
+/// Without a fixed `anchor`, each candidate's own `anchor`, its point on the
+/// carrier, starts the leader.
+#[derive(Deserialize)]
+struct LeaderSpec {
+    /// One anchor for every candidate, in canvas coordinates, such as that of
+    /// a label pinned off its half.
+    #[serde(default)]
+    anchor: Option<Point>,
+}
+
 struct CollisionLabel {
     candidates: Vec<CollisionCandidate>,
     records: CandidateRecords,
     edge: Option<ciborium::Value>,
+    /// This label's own extra box padding; `None` uses the search's
+    /// `label-padding`. Small annotations, such as half-edge labels, pad less.
+    label_padding: Option<f64>,
+    leader: Option<LeaderSpec>,
 }
 impl<'de> Deserialize<'de> for CollisionLabel {
     fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
+        #[serde(rename_all = "kebab-case")]
         struct Input {
             candidates: CandidateRecords,
             edge: Option<ciborium::Value>,
+            #[serde(default)]
+            label_padding: Option<f64>,
+            #[serde(default)]
+            leader: Option<LeaderSpec>,
         }
         let Input {
             candidates: records,
             edge,
+            label_padding,
+            leader,
         } = Input::deserialize(de)?;
         // The all-singleton helper returns records unchanged, even when no
         // collision fields exist. Build the numeric view only for a real search.
@@ -1107,6 +1337,8 @@ impl<'de> Deserialize<'de> for CollisionLabel {
             candidates,
             records,
             edge,
+            label_padding,
+            leader,
         })
     }
 }
@@ -1160,9 +1392,13 @@ struct CollisionGeometry {
     pair_cost_cache: Vec<Cell<(usize, usize, usize, f64)>>,
     boxes: Vec<Vec<Bounds>>,
     areas: Vec<Vec<f64>>,
+    /// Per label, the union of its candidates' footprints: boxes, leaders and
+    /// arrows.
     extents: Vec<Bounds>,
     costs: Vec<Vec<ciborium::Value>>,
     arrows: Vec<Vec<Vec<Bounds>>>,
+    /// Per label and candidate, the half-edge leader it paints, if any.
+    leaders: Vec<Vec<Option<Leader>>>,
     coordinated: bool,
 }
 
@@ -1266,6 +1502,108 @@ impl ExponentialCheck {
 }
 
 impl CollisionGeometry {
+    fn new(pair_padding: f64, coordinated: bool, labels: usize) -> Self {
+        Self {
+            pair_padding,
+            pair_envelopes: Vec::new(),
+            pair_offsets: Vec::new(),
+            pair_cost_cache: Vec::new(),
+            boxes: Vec::with_capacity(labels),
+            areas: Vec::with_capacity(labels),
+            extents: Vec::new(),
+            costs: Vec::with_capacity(labels),
+            arrows: Vec::with_capacity(labels),
+            leaders: Vec::with_capacity(labels),
+            coordinated,
+        }
+    }
+
+    /// A candidate's padded box with its leader: all its pairwise geometry
+    /// apart from its arrows.
+    fn reach(&self, label: usize, choice: usize) -> Bounds {
+        let bounds = self.boxes[label][choice];
+        self.leaders[label][choice].map_or(bounds, |leader| bounds.union(leader.extent()))
+    }
+
+    /// A candidate's [`Self::reach`] with its arrows: everything its pair
+    /// costs can touch. An arrow with a NaN side, which a union would drop,
+    /// reaches everywhere.
+    fn footprint(&self, label: usize, choice: usize) -> Bounds {
+        const EVERYWHERE: Bounds = Bounds {
+            left: f64::NEG_INFINITY,
+            right: f64::INFINITY,
+            bottom: f64::NEG_INFINITY,
+            top: f64::INFINITY,
+        };
+        self.arrows[label][choice]
+            .iter()
+            .fold(self.reach(label, choice), |all, &arrow| {
+                let sides = [arrow.left, arrow.right, arrow.bottom, arrow.top];
+                if sides.iter().any(|side| side.is_nan()) {
+                    EVERYWHERE
+                } else {
+                    all.union(arrow)
+                }
+            })
+    }
+
+    /// Index the pair search once every label's candidates are pushed: the
+    /// label extents, the candidates' pair envelopes and the pair cost cache.
+    fn index_pairs(&mut self) {
+        self.extents = (0..self.boxes.len())
+            .map(|label| {
+                (0..self.boxes[label].len())
+                    .map(|choice| self.footprint(label, choice))
+                    .reduce(Bounds::union)
+                    .expect("labels have at least one candidate")
+            })
+            .collect();
+        // Build envelopes only where the original area/division arithmetic is
+        // finite. Nonfinite geometry keeps the original per-piece evaluation.
+        let finite = |b: &Bounds| {
+            [b.left, b.right, b.bottom, b.top]
+                .iter()
+                .all(|v| v.is_finite())
+                && ((b.right - b.left) * (b.top - b.bottom)).is_finite()
+        };
+        self.pair_envelopes = (0..self.boxes.len())
+            .map(|i| {
+                (0..self.boxes[i].len())
+                    .map(|c| {
+                        let reach = self.reach(i, c);
+                        (finite(&reach)
+                            && self.areas[i][c].is_finite()
+                            && self.arrows[i][c].iter().all(finite))
+                        .then(|| {
+                            self.arrows[i][c]
+                                .iter()
+                                .fold(reach, |all, &arrow| all.union(arrow))
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut candidates = 0;
+        self.pair_offsets = self
+            .boxes
+            .iter()
+            .map(|boxes| {
+                let offset = candidates;
+                candidates += boxes.len();
+                offset
+            })
+            .collect();
+        // Bound cache memory independently of graph/candidate counts. The
+        // wrapping slot calculation remains safe because hits compare full keys.
+        let capacity = candidates
+            .saturating_mul(self.boxes.len())
+            .clamp(1, 65_536)
+            .next_power_of_two();
+        self.pair_cost_cache = (0..capacity)
+            .map(|_| Cell::new((usize::MAX, usize::MAX, usize::MAX, 0.0)))
+            .collect();
+    }
+
     fn pair_cost(&self, i: usize, choice: usize, j: usize, other: usize, padding: f64) -> f64 {
         // Keep the most recent partner choice for each (candidate, label).
         // Costs are directional: reversing the operands changes addition order.
@@ -1283,10 +1621,15 @@ impl CollisionGeometry {
         }
         // Finite text/arrow envelopes can prove every overlap term is zero.
         // local_cost still adds that zero, preserving numeric types and -0.0.
+        // A leader touching a box already costs a hit, so envelopes with a
+        // leader must stay strictly apart.
         let separated = match (
             self.pair_envelopes[i][choice],
             self.pair_envelopes[j][other],
         ) {
+            (Some(left), Some(right)) if self.led(i, choice, j, other) => {
+                !left.meets(right, padding)
+            }
             (Some(left), Some(right)) => left.overlap(right, padding) == 0.0,
             _ => false,
         };
@@ -1327,6 +1670,44 @@ impl CollisionGeometry {
             let arrow_area = (arrow.right - arrow.left) * (arrow.top - arrow.bottom);
             cost += 2.0 * bounds.overlap(arrow, padding) / area.min(arrow_area).max(1e-9);
         }
+        cost + self.leader_pair_cost(i, choice, j, other)
+    }
+
+    /// Whether either of two candidates paints a leader.
+    fn led(&self, i: usize, choice: usize, j: usize, other: usize) -> bool {
+        self.leaders[i][choice].is_some() || self.leaders[j][other].is_some()
+    }
+
+    /// The leader terms between two candidates: each leader entering the
+    /// other's padded box, their crossing, and, if either has a leader, their
+    /// padded boxes meeting ([`LEADER_LABEL_OVERLAP`]). Evaluated in label
+    /// order, the sum is the same for either operand order, so annealing
+    /// deltas stay consistent with the total energy. Labels without leaders
+    /// keep their original pair cost.
+    fn leader_pair_cost(&self, i: usize, choice: usize, j: usize, other: usize) -> f64 {
+        let ((i, choice), (j, other)) = if i <= j {
+            ((i, choice), (j, other))
+        } else {
+            ((j, other), (i, choice))
+        };
+        let (first, second) = (self.leaders[i][choice], self.leaders[j][other]);
+        let mut cost = 0.0;
+        if let Some(leader) = first {
+            cost += leader.label_cost(self.boxes[j][other]);
+        }
+        if let Some(leader) = second {
+            cost += leader.label_cost(self.boxes[i][choice]);
+        }
+        if let (Some(first), Some(second)) = (first, second) {
+            if first.crosses(second) {
+                cost += LEADER_CROSSING;
+            }
+        }
+        if (first.is_some() || second.is_some())
+            && self.boxes[i][choice].overlap(self.boxes[j][other], 0.0) > 0.0
+        {
+            cost += LEADER_LABEL_OVERLAP;
+        }
         cost
     }
 
@@ -1345,13 +1726,97 @@ impl CollisionGeometry {
                 continue;
             }
             // Preserve the original label-only search's zero-term elision.
-            // Arrows may extend beyond the text's candidate envelope.
-            if !self.coordinated && self.extents[i].overlap(self.boxes[j][other], padding) == 0.0 {
-                continue;
+            // Arrows may extend beyond the text's candidate envelope, so both
+            // sides include them: an arrow covering a distant label is never
+            // skipped. Leaders lie within both labels' extents and footprints,
+            // and must stay strictly apart from the other label, as in
+            // `pair_cost`.
+            if !self.coordinated {
+                let (extent, footprint) = (self.extents[i], self.footprint(j, other));
+                let apart = if self.led(i, choice, j, other) {
+                    !extent.meets(footprint, padding)
+                } else {
+                    extent.overlap(footprint, padding) == 0.0
+                };
+                if apart {
+                    continue;
+                }
             }
             cost = Cost::Float(cost.float() + self.pair_cost(i, choice, j, other, padding));
         }
         cost
+    }
+
+    /// The energy the search minimizes: every label's own cost and every
+    /// pair's cost once.
+    fn energy(&self, costs: &[Vec<Cost>], choices: &[usize], padding: f64) -> f64 {
+        (0..choices.len())
+            .map(|i| {
+                let pairs: f64 = (i + 1..choices.len())
+                    .map(|j| self.pair_cost(i, choices[i], j, choices[j], padding))
+                    .sum();
+                costs[i][choices[i]].float() + pairs
+            })
+            .sum()
+    }
+
+    /// The choices after `label` moves to its candidate that lowers the
+    /// [`Self::energy`] most once the labels it then meets make way: every
+    /// other movable label the box, leader or arrows of a moved label meet
+    /// settles on its best candidate beside them, breadth-first from `label`
+    /// and each once, up to [`MAKE_WAY_RIPPLE`] labels; `None` if no such
+    /// move lowers the energy.
+    fn make_way(
+        &self,
+        costs: &[Vec<Cost>],
+        label: usize,
+        choices: &[usize],
+        padding: f64,
+    ) -> Option<Vec<usize>> {
+        let mut lowest = self.energy(costs, choices, padding) - 1e-12;
+        let mut best = None;
+        for candidate in 0..self.boxes[label].len() {
+            if candidate == choices[label] {
+                continue;
+            }
+            let mut proposed = choices.to_vec();
+            proposed[label] = candidate;
+            let mut moved = vec![false; choices.len()];
+            moved[label] = true;
+            let mut settled_count = 0;
+            let mut queue = VecDeque::from([label]);
+            while let Some(mover) = queue.pop_front() {
+                for other in 0..choices.len() {
+                    if settled_count == MAKE_WAY_RIPPLE
+                        || moved[other]
+                        || self.boxes[other].len() <= 1
+                        || self.pair_cost(mover, proposed[mover], other, proposed[other], padding)
+                            <= 1e-12
+                    {
+                        continue;
+                    }
+                    let settled = (0..self.boxes[other].len())
+                        .map(|choice| {
+                            let cost =
+                                self.local_cost(costs, other, choice, &proposed, None, padding);
+                            (choice, cost.float())
+                        })
+                        .min_by(|left, right| left.1.total_cmp(&right.1));
+                    if let Some((choice, _)) = settled {
+                        proposed[other] = choice;
+                    }
+                    moved[other] = true;
+                    settled_count += 1;
+                    queue.push_back(other);
+                }
+            }
+            let energy = self.energy(costs, &proposed, padding);
+            if energy < lowest {
+                lowest = energy;
+                best = Some(proposed);
+            }
+        }
+        best
     }
 
     fn search(&self, math: &SearchMath) -> Result<SearchResult, String> {
@@ -1361,11 +1826,13 @@ impl CollisionGeometry {
             || self.extents.len() != count
             || self.costs.len() != count
             || self.arrows.len() != count
+            || self.leaders.len() != count
             || (0..count).any(|i| {
                 self.boxes[i].is_empty()
                     || self.areas[i].len() != self.boxes[i].len()
                     || self.costs[i].len() != self.boxes[i].len()
                     || self.arrows[i].len() != self.boxes[i].len()
+                    || self.leaders[i].len() != self.boxes[i].len()
             })
         {
             return Err("invalid label search geometry or temperature schedule".to_owned());
@@ -1488,7 +1955,11 @@ impl CollisionGeometry {
                 }
             }
         }
-        if self.coordinated {
+        // Coordinated annotations and half-edge labels with leaders, whose
+        // collisions cost more than any single move can pay back, escape in
+        // pairs; ordinary labels keep their annealed choices.
+        let led = self.leaders.iter().flatten().any(Option::is_some);
+        if self.coordinated || led {
             choices.clone_from(&best_choices);
             for _ in 0..2 {
                 for i in 0..count {
@@ -1497,6 +1968,7 @@ impl CollisionGeometry {
                     }
                     for j in i + 1..count {
                         if self.boxes[j].len() <= 1
+                            || !(self.coordinated || self.led(i, choices[i], j, choices[j]))
                             || self.pair_cost(i, choices[i], j, choices[j], math.pair_padding)
                                 <= 1e-12
                         {
@@ -1543,6 +2015,38 @@ impl CollisionGeometry {
                     }
                 }
             }
+            // A label still covering another, under or across another's
+            // leader, or with a leader of its own on an obstacle may be boxed
+            // in by third labels, so that neither a single nor a joint move
+            // helps: let it move and every label it then meets make way.
+            for _ in 0..2 {
+                let mut moved = false;
+                for label in 0..count {
+                    let choice = choices[label];
+                    let defect = (self.coordinated || self.leaders[label][choice].is_some())
+                        && costs[label][choice].float() >= LEADER_LABEL_HIT;
+                    let collides = |other: usize| {
+                        let theirs = choices[other];
+                        other != label
+                            && (self.coordinated || self.led(label, choice, other, theirs))
+                            && (self.boxes[label][choice].overlap(self.boxes[other][theirs], 0.0)
+                                > 0.0
+                                || self.leader_pair_cost(label, choice, other, theirs)
+                                    >= LEADER_CROSSING)
+                    };
+                    if self.boxes[label].len() <= 1 || !(defect || (0..count).any(collides)) {
+                        continue;
+                    }
+                    if let Some(better) = self.make_way(&costs, label, &choices, math.pair_padding)
+                    {
+                        choices = better;
+                        moved = true;
+                    }
+                }
+                if !moved {
+                    break;
+                }
+            }
             best_choices = choices;
         }
         Ok(SearchResult {
@@ -1560,25 +2064,16 @@ impl CollisionGeometry {
 
 impl CollisionSpec {
     fn geometry(&self, pair_padding: f64) -> Result<CollisionGeometry, String> {
-        let mut geometry = CollisionGeometry {
-            pair_padding,
-            pair_envelopes: Vec::new(),
-            pair_offsets: Vec::new(),
-            pair_cost_cache: Vec::new(),
-            boxes: Vec::with_capacity(self.placements.len()),
-            areas: Vec::with_capacity(self.placements.len()),
-            extents: Vec::with_capacity(self.placements.len()),
-            costs: Vec::with_capacity(self.placements.len()),
-            arrows: Vec::with_capacity(self.placements.len()),
-            coordinated: self.coordinated,
-        };
+        let mut geometry =
+            CollisionGeometry::new(pair_padding, self.coordinated, self.placements.len());
         let grid = LineGrid::new(&self.edge_lines);
         let mut scratch = Vec::new();
         for label in &self.placements {
+            let padding = label.label_padding.unwrap_or(self.label_padding);
             let boxes: Vec<_> = label
                 .candidates
                 .iter()
-                .map(|candidate| candidate.bounds.expanded(self.label_padding))
+                .map(|candidate| candidate.bounds.expanded(padding))
                 .collect();
             let extent = boxes
                 .iter()
@@ -1613,6 +2108,11 @@ impl CollisionSpec {
                         bounds.overlap(obstacle.bounds, self.obstacle_padding)
                     });
                     cost += overlap / area.max(1e-9);
+                    if candidate.anchor.is_some()
+                        && obstacle.is_some_and(|obstacle| raw.overlap(obstacle.bounds, 0.0) > 0.0)
+                    {
+                        cost += LEADER_LABEL_OVERLAP;
+                    }
                     for &arrow in &candidate.arrow_bounds {
                         let arrow_area = (arrow.right - arrow.left) * (arrow.top - arrow.bottom);
                         cost += obstacle.map_or(0.0, |obstacle| {
@@ -1643,59 +2143,22 @@ impl CollisionSpec {
                     .map(|candidate| candidate.arrow_bounds.clone())
                     .collect(),
             );
+            geometry.leaders.push(
+                label
+                    .candidates
+                    .iter()
+                    .map(|candidate| {
+                        candidate
+                            .anchor
+                            .map(|anchor| Leader::new(anchor, candidate.bounds))
+                    })
+                    .collect(),
+            );
             geometry.boxes.push(boxes);
             geometry.areas.push(areas);
-            geometry.extents.push(extent);
             geometry.costs.push(costs);
         }
-        // Build envelopes only where the original area/division arithmetic is
-        // finite. Nonfinite geometry keeps the original per-piece evaluation.
-        geometry.pair_envelopes = geometry
-            .boxes
-            .iter()
-            .enumerate()
-            .map(|(i, boxes)| {
-                boxes
-                    .iter()
-                    .enumerate()
-                    .map(|(c, bounds)| {
-                        let finite = |b: &Bounds| {
-                            [b.left, b.right, b.bottom, b.top]
-                                .iter()
-                                .all(|v| v.is_finite())
-                                && ((b.right - b.left) * (b.top - b.bottom)).is_finite()
-                        };
-                        (finite(bounds)
-                            && geometry.areas[i][c].is_finite()
-                            && geometry.arrows[i][c].iter().all(finite))
-                        .then(|| {
-                            geometry.arrows[i][c]
-                                .iter()
-                                .fold(*bounds, |all, &arrow| all.union(arrow))
-                        })
-                    })
-                    .collect()
-            })
-            .collect();
-        let mut candidates = 0;
-        geometry.pair_offsets = geometry
-            .boxes
-            .iter()
-            .map(|boxes| {
-                let offset = candidates;
-                candidates += boxes.len();
-                offset
-            })
-            .collect();
-        // Bound cache memory independently of graph/candidate counts. The
-        // wrapping slot calculation remains safe because hits compare full keys.
-        let capacity = candidates
-            .saturating_mul(geometry.boxes.len())
-            .clamp(1, 65_536)
-            .next_power_of_two();
-        geometry.pair_cost_cache = (0..capacity)
-            .map(|_| Cell::new((usize::MAX, usize::MAX, usize::MAX, 0.0)))
-            .collect();
+        geometry.index_pairs();
         Ok(geometry)
     }
 }
@@ -1716,6 +2179,11 @@ struct Candidate {
     cost: f64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     arrow_lines: Vec<[[f64; 2]; 2]>,
+    /// The candidate's frame point on its carrier, in canvas coordinates:
+    /// where a half-edge label's leader starts. Packets from before leaders
+    /// lack it; only a leader without a fixed anchor needs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    anchor: Option<[f64; 2]>,
 }
 
 impl Candidate {
@@ -1727,7 +2195,8 @@ impl Candidate {
         arrow_bounds: ciborium::Value,
     ) -> Result<ciborium::Value, String> {
         // This is the public annotation record, in the same field order as its
-        // Typst constructor. Candidate-only clearance intermediates stay native.
+        // Typst constructor, followed by the `anchor` a half-edge leader starts
+        // from. Candidate-only clearance intermediates stay native.
         #[derive(Serialize)]
         #[serde(rename_all = "kebab-case")]
         struct Selection {
@@ -1740,6 +2209,8 @@ impl Candidate {
             bounds: Bounds,
             cost: f64,
             arrow_bounds: ciborium::Value,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            anchor: Option<[f64; 2]>,
         }
         ciborium::Value::serialized(&Selection {
             position: self.position,
@@ -1751,6 +2222,7 @@ impl Candidate {
             bounds: self.bounds,
             cost: self.cost,
             arrow_bounds,
+            anchor: self.anchor,
         })
         .map_err(|e| e.to_string())
     }
@@ -1775,7 +2247,37 @@ impl CandidateSpec {
         }
     }
 
+    /// The box corners at a frame with `tangent`, moved by [`Self::along`]:
+    /// `|along|` times the box's extent behind its placement point along the
+    /// transformed tangent, forward or backward by its sign. Also returns that
+    /// move in local coordinates, by which the drawn content follows its box.
+    fn corners_along(&self, tangent: [f64; 2]) -> ([[f64; 3]; 4], [f64; 2]) {
+        let transformed = self.transform.point(tangent);
+        let direction: [f64; 3] = array::from_fn(|i| transformed[i] - self.origin[i]);
+        let length = direction.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if self.along == 0.0 || length <= 1e-9 {
+            return (self.corners, [0.0; 2]);
+        }
+        let unit = direction.map(|x| x * self.along.signum() / length);
+        let behind = self
+            .corners
+            .iter()
+            .map(|corner| -(0..3).map(|i| corner[i] * unit[i]).sum::<f64>())
+            .fold(f64::NEG_INFINITY, f64::max);
+        let shift = self.along.abs() * behind;
+        // `direction` is the transform's linear part applied to `tangent`, so
+        // this local move transforms to the corners' `unit * shift`.
+        let local = tangent.map(|x| x * self.along.signum() * shift / length);
+        let corners = self
+            .corners
+            .map(|corner| array::from_fn(|i| corner[i] + unit[i] * shift));
+        (corners, local)
+    }
+
     fn candidates_for_tiers(&self, tiers: &[GapTier]) -> Result<Vec<Vec<Candidate>>, String> {
+        if !self.along.is_finite() {
+            return Err(format!("label `along` must be finite, got {}", self.along));
+        }
         if self.frames.len() != self.positions.len() {
             return Err("label frames and positions must have equal lengths".to_owned());
         }
@@ -1800,7 +2302,6 @@ impl CandidateSpec {
                 .map(|path| PathLinesSpec::flattened(path, &self.transform, self.accuracy))
                 .collect()
         });
-        let base_corners = self.corners.map(|[x, y, _]| Point(x, y));
         let precomputed: Vec<_> = self
             .positions
             .iter()
@@ -1823,11 +2324,12 @@ impl CandidateSpec {
                 let transformed = self.transform.point(normal);
                 let outward: [f64; 3] = std::array::from_fn(|i| transformed[i] - self.origin[i]);
                 let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                let (corners, trail) = self.corners_along(frame.tangent);
                 let normal_squared = dot(outward, outward);
                 let nearest = if (self.clear_box || self.endpoint_direction.is_some())
                     && normal_squared > 1e-18
                 {
-                    self.corners
+                    corners
                         .iter()
                         .map(|&corner| dot(corner, outward))
                         .fold(f64::INFINITY, f64::min)
@@ -1862,6 +2364,8 @@ impl CandidateSpec {
                     Point(fx, fy),
                     normal,
                     outward,
+                    corners,
+                    trail,
                     nearest,
                     arrow_lines,
                     base_cost,
@@ -1884,6 +2388,8 @@ impl CandidateSpec {
                             frame_xy,
                             normal,
                             outward,
+                            corners,
+                            trail,
                             nearest,
                             arrow_lines,
                             base_cost,
@@ -1893,7 +2399,7 @@ impl CandidateSpec {
                                 AttachmentSpec::offset_over(
                                     &path_lines[*index],
                                     &carrier_lines,
-                                    base_corners,
+                                    corners.map(|[x, y, _]| Point(x, y)),
                                     *frame_xy,
                                     Point(outward[0], outward[1]),
                                     gap,
@@ -1902,17 +2408,19 @@ impl CandidateSpec {
                             } else {
                                 initial
                             };
-                            let position = if self.fixed && self.endpoint_direction.is_none() {
+                            let placed = if self.fixed && self.endpoint_direction.is_none() {
                                 *frame_point
                             } else {
                                 std::array::from_fn(|i| frame_point[i] + normal[i] * offset)
                             };
-                            let center = self.transform.point(position);
-                            let bounds = self
-                                .corners
+                            // The corners, relative to `placed`, already trail
+                            // along the tangent; the drawn content follows them
+                            // by the same move in local coordinates.
+                            let center = self.transform.point(placed);
+                            let bounds = corners
                                 .map(|corner| std::array::from_fn(|i| center[i] + corner[i]));
                             Candidate {
-                                position,
+                                position: array::from_fn(|i| placed[i] + trail[i]),
                                 normal: *normal,
                                 outward: *outward,
                                 nearest: *nearest,
@@ -1938,6 +2446,7 @@ impl CandidateSpec {
                                 },
                                 cost: *base_cost + bias,
                                 arrow_lines: arrow_lines.clone(),
+                                anchor: Some([frame_xy.0, frame_xy.1]),
                             }
                         },
                     )
@@ -1976,7 +2485,13 @@ pub fn search_bytes(arg: &[u8], math: &[u8]) -> Result<Vec<u8>, String> {
         let selected: Vec<_> = spec
             .placements
             .iter()
-            .map(|label| label.records.selected(0, None))
+            .map(|label| {
+                // A sliding leader starts at its candidate's own anchor.
+                label
+                    .records
+                    .require_leader_anchors(label.leader.as_ref())?;
+                label.records.selected(0, None)
+            })
             .collect::<Result<_, _>>()?;
         SearchResult {
             choices: vec![0; spec.placements.len()],
@@ -1997,7 +2512,7 @@ pub fn search_bytes(arg: &[u8], math: &[u8]) -> Result<Vec<u8>, String> {
         }
     } else {
         for label in &mut spec.placements {
-            label.candidates = label.records.collision_candidates()?;
+            label.candidates = label.records.collision_candidates(label.leader.as_ref())?;
         }
         let mut result = spec.geometry(math.pair_padding)?.search(&math)?;
         result.selected = spec
@@ -2208,6 +2723,8 @@ pub fn stroke_lines_bytes(arg: &[u8]) -> Result<Vec<u8>, String> {
 #[cfg(feature = "svg")]
 pub(crate) mod native {
     use super::*;
+    #[cfg(test)]
+    use ciborium::Value;
 
     const IDENTITY: Transform = Transform([
         [1.0, 0.0, 0.0, 0.0],
@@ -2230,10 +2747,48 @@ pub(crate) mod native {
         pub path_index: usize,
         pub path_shift: f64,
         pub arrow_lines: Vec<[[f64; 2]; 2]>,
+        /// The candidate's frame point on its carrier.
+        pub anchor: [f64; 2],
+    }
+
+    /// A candidate in the order in which the search sees it.
+    #[cfg(test)]
+    pub(crate) struct SearchedCandidate {
+        pub bounds: [f64; 4],
+        pub cost: f64,
+        pub anchor: Option<[f64; 2]>,
+    }
+
+    /// The candidates of a label's `value`, packed or expanded as draw.typ
+    /// sends them, in the search's order, each with its own anchor as a leader
+    /// label reads it.
+    #[cfg(test)]
+    pub(crate) fn searched_candidates(value: Value) -> Result<Vec<SearchedCandidate>, String> {
+        CandidateRecords::from_value(value)?
+            .collision_candidates(Some(&LeaderSpec { anchor: None }))?
+            .into_iter()
+            .map(|candidate| {
+                let Bounds {
+                    left,
+                    right,
+                    bottom,
+                    top,
+                } = candidate.bounds;
+                Ok(SearchedCandidate {
+                    bounds: [left, right, bottom, top],
+                    cost: candidate
+                        .cost
+                        .as_float()
+                        .ok_or("packed candidate costs are floats")?,
+                    anchor: candidate.anchor.map(|Point(x, y)| [x, y]),
+                })
+            })
+            .collect()
     }
 
     pub(crate) type NativeCubic = ([f64; 2], [f64; 2], [f64; 2], [f64; 2]);
 
+    #[derive(Clone, Copy)]
     pub(crate) struct NativeCandidateInput<'a> {
         pub frames: &'a [([f64; 2], [f64; 2])],
         pub positions: &'a [f64],
@@ -2252,6 +2807,8 @@ pub(crate) mod native {
         pub endpoint_direction: Option<[f64; 2]>,
         pub carrier: Option<&'a [NativeCubic]>,
         pub arrow_paths: Option<&'a [Vec<NativeCubic>]>,
+        /// See `CandidateSpec::along`.
+        pub along: f64,
     }
 
     fn to_cubic(c: NativeCubic) -> CubicSegment {
@@ -2300,6 +2857,7 @@ pub(crate) mod native {
             bias: 0.0,
             avoid_arrow_edges: input.avoid_arrow_edges,
             tiers: Vec::new(),
+            along: input.along,
             clear_box: input.clear_box,
             fixed: input.fixed,
         };
@@ -2320,6 +2878,9 @@ pub(crate) mod native {
                         path_index: c.path_index,
                         path_shift: c.path_shift,
                         arrow_lines: c.arrow_lines,
+                        anchor: c
+                            .anchor
+                            .expect("generated label candidates carry their frame point"),
                     })
                     .collect()
             })
@@ -2399,10 +2960,15 @@ pub(crate) mod native {
         pub corners: [[f64; 2]; 4],
         pub arrow_bounds: &'a [[f64; 4]],
         pub arrow_lines: &'a [[[f64; 2]; 2]],
+        /// The anchor of the half-edge leader this candidate paints, if any.
+        pub anchor: Option<[f64; 2]>,
     }
 
     pub(crate) struct NativeSearchPlacement<'a> {
         pub candidates: Vec<NativeSearchCandidate<'a>>,
+        /// This label's extra box padding; `None` uses
+        /// [`NativeSearchParams::label_padding`].
+        pub label_padding: Option<f64>,
     }
 
     fn to_bounds(b: [f64; 4]) -> Bounds {
@@ -2412,6 +2978,14 @@ pub(crate) mod native {
             bottom: b[2],
             top: b[3],
         }
+    }
+
+    /// Where a half-edge leader from `anchor` meets the padded label `bounds`
+    /// (`[left, right, bottom, top]`); see [`Bounds::leader_end`].
+    pub(crate) fn leader_end(bounds: [f64; 4], [x, y]: [f64; 2]) -> Option<[f64; 2]> {
+        to_bounds(bounds)
+            .leader_end(Point(x, y))
+            .map(|Point(x, y)| [x, y])
     }
 
     pub(crate) struct NativeSearchParams<'a> {
@@ -2450,31 +3024,19 @@ pub(crate) mod native {
         let obs_bounds: Vec<Bounds> = obstacles.iter().copied().map(to_bounds).collect();
         let fixed_bounds: Vec<Bounds> = fixed_arrows.iter().copied().map(to_bounds).collect();
 
-        let mut geometry = CollisionGeometry {
-            pair_padding,
-            pair_envelopes: Vec::new(),
-            pair_offsets: Vec::new(),
-            pair_cost_cache: Vec::new(),
-            boxes: Vec::with_capacity(placements.len()),
-            areas: Vec::with_capacity(placements.len()),
-            extents: Vec::with_capacity(placements.len()),
-            costs: Vec::with_capacity(placements.len()),
-            arrows: Vec::with_capacity(placements.len()),
-            coordinated: true,
-        };
+        let mut geometry = CollisionGeometry::new(pair_padding, true, placements.len());
 
         let mut arrow_buf: Vec<[Point; 2]> = Vec::new();
         for label in placements {
+            let padding = label.label_padding.unwrap_or(label_padding);
             let boxes: Vec<Bounds> = label
                 .candidates
                 .iter()
-                .map(|c| to_bounds(c.bounds).expanded(label_padding))
+                .map(|c| to_bounds(c.bounds).expanded(padding))
                 .collect();
-            let extent = boxes
-                .iter()
-                .copied()
-                .reduce(Bounds::union)
-                .ok_or("labels must have at least one candidate")?;
+            if boxes.is_empty() {
+                return Err("labels must have at least one candidate".to_owned());
+            }
             let mut areas = Vec::with_capacity(boxes.len());
             let mut costs = Vec::with_capacity(boxes.len());
             let mut arrows = Vec::with_capacity(boxes.len());
@@ -2500,6 +3062,7 @@ pub(crate) mod native {
                     corners: Some(candidate.corners.map(|[x, y]| Point(x, y))),
                     arrow_bounds: Vec::new(),
                     arrow_lines: Vec::new(),
+                    anchor: None,
                 };
                 let text_cost = cc.text_edge_intersection(&stroke_lines, &grid, &mut scratch);
                 let arrow_cost = if candidate.arrow_lines.is_empty() {
@@ -2535,6 +3098,9 @@ pub(crate) mod native {
                 let mut cost = initial.float();
                 for &obs in &obs_bounds {
                     cost += bounds.overlap(obs, obstacle_padding) / area.max(1e-9);
+                    if candidate.anchor.is_some() && raw.overlap(obs, 0.0) > 0.0 {
+                        cost += LEADER_LABEL_OVERLAP;
+                    }
                     for &arrow in &cand_arrows {
                         let arrow_area = (arrow.right - arrow.left) * (arrow.top - arrow.bottom);
                         cost += arrow.overlap(obs, obstacle_padding) / arrow_area.max(1e-9);
@@ -2554,56 +3120,22 @@ pub(crate) mod native {
                 arrows.push(cand_arrows);
             }
             geometry.arrows.push(arrows);
+            geometry.leaders.push(
+                label
+                    .candidates
+                    .iter()
+                    .map(|candidate| {
+                        candidate
+                            .anchor
+                            .map(|[x, y]| Leader::new(Point(x, y), to_bounds(candidate.bounds)))
+                    })
+                    .collect(),
+            );
             geometry.boxes.push(boxes);
             geometry.areas.push(areas);
-            geometry.extents.push(extent);
             geometry.costs.push(costs);
         }
-
-        geometry.pair_envelopes = geometry
-            .boxes
-            .iter()
-            .enumerate()
-            .map(|(i, boxes)| {
-                boxes
-                    .iter()
-                    .enumerate()
-                    .map(|(c, bounds)| {
-                        let finite = |b: &Bounds| {
-                            [b.left, b.right, b.bottom, b.top]
-                                .iter()
-                                .all(|v| v.is_finite())
-                                && ((b.right - b.left) * (b.top - b.bottom)).is_finite()
-                        };
-                        (finite(bounds)
-                            && geometry.areas[i][c].is_finite()
-                            && geometry.arrows[i][c].iter().all(finite))
-                        .then(|| {
-                            geometry.arrows[i][c]
-                                .iter()
-                                .fold(*bounds, |all, &arrow| all.union(arrow))
-                        })
-                    })
-                    .collect()
-            })
-            .collect();
-        let mut total_candidates = 0;
-        geometry.pair_offsets = geometry
-            .boxes
-            .iter()
-            .map(|boxes| {
-                let offset = total_candidates;
-                total_candidates += boxes.len();
-                offset
-            })
-            .collect();
-        let capacity = total_candidates
-            .saturating_mul(geometry.boxes.len())
-            .clamp(1, 65_536)
-            .next_power_of_two();
-        geometry.pair_cost_cache = (0..capacity)
-            .map(|_| Cell::new((usize::MAX, usize::MAX, usize::MAX, 0.0)))
-            .collect();
+        geometry.index_pairs();
 
         let math = SearchMath {
             temperatures: temperatures.to_vec(),
@@ -2619,7 +3151,12 @@ pub(crate) mod native {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "svg")]
+    use super::native::{NativeCandidate, NativeCandidateInput, NativeSearchPlacement};
     use super::*;
+    use crate::graph_api;
+    use ciborium::{de, Value};
+    use serde_json::{json, Value as JsonValue};
 
     fn wire_value(value: serde_json::Value) -> ciborium::Value {
         ciborium::Value::serialized(&value).unwrap()
@@ -2698,6 +3235,126 @@ mod tests {
         *wire_field(placement, "candidates") = candidates;
         value
     }
+    /// Packed candidates from before half-edge leaders carry no `anchor`: they
+    /// still select and search, and only a leader without a fixed anchor, which
+    /// starts at each candidate's own, requires one.
+    #[test]
+    fn packed_candidates_without_anchors_select_and_search() {
+        let encode = |value: &Value| graph_api::encode_cbor(value).unwrap();
+        let has_anchor = |record: &Value| {
+            record
+                .as_map()
+                .unwrap()
+                .iter()
+                .any(|(key, _)| key.as_text() == Some("anchor"))
+        };
+        let current = packed_candidate_wire();
+        let first = |packed: &Value| -> Value {
+            de::from_reader(first_bytes(&encode(packed)).unwrap().as_slice()).unwrap()
+        };
+        assert!(has_anchor(&first(&current)));
+        let mut legacy = current.clone();
+        edit_packed_records(&mut legacy, |records| strip_anchors(records));
+        assert!(!has_anchor(&first(&legacy)));
+        let search = |leader| search_with_leader(&legacy, false, leader);
+        search(None).unwrap();
+        search(Some(json!({"anchor": [0.0, 0.0]}))).unwrap();
+        assert_eq!(search(Some(json!({}))).unwrap_err(), MISSING_LEADER_ANCHOR);
+    }
+
+    /// Fixed selection of singleton candidates skips the search, but a sliding
+    /// leader still starts at its candidate's own `anchor`, which it requires.
+    /// A fixed leader anchor, or no leader, keeps accepting legacy records.
+    #[test]
+    fn fixed_selection_requires_sliding_leader_anchors() {
+        let mut singleton = packed_candidate_wire();
+        *wire_field(&mut singleton, "interleave") = Value::Bool(false);
+        let batches = wire_field(&mut singleton, "batches")
+            .as_array_mut()
+            .unwrap();
+        batches.truncate(1);
+        wire_field(&mut batches[0], "positions")
+            .as_array_mut()
+            .unwrap()
+            .truncate(1);
+        edit_packed_records(&mut singleton, |records| records.truncate(1));
+        let mut legacy = singleton.clone();
+        edit_packed_records(&mut legacy, |records| strip_anchors(records));
+
+        let sliding = || Some(json!({}));
+        let pinned = || Some(json!({"anchor": [0.0, 0.0]}));
+        search_with_leader(&singleton, true, sliding()).unwrap();
+        assert_eq!(
+            search_with_leader(&legacy, true, sliding()).unwrap_err(),
+            MISSING_LEADER_ANCHOR
+        );
+        for leader in [pinned(), None] {
+            let result: Value = de::from_reader(
+                search_with_leader(&legacy, true, leader)
+                    .unwrap()
+                    .as_slice(),
+            )
+            .unwrap();
+            let selected = result
+                .as_map()
+                .unwrap()
+                .iter()
+                .find(|(key, _)| key.as_text() == Some("selected"))
+                .unwrap();
+            assert_eq!(selected.1.as_array().unwrap().len(), 1);
+        }
+    }
+
+    /// Rewrites the decoded records of every batch of a packed candidate wire.
+    fn edit_packed_records(packed: &mut Value, mut edit: impl FnMut(&mut Vec<Value>)) {
+        for batch in wire_field(packed, "batches").as_array_mut().unwrap() {
+            let candidates = wire_field(batch, "candidates");
+            let mut records: Vec<Value> = de::from_reader(
+                candidates
+                    .as_bytes()
+                    .expect("generated candidates are packed bytes")
+                    .as_slice(),
+            )
+            .unwrap();
+            edit(&mut records);
+            *candidates = Value::Bytes(graph_api::encode_cbor(&Value::Array(records)).unwrap());
+        }
+    }
+
+    /// Drops `anchor`, as packed candidates from before half-edge leaders do.
+    fn strip_anchors(records: &mut [Value]) {
+        for record in records {
+            record
+                .as_map_mut()
+                .unwrap()
+                .retain(|(key, _)| key.as_text() != Some("anchor"));
+        }
+    }
+
+    /// Searches, or with `fixed` selects, one label of `candidates` with an
+    /// optional `leader`.
+    fn search_with_leader(
+        candidates: &Value,
+        fixed: bool,
+        leader: Option<JsonValue>,
+    ) -> Result<Vec<u8>, String> {
+        let encode = |value: &Value| graph_api::encode_cbor(value).unwrap();
+        let math = encode(&wire_value(json!({
+            "temperatures": vec![0.1; 84], "exponentials": [], "pair-padding": 0.35,
+        })));
+        let mut geometry = collision_wire(candidates.clone());
+        *wire_field(&mut geometry, "fixed") = Value::Bool(fixed);
+        if let Some(leader) = leader {
+            wire_field(&mut geometry, "placements")
+                .as_array_mut()
+                .unwrap()[0]
+                .as_map_mut()
+                .unwrap()
+                .push(("leader".into(), wire_value(leader)));
+        }
+        search_bytes(&encode(&geometry), &math)
+    }
+
     #[test]
     fn candidate_frames_and_attachment_layers_accept_opaque_packets() {
         use ciborium::Value;
@@ -2953,13 +3610,16 @@ mod tests {
                 coordinated: true,
                 placements: (0..4)
                     .map(|label| CollisionLabel {
+                        leader: None,
                         records: CandidateRecords::Expanded(Vec::new()),
+                        label_padding: None,
                         edge: None,
                         candidates: (0..5)
                             .map(|choice| {
                                 let x = label as f64 * 0.3 + choice as f64 * 0.15;
                                 let y = label as f64 * 0.2 - choice as f64 * 0.25;
                                 CollisionCandidate {
+                                    anchor: None,
                                     bounds: if choice == 4 {
                                         box_at(x, y, f64::INFINITY, f64::INFINITY)
                                     } else {
@@ -3102,6 +3762,7 @@ mod tests {
     #[test]
     fn finite_edge_intersection_preserves_cost_types_and_search_addition() {
         let mut candidate = CollisionCandidate {
+            anchor: None,
             bounds: Bounds {
                 left: -1.0,
                 right: 1.0,
@@ -3145,7 +3806,9 @@ mod tests {
             fixed: false,
             edge_lines: lines,
             placements: vec![CollisionLabel {
+                leader: None,
                 records: CandidateRecords::Expanded(Vec::new()),
+                label_padding: None,
                 candidates: vec![candidate],
                 edge: None,
             }],
@@ -3238,6 +3901,7 @@ mod tests {
     #[test]
     fn host_exponentials_override_speculation_and_finish_a_verified_search() {
         let candidate = |left, cost| CollisionCandidate {
+            anchor: None,
             corners: None,
             bounds: Bounds {
                 left,
@@ -3255,12 +3919,16 @@ mod tests {
             edge_lines: Vec::new(),
             placements: vec![
                 CollisionLabel {
+                    leader: None,
                     records: CandidateRecords::Expanded(Vec::new()),
+                    label_padding: None,
                     candidates: vec![candidate(0.0, 0.001), candidate(10.9995, 0.0)],
                     edge: None,
                 },
                 CollisionLabel {
+                    leader: None,
                     records: CandidateRecords::Expanded(Vec::new()),
+                    label_padding: None,
                     candidates: vec![candidate(10.0, 0.001), candidate(0.9995, 0.0)],
                     edge: None,
                 },
@@ -3324,8 +3992,11 @@ mod tests {
             placements: [(0.0, 4.0), (4.0, 0.0)]
                 .into_iter()
                 .map(|(text, arrow)| CollisionLabel {
+                    leader: None,
                     records: CandidateRecords::Expanded(Vec::new()),
+                    label_padding: None,
                     candidates: vec![CollisionCandidate {
+                        anchor: None,
                         corners: None,
                         bounds: bounds(text),
                         cost: ciborium::Value::Integer(0.into()),
@@ -3359,6 +4030,7 @@ mod tests {
     #[test]
     fn coordinated_proposals_cross_a_barrier_without_single_uphill_moves() {
         let candidate = |left, cost| CollisionCandidate {
+            anchor: None,
             corners: None,
             bounds: Bounds {
                 left,
@@ -3375,12 +4047,16 @@ mod tests {
             edge_lines: Vec::new(),
             placements: vec![
                 CollisionLabel {
+                    leader: None,
                     records: CandidateRecords::Expanded(Vec::new()),
+                    label_padding: None,
                     candidates: vec![candidate(0.0, 1.0), candidate(10.0, 0.0)],
                     edge: None,
                 },
                 CollisionLabel {
+                    leader: None,
                     records: CandidateRecords::Expanded(Vec::new()),
+                    label_padding: None,
                     candidates: vec![candidate(10.0, 1.0), candidate(0.0, 0.0)],
                     edge: None,
                 },
@@ -3463,8 +4139,11 @@ mod tests {
             fixed: false,
             edge_lines: Vec::new(),
             placements: vec![CollisionLabel {
+                leader: None,
                 records: CandidateRecords::Expanded(Vec::new()),
+                label_padding: None,
                 candidates: vec![CollisionCandidate {
+                    anchor: None,
                     corners: None,
                     bounds,
                     cost: ciborium::Value::Integer(0.into()),
@@ -3527,8 +4206,11 @@ mod tests {
             fixed: false,
             edge_lines: Vec::new(),
             placements: vec![CollisionLabel {
+                leader: None,
                 records: CandidateRecords::Expanded(Vec::new()),
+                label_padding: None,
                 candidates: vec![CollisionCandidate {
+                    anchor: None,
                     corners: None,
                     bounds,
                     cost: ciborium::Value::Float(cost),
@@ -3663,9 +4345,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn transformed_label_clears_its_box_and_preserves_fixed_position() {
-        let mut spec = CandidateSpec {
+    /// A movable `4 × 6` box above a horizontal frame at `(1, 2)`, under a
+    /// transform scaling by `(2, 3)` and translating by `(10, -4)`.
+    fn transformed_spec() -> CandidateSpec {
+        CandidateSpec {
             attachment: None,
             endpoint_direction: None,
             frames: vec![Frame {
@@ -3697,9 +4380,15 @@ mod tests {
             bias: 0.0,
             avoid_arrow_edges: false,
             tiers: Vec::new(),
+            along: 0.0,
             clear_box: true,
             fixed: false,
-        };
+        }
+    }
+
+    #[test]
+    fn transformed_label_clears_its_box_and_preserves_fixed_position() {
+        let mut spec = transformed_spec();
         let candidate = spec.candidates().unwrap().remove(0);
         assert_eq!(candidate.position, [1.0, 3.25]);
         assert_eq!(candidate.normal, [0.0, 1.0]);
@@ -3738,6 +4427,71 @@ mod tests {
     }
 
     #[test]
+    fn trailing_label_draws_at_its_box_center_from_its_carrier_point() {
+        // Typst paints the content at `position` under the transform: a label
+        // trailing forward or back must land at its moved box's center, while
+        // its leader still starts at the untrailed frame point.
+        for (along, position, (left, right)) in [
+            (1.0, [2.0, 3.25], (12.0, 16.0)),
+            (-1.0, [0.0, 3.25], (8.0, 12.0)),
+        ] {
+            let spec = CandidateSpec {
+                along,
+                ..transformed_spec()
+            };
+            let candidate = spec.candidates().unwrap().remove(0);
+            assert_eq!(candidate.position, position, "along {along}");
+            assert_eq!(
+                (candidate.bounds.left, candidate.bounds.right),
+                (left, right),
+                "along {along}"
+            );
+            assert_eq!(
+                (candidate.bounds.bottom, candidate.bounds.top),
+                (2.75, 8.75),
+                "along {along}"
+            );
+            let [x, y, _] = spec.transform.point(candidate.position);
+            let Bounds {
+                left,
+                right,
+                bottom,
+                top,
+            } = candidate.bounds;
+            assert_eq!(
+                [x, y],
+                [(left + right) / 2.0, (bottom + top) / 2.0],
+                "along {along}"
+            );
+            assert_eq!(candidate.anchor, Some([12.0, 2.0]), "along {along}");
+        }
+    }
+
+    #[test]
+    fn non_finite_along_is_rejected() {
+        for along in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let spec = CandidateSpec {
+                along,
+                ..transformed_spec()
+            };
+            assert!(
+                matches!(spec.candidates(), Err(error) if error.contains("`along` must be finite")),
+                "along {along}"
+            );
+            // The plugin entry point decodes into the same spec.
+            let mut wire = candidate_wire();
+            wire.as_map_mut()
+                .unwrap()
+                .push((Value::from("along"), Value::Float(along)));
+            let bytes = graph_api::encode_cbor(&wire).unwrap();
+            assert!(
+                matches!(candidates_bytes(&bytes), Err(error) if error.contains("`along` must be finite")),
+                "along {along}"
+            );
+        }
+    }
+
+    #[test]
     fn candidate_bias_and_arrow_edge_scoring_behave() {
         let mut spec = CandidateSpec {
             attachment: None,
@@ -3771,6 +4525,7 @@ mod tests {
             bias: 0.08,
             avoid_arrow_edges: false,
             tiers: Vec::new(),
+            along: 0.0,
             clear_box: true,
             fixed: false,
         };
@@ -3786,6 +4541,7 @@ mod tests {
         let grid = LineGrid::new(&lines);
         // Parallel momentum arrow at 0.35 offset incurs zero penalty.
         let parallel = CollisionCandidate {
+            anchor: None,
             bounds: Bounds {
                 left: -0.5,
                 right: 0.5,
@@ -3813,6 +4569,148 @@ mod tests {
                 .float()
                 >= 1.5
         );
+    }
+
+    /// Typst packs a two-sided carrier label as `[left, right, left tiers,
+    /// right tiers]`; it must alternate sides exactly as native SVG's
+    /// `carrier_label_candidates` does, for the base and for each tier.
+    #[cfg(feature = "svg")]
+    #[test]
+    fn packed_carrier_tiers_interleave_like_native_svg() {
+        let frames = [
+            ([-1.0, 0.0], [1.0, 0.0]),
+            ([0.0, 0.0], [1.0, 0.0]),
+            ([1.0, 0.0], [1.0, 0.0]),
+        ];
+        let positions = [0.0, 1.0, 2.0];
+        let corners = [
+            [-0.4, 0.2, 0.0],
+            [0.4, 0.2, 0.0],
+            [-0.4, -0.2, 0.0],
+            [0.4, -0.2, 0.0],
+        ];
+        let tiers = [(0.3, 0.1), (0.6, 0.2)];
+        let carrier = [([-2.0, 0.0], [-1.0, 0.0], [1.0, 0.0], [2.0, 0.0])];
+        let empty = vec![Vec::new(); positions.len()];
+        let native_side = |side: f64, tiers: &[(f64, f64)]| {
+            native::candidates_for_tiers(
+                NativeCandidateInput {
+                    frames: &frames,
+                    positions: &positions,
+                    corners,
+                    total: 2.0,
+                    preferred: 1.0,
+                    accuracy: 0.001,
+                    side,
+                    preferred_side: 1.0,
+                    path_index: usize::from(side < 0.0),
+                    path_shift: 0.0,
+                    gap: 0.15,
+                    avoid_arrow_edges: false,
+                    clear_box: true,
+                    fixed: false,
+                    endpoint_direction: None,
+                    carrier: Some(&carrier),
+                    arrow_paths: Some(&empty),
+                    along: 0.0,
+                },
+                tiers,
+            )
+            .unwrap()
+        };
+        // Native order: base pairs, then each tier's pairs.
+        let alternate = |left: Vec<NativeCandidate>, right| {
+            left.into_iter()
+                .zip(right)
+                .flat_map(|(a, b)| [a, b])
+                .collect::<Vec<_>>()
+        };
+        let mut native_order = alternate(
+            native_side(1.0, &[(0.0, 0.0)]).remove(0),
+            native_side(-1.0, &[(0.0, 0.0)]).remove(0),
+        );
+        for (left, right) in native_side(1.0, &tiers)
+            .into_iter()
+            .zip(native_side(-1.0, &tiers))
+        {
+            native_order.extend(alternate(left, right));
+        }
+
+        let batch = |side: f64, tiers: &[(f64, f64)]| {
+            let spec = json!({
+                "frames": frames.iter().map(|&(p, t)| json!({"point": p, "tangent": t})).collect::<Vec<_>>(),
+                "positions": positions,
+                "transform": [[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]],
+                "origin": [0.0, 0.0, 0.0],
+                "corners": corners,
+                "total": 2.0, "preferred": 1.0, "accuracy": 0.001,
+                "side": side, "preferred-side": 1.0,
+                "path-index": usize::from(side < 0.0), "path-shift": 0.0, "gap": 0.15,
+                "tiers": tiers.iter().map(|&(extra, bias)| json!({"extra": extra, "bias": bias})).collect::<Vec<_>>(),
+                "clear-box": true, "fixed": false,
+                "attachment": {
+                    "carrier": [{"start": [-2.0,0.0], "control-start": [-1.0,0.0], "control-end": [1.0,0.0], "end": [2.0,0.0]}],
+                    "paths": [[], [], []]
+                }
+            });
+            let bytes = candidates_bytes(&graph_api::encode_cbor(&spec).unwrap()).unwrap();
+            // As draw.typ: a tier batch repeats its positions once per tier.
+            let repeated: Vec<Value> = (0..tiers.len())
+                .flat_map(|_| positions.map(Value::Float))
+                .collect();
+            Value::Map(vec![
+                ("candidates".into(), Value::Bytes(bytes)),
+                ("positions".into(), Value::Array(repeated)),
+                ("side".into(), Value::Float(side)),
+                (
+                    "path-index".into(),
+                    Value::Integer(usize::from(side < 0.0).into()),
+                ),
+            ])
+        };
+        let packed = Value::Map(vec![
+            (
+                "batches".into(),
+                Value::Array(vec![
+                    batch(1.0, &[(0.0, 0.0)]),
+                    batch(-1.0, &[(0.0, 0.0)]),
+                    batch(1.0, &tiers),
+                    batch(-1.0, &tiers),
+                ]),
+            ),
+            ("interleave".into(), Value::Bool(true)),
+        ]);
+        let packed_order = CandidateRecords::from_value(packed)
+            .unwrap()
+            .collision_candidates(None)
+            .unwrap();
+        assert_eq!(packed_order.len(), native_order.len());
+        assert_eq!(packed_order.len(), 2 * positions.len() * (1 + tiers.len()));
+        for (packed, native) in packed_order.iter().zip(&native_order) {
+            let bounds = packed.bounds;
+            assert_eq!(
+                [bounds.left, bounds.right, bounds.bottom, bounds.top],
+                native.bounds
+            );
+            assert_eq!(
+                packed.cost.as_float().unwrap().to_bits(),
+                native.cost.to_bits()
+            );
+        }
+
+        // Unpaired or unequal batches cannot alternate.
+        let odd = Value::Map(vec![
+            (
+                "batches".into(),
+                Value::Array(vec![
+                    batch(1.0, &[(0.0, 0.0)]),
+                    batch(-1.0, &[(0.0, 0.0)]),
+                    batch(1.0, &tiers),
+                ]),
+            ),
+            ("interleave".into(), Value::Bool(true)),
+        ]);
+        assert!(CandidateRecords::from_value(odd).is_err());
     }
 
     #[cfg(feature = "svg")]
@@ -3865,6 +4763,7 @@ mod tests {
                 endpoint_direction: None,
                 carrier: Some(&carrier),
                 arrow_paths: Some(&empty),
+                along: 0.0,
             },
             &tiers,
         )
@@ -3913,9 +4812,12 @@ mod tests {
             assert_eq!(a.cost.to_bits(), b.cost.to_bits());
         }
 
-        // Compare search choices on two competing labels
+        // Compare search choices on two competing labels, the second with its
+        // own smaller collision padding and a leader from each candidate's
+        // anchor.
         let native_placements: Vec<native::NativeSearchPlacement<'_>> = (0..2)
-            .map(|_| native::NativeSearchPlacement {
+            .map(|index| NativeSearchPlacement {
+                label_padding: (index == 1).then_some(0.12),
                 candidates: flat_native
                     .iter()
                     .map(|c| native::NativeSearchCandidate {
@@ -3924,6 +4826,7 @@ mod tests {
                         corners: c.corners.map(|[x, y, _]| [x, y]),
                         arrow_bounds: &[],
                         arrow_lines: &c.arrow_lines,
+                        anchor: (index == 1).then_some(c.anchor),
                     })
                     .collect(),
             })
@@ -3952,13 +4855,14 @@ mod tests {
                     "corners": c.corners.iter().map(|p| [p[0], p[1]]).collect::<Vec<_>>(),
                     "arrow-bounds": [],
                     "arrow-lines": c.arrow_lines,
+                    "anchor": c.anchor,
                 })
             })
             .collect();
         let geom_cbor = crate::graph_api::encode_cbor(&serde_json::json!({
             "placements": [
                 {"edge": 0, "candidates": search_cands},
-                {"edge": 1, "candidates": search_cands},
+                {"edge": 1, "candidates": search_cands, "label-padding": 0.12, "leader": {}},
             ],
             "obstacles": [{"left": -0.2, "right": 0.2, "bottom": -0.2, "top": 0.2}],
             "label-padding": 0.6,
@@ -3982,5 +4886,545 @@ mod tests {
             ciborium::de::from_reader(search_bytes(&geom_cbor, &math_cbor).unwrap().as_slice())
                 .unwrap();
         assert_eq!(native_choices, cbor_out.choices);
+    }
+
+    /// Searches `placements` on the CBOR wire, without obstacles or edges.
+    fn wire_choices(placements: JsonValue) -> Vec<usize> {
+        let geometry = graph_api::encode_cbor(&json!({
+            "placements": placements,
+            "obstacles": [],
+            "label-padding": 0.08,
+            "obstacle-padding": 0.08,
+            "coordinated": true,
+        }))
+        .unwrap();
+        let math = graph_api::encode_cbor(&json!({
+            "temperatures": (0..84).map(|sweep| 0.15 * 0.9_f64.powi(sweep)).collect::<Vec<_>>(),
+            "exponentials": [],
+            "pair-padding": 0.35,
+        }))
+        .unwrap();
+        #[derive(Deserialize)]
+        struct Out {
+            choices: Vec<usize>,
+        }
+        let out: Out = de::from_reader(search_bytes(&geometry, &math).unwrap().as_slice()).unwrap();
+        out.choices
+    }
+
+    fn wire_box(left: f64, bottom: f64, width: f64, height: f64) -> JsonValue {
+        json!({
+            "left": left, "right": left + width, "bottom": bottom, "top": bottom + height,
+        })
+    }
+
+    #[test]
+    fn leaders_reject_candidates_that_cut_another_label() {
+        // A placed label sits on the straight way to the cheaper candidate.
+        let placed =
+            json!({"candidates": [{"bounds": wire_box(2.0, -0.5, 1.0, 1.0), "cost": 0.0}]});
+        let candidates = json!([
+            {"bounds": wire_box(4.0, -0.25, 1.0, 0.5), "cost": 0.0, "anchor": [4.0, 0.0]},
+            {"bounds": wire_box(-0.5, 1.0, 1.0, 0.5), "cost": 0.3, "anchor": [0.0, 1.0]},
+        ]);
+        // Without a leader, nothing ties the label back to its half.
+        let free = json!({"candidates": candidates});
+        assert_eq!(wire_choices(json!([placed, free])), [0, 0]);
+        // From the anchor at the origin, the first leader cuts the placed label.
+        let pinned = json!({"candidates": candidates, "leader": {"anchor": [0.0, 0.0]}});
+        assert_eq!(wire_choices(json!([placed, pinned])), [0, 1]);
+        // Each candidate's own anchor starts its leader: the first now starts
+        // past the placed label and the second still clears it.
+        let sliding = json!({"candidates": candidates, "leader": {}});
+        assert_eq!(wire_choices(json!([placed, sliding])), [0, 0]);
+        // A leader is a line, so a label may not sit on another label's
+        // leader either.
+        let leading = json!({
+            "candidates": [{"bounds": wire_box(4.0, -0.25, 1.0, 0.5), "cost": 0.0}],
+            "leader": {"anchor": [0.0, 0.0]},
+        });
+        let movable = json!({"candidates": [
+            {"bounds": wire_box(1.5, -0.25, 1.0, 0.5), "cost": 0.0},
+            {"bounds": wire_box(1.5, 1.0, 1.0, 0.5), "cost": 0.3},
+        ]});
+        assert_eq!(wire_choices(json!([leading, movable])), [0, 1]);
+        let unled =
+            json!({"candidates": [{"bounds": wire_box(4.0, -0.25, 1.0, 0.5), "cost": 0.0}]});
+        assert_eq!(wire_choices(json!([unled, movable])), [0, 0]);
+        // A leader label without candidate anchors is malformed.
+        let geometry = graph_api::encode_cbor(&json!({
+            "placements": [{"candidates": [{"bounds": wire_box(0.0, 0.0, 1.0, 1.0), "cost": 0.0}], "leader": {}}],
+            "obstacles": [],
+            "label-padding": 0.08,
+            "obstacle-padding": 0.08,
+        }))
+        .unwrap();
+        let math = graph_api::encode_cbor(&json!({
+            "temperatures": vec![0.1; 84], "exponentials": [], "pair-padding": 0.35,
+        }))
+        .unwrap();
+        assert_eq!(
+            search_bytes(&geometry, &math).unwrap_err(),
+            "label leader candidates must have an anchor"
+        );
+    }
+
+    #[test]
+    fn leaders_stop_at_their_padded_box_and_cost_cuts_and_crossings() {
+        let label = Bounds {
+            left: 1.0,
+            right: 2.0,
+            bottom: -0.5,
+            top: 0.5,
+        };
+        let leader = Leader::new(Point(0.0, 0.0), label);
+        // It ends on its label's box padded by `LEADER_BOX_PAD`.
+        assert!((leader.end.0 - (1.0 - LEADER_BOX_PAD)).abs() < 1e-12 && leader.end.1 == 0.0);
+        assert_eq!(
+            leader.label_cost(label.expanded(LEADER_BOX_PAD - 1e-9)),
+            0.0
+        );
+        // A dot inside its padded box paints no line.
+        let dot = Leader::new(Point(0.95, 0.0), label);
+        assert_eq!([dot.end.0, dot.end.1], [0.95, 0.0]);
+        assert!(dot.length_inside(label.expanded(LEADER_BOX_PAD)).is_some());
+        // Crossing a unit box: the hit plus the depth per box size inside.
+        let other = Bounds {
+            left: 0.25,
+            right: 0.75,
+            bottom: -0.25,
+            top: 0.75,
+        };
+        let cut = LEADER_LABEL_HIT + LEADER_LABEL_DEPTH * 0.5 / 0.5;
+        assert!((leader.label_cost(other) - cut).abs() < 1e-12);
+        let across = Leader {
+            start: Point(0.5, -1.0),
+            end: Point(0.5, 1.0),
+        };
+        assert!(leader.crosses(across) && across.crosses(leader));
+        // Touching or collinear leaders and dots never cross.
+        let touching = Leader {
+            start: Point(0.5, 0.0),
+            end: Point(0.5, 1.0),
+        };
+        assert!(!leader.crosses(touching));
+        assert!(!leader.crosses(dot) && !dot.crosses(leader));
+    }
+
+    /// A label with a leader pays [`LEADER_LABEL_OVERLAP`] once its padded
+    /// box meets another label's, whichever of the two has the leader; two
+    /// labels without leaders keep their original overlap cost.
+    #[test]
+    fn leader_labels_pay_a_fixed_overlap_hit() {
+        let geometry = |leader: bool| {
+            let mut spec: CollisionSpec = wire_value(json!({
+                "placements": [
+                    {
+                        "candidates": [
+                            {"bounds": wire_box(0.0, 0.0, 1.0, 1.0), "cost": 0.0, "anchor": [0.5, -1.0]},
+                            {"bounds": wire_box(3.0, 0.0, 1.0, 1.0), "cost": 0.0, "anchor": [3.5, -1.0]},
+                        ],
+                        "leader": if leader { json!({}) } else { JsonValue::Null },
+                    },
+                    {"candidates": [{"bounds": wire_box(0.5, 0.5, 1.0, 1.0), "cost": 0.0}]},
+                ],
+                "obstacles": [],
+                "label-padding": 0.1,
+                "obstacle-padding": 0.0,
+                "coordinated": true,
+            }))
+            .deserialized()
+            .unwrap();
+            for label in &mut spec.placements {
+                label.candidates = label
+                    .records
+                    .collision_candidates(label.leader.as_ref())
+                    .unwrap();
+            }
+            spec.geometry(0.35).unwrap()
+        };
+        let (led, plain) = (geometry(true), geometry(false));
+        // The leader from below stays clear of the other box.
+        assert_eq!(led.leader_pair_cost(0, 0, 1, 0), LEADER_LABEL_OVERLAP);
+        assert_eq!(led.leader_pair_cost(1, 0, 0, 0), LEADER_LABEL_OVERLAP);
+        assert_eq!(
+            led.compute_pair_cost(0, 0, 1, 0, 0.35),
+            plain.compute_pair_cost(0, 0, 1, 0, 0.35) + LEADER_LABEL_OVERLAP
+        );
+        // Apart, only the padding's near-miss cost remains, as without leaders.
+        assert_eq!(led.leader_pair_cost(0, 1, 1, 0), 0.0);
+        assert_eq!(plain.leader_pair_cost(0, 0, 1, 0), 0.0);
+    }
+
+    /// A label with a leader pays [`LEADER_LABEL_OVERLAP`] for an obstacle that
+    /// covers its text, but not for one that only its padding meets: it leaves a
+    /// place partly behind a node for a much costlier one in open space. A label
+    /// without a leader keeps its original obstacle cost.
+    #[cfg(feature = "svg")]
+    #[test]
+    fn leader_labels_step_out_from_behind_obstacles() {
+        let wire = |leader: bool| {
+            let mut spec: CollisionSpec = wire_value(json!({
+                "placements": [{
+                    "candidates": [
+                        {"bounds": wire_box(0.9, 0.0, 1.0, 1.0), "cost": 0.0, "anchor": [1.4, -1.0]},
+                        {"bounds": wire_box(1.05, 0.0, 1.0, 1.0), "cost": 1.0, "anchor": [1.5, -1.0]},
+                    ],
+                    "leader": if leader { json!({}) } else { JsonValue::Null },
+                }],
+                "obstacles": [wire_box(0.0, 0.0, 1.0, 1.0)],
+                "label-padding": 0.1,
+                "obstacle-padding": 0.1,
+                "coordinated": true,
+            }))
+            .deserialized()
+            .unwrap();
+            for label in &mut spec.placements {
+                label.candidates = label
+                    .records
+                    .collision_candidates(label.leader.as_ref())
+                    .unwrap();
+            }
+            let costs = &spec.geometry(0.35).unwrap().costs[0];
+            costs
+                .iter()
+                .map(|cost| Cost::from_value(cost).unwrap().float())
+                .collect::<Vec<_>>()
+        };
+        let (led, plain) = (wire(true), wire(false));
+        assert_eq!(led[0], plain[0] + LEADER_LABEL_OVERLAP);
+        assert_eq!(led[1], plain[1]);
+        assert!(plain[0] < plain[1] && led[1] < led[0]);
+
+        let candidate = |left: f64, cost: f64| native::NativeSearchCandidate {
+            bounds: [left, left + 1.0, 0.0, 1.0],
+            cost,
+            corners: [
+                [left, 0.0],
+                [left + 1.0, 0.0],
+                [left + 1.0, 1.0],
+                [left, 1.0],
+            ],
+            arrow_bounds: &[],
+            arrow_lines: &[],
+            anchor: Some([left + 0.5, -1.0]),
+        };
+        let choices = native::search(
+            &[native::NativeSearchPlacement {
+                label_padding: None,
+                candidates: vec![candidate(0.9, 0.0), candidate(1.05, 1.0)],
+            }],
+            &[[0.0, 1.0, 0.0, 1.0]],
+            &[],
+            &[],
+            &native::NativeSearchParams {
+                label_padding: 0.1,
+                obstacle_padding: 0.1,
+                pair_padding: 0.35,
+                temperatures: &[0.15; 84],
+            },
+        )
+        .unwrap();
+        assert_eq!(choices, [1]);
+    }
+
+    /// Without any padding, a leader that starts on another label's edge still
+    /// costs its hit: for leaders, the envelope shortcuts of `pair_cost` and
+    /// `local_cost` count touching envelopes as meeting.
+    #[test]
+    fn leaders_touching_a_box_edge_pay_without_padding() {
+        for coordinated in [true, false] {
+            let wire = json!({
+                "placements": [
+                    {"candidates": [{"bounds": wire_box(-1.0, -0.5, 1.0, 1.0), "cost": 0.0}]},
+                    {
+                        "candidates": [
+                            {"bounds": wire_box(1.0, -0.25, 1.0, 0.5), "cost": 0.0, "anchor": [0.0, 0.0]},
+                            {"bounds": wire_box(1.0, 1.0, 1.0, 0.5), "cost": 0.3, "anchor": [0.0, 2.0]},
+                        ],
+                        "leader": {},
+                    },
+                ],
+                "obstacles": [],
+                "label-padding": 0.0,
+                "obstacle-padding": 0.0,
+                "coordinated": coordinated,
+            });
+            let mut spec: CollisionSpec = wire_value(wire.clone()).deserialized().unwrap();
+            for label in &mut spec.placements {
+                label.candidates = label
+                    .records
+                    .collision_candidates(label.leader.as_ref())
+                    .unwrap();
+            }
+            let geometry = spec.geometry(0.0).unwrap();
+            // The leader from the box's right edge at the origin runs right.
+            for (i, choice, j, other) in [(1, 0, 0, 0), (0, 0, 1, 0)] {
+                let cost = geometry.compute_pair_cost(i, choice, j, other, 0.0);
+                assert!(cost >= LEADER_LABEL_HIT, "{coordinated}: {cost}");
+                assert_eq!(geometry.pair_cost(i, choice, j, other, 0.0), cost);
+            }
+            assert_eq!(geometry.compute_pair_cost(1, 1, 0, 0, 0.0), 0.0);
+            let costs: Vec<Vec<Cost>> = geometry
+                .costs
+                .iter()
+                .map(|costs| {
+                    costs
+                        .iter()
+                        .map(|cost| Cost::from_value(cost).unwrap())
+                        .collect()
+                })
+                .collect();
+            assert_eq!(
+                geometry
+                    .local_cost(&costs, 1, 0, &[0, 0], None, 0.0)
+                    .float(),
+                geometry.compute_pair_cost(1, 0, 0, 0, 0.0)
+            );
+            // The search takes the dearer candidate whose leader stays clear.
+            let math = graph_api::encode_cbor(&json!({
+                "temperatures": (0..84).map(|sweep| 0.15 * 0.9_f64.powi(sweep)).collect::<Vec<_>>(),
+                "exponentials": [],
+                "pair-padding": 0.0,
+            }))
+            .unwrap();
+            #[derive(Deserialize)]
+            struct Out {
+                choices: Vec<usize>,
+            }
+            let out: Out = de::from_reader(
+                search_bytes(&graph_api::encode_cbor(&wire).unwrap(), &math)
+                    .unwrap()
+                    .as_slice(),
+            )
+            .unwrap();
+            assert_eq!(out.choices, [0, 1], "coordinated: {coordinated}");
+        }
+    }
+
+    /// The uncoordinated `local_cost` shortcut skips labels beyond a label's
+    /// extent. An arrow may reach past it: escaping two coincident labels by
+    /// a candidate whose arrow covers a distant fixed label must still pay for
+    /// that arrow, so the escape never raises the full energy. The escape is
+    /// cheaper than a leader hit, so no later `make_way` would undo it.
+    #[test]
+    fn uncoordinated_escape_pays_for_arrows_over_distant_labels() {
+        let math = graph_api::encode_cbor(&json!({
+            "temperatures": (0..84).map(|sweep| 0.15 * 0.9_f64.powi(sweep)).collect::<Vec<_>>(),
+            "exponentials": [],
+            "pair-padding": 0.0,
+        }))
+        .unwrap();
+        #[derive(Deserialize)]
+        struct Out {
+            choices: Vec<usize>,
+        }
+        // An arrow's footprint, sampled along its path, each piece over label 2.
+        let footprint = vec![wire_box(19.0, -0.5, 3.0, 2.0); 12];
+        let escape_cost = 3.0;
+        assert!(escape_cost < LEADER_LABEL_HIT);
+        for coordinated in [true, false] {
+            let wire = json!({
+                "placements": [
+                    {
+                        "candidates": [
+                            {"bounds": wire_box(0.0, 0.0, 1.0, 1.0), "cost": 0.0, "anchor": [0.5, -3.0]},
+                            {
+                                "bounds": wire_box(5.0, 0.0, 1.0, 1.0),
+                                "cost": escape_cost,
+                                "anchor": [5.5, -3.0],
+                                "arrow-bounds": footprint,
+                            },
+                        ],
+                        "leader": {},
+                    },
+                    {
+                        "candidates": [
+                            {"bounds": wire_box(0.0, 0.0, 1.0, 1.0), "cost": 0.0},
+                            {"bounds": wire_box(0.0, 10.0, 1.0, 1.0), "cost": 100.0},
+                        ],
+                    },
+                    {"candidates": [{"bounds": wire_box(20.0, 0.0, 1.0, 1.0), "cost": 0.0}]},
+                ],
+                "obstacles": [],
+                "label-padding": 0.0,
+                "obstacle-padding": 0.0,
+                "coordinated": coordinated,
+            });
+            let mut spec: CollisionSpec = wire_value(wire.clone()).deserialized().unwrap();
+            for label in &mut spec.placements {
+                label.candidates = label
+                    .records
+                    .collision_candidates(label.leader.as_ref())
+                    .unwrap();
+            }
+            let geometry = spec.geometry(0.0).unwrap();
+            let costs: Vec<Vec<Cost>> = geometry
+                .costs
+                .iter()
+                .map(|costs| {
+                    costs
+                        .iter()
+                        .map(|cost| Cost::from_value(cost).unwrap())
+                        .collect()
+                })
+                .collect();
+            // Coincident, the labels pay for their overlap under a leader;
+            // escaping pays the dearer candidate and its arrow over label 2.
+            let (stay, escape) = ([0, 0, 0], [1, 0, 0]);
+            let arrow = geometry.compute_pair_cost(0, 1, 2, 0, 0.0);
+            assert_eq!(arrow, 24.0, "coordinated: {coordinated}");
+            let staying = geometry.energy(&costs, &stay, 0.0);
+            let escaping = geometry.energy(&costs, &escape, 0.0);
+            assert!(staying < escaping, "coordinated: {coordinated}");
+            assert!(staying > escape_cost, "coordinated: {coordinated}");
+            for excluding in [None, Some(1)] {
+                assert_eq!(
+                    geometry
+                        .local_cost(&costs, 0, 1, &stay, excluding, 0.0)
+                        .float(),
+                    escape_cost + arrow,
+                    "coordinated: {coordinated}, excluding: {excluding:?}"
+                );
+            }
+            let out: Out = de::from_reader(
+                search_bytes(&graph_api::encode_cbor(&wire).unwrap(), &math)
+                    .unwrap()
+                    .as_slice(),
+            )
+            .unwrap();
+            assert_eq!(out.choices, stay, "coordinated: {coordinated}");
+            assert!(
+                geometry.energy(&costs, &out.choices, 0.0) <= staying,
+                "coordinated: {coordinated}"
+            );
+        }
+    }
+
+    /// The annealing tracks its energy by adding each move's local delta. With
+    /// leaders, as without, that delta must be the change in the full energy:
+    /// every candidate's own cost plus each pair's cost once.
+    #[test]
+    fn annealing_deltas_match_full_energy_with_leaders() {
+        let mut random = 7_u32;
+        let mut next = |modulus: usize| {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (random >> 8) as usize % modulus
+        };
+        for coordinated in [true, false] {
+            let placements: Vec<_> = (0..6)
+                .map(|label| {
+                    let candidates: Vec<_> = (0..5)
+                        .map(|_| {
+                            let [x, y] = [next(80), next(80)].map(|v| v as f64 / 10.0);
+                            let [ax, ay] = [next(80), next(80)].map(|v| v as f64 / 10.0);
+                            json!({
+                                "bounds": wire_box(x, y, 0.4 + next(10) as f64 / 10.0, 0.3),
+                                "cost": next(10) as f64 / 10.0,
+                                "anchor": [ax, ay],
+                            })
+                        })
+                        .collect();
+                    match label % 3 {
+                        0 => json!({"candidates": candidates, "leader": {}}),
+                        1 => json!({
+                            "candidates": candidates,
+                            "leader": {"anchor": [label as f64, 0.0]},
+                            "label-padding": 0.15,
+                        }),
+                        _ => json!({"candidates": candidates}),
+                    }
+                })
+                .collect();
+            let mut spec: CollisionSpec = wire_value(json!({
+                "placements": placements,
+                "obstacles": [],
+                "label-padding": 0.08,
+                "obstacle-padding": 0.08,
+                "coordinated": coordinated,
+            }))
+            .deserialized()
+            .unwrap();
+            for label in &mut spec.placements {
+                label.candidates = label
+                    .records
+                    .collision_candidates(label.leader.as_ref())
+                    .unwrap();
+            }
+            let padding = 0.35;
+            let geometry = spec.geometry(padding).unwrap();
+            assert!(geometry.leaders[0].iter().all(Option::is_some));
+            assert!(geometry.leaders[2].iter().all(Option::is_none));
+            let costs: Vec<Vec<Cost>> = geometry
+                .costs
+                .iter()
+                .map(|costs| {
+                    costs
+                        .iter()
+                        .map(|cost| Cost::from_value(cost).unwrap())
+                        .collect()
+                })
+                .collect();
+            let full = |choices: &[usize]| {
+                (0..choices.len())
+                    .map(|i| {
+                        costs[i][choices[i]].float()
+                            + (0..i)
+                                .map(|j| {
+                                    geometry
+                                        .compute_pair_cost(j, choices[j], i, choices[i], padding)
+                                })
+                                .sum::<f64>()
+                    })
+                    .sum::<f64>()
+            };
+            let score = |i, choice, choices: &[usize], excluding| {
+                geometry
+                    .local_cost(&costs, i, choice, choices, excluding, padding)
+                    .float()
+            };
+            let mut choices = vec![0; 6];
+            let mut energy = full(&choices);
+            let mut leader_moves = 0;
+            for _ in 0..400 {
+                let i = next(6);
+                let mut proposed = choices.clone();
+                proposed[i] = next(5);
+                let delta = if next(2) == 0 {
+                    score(i, proposed[i], &choices, None) - score(i, choices[i], &choices, None)
+                } else {
+                    // A coordinated joint move, scored as the search does.
+                    let j = (i + 1 + next(5)) % 6;
+                    proposed[j] = next(5);
+                    score(i, proposed[i], &proposed, None)
+                        + score(j, proposed[j], &proposed, Some(i))
+                        - score(i, choices[i], &choices, None)
+                        - score(j, choices[j], &choices, Some(i))
+                };
+                let expected = full(&proposed) - full(&choices);
+                assert!(
+                    (delta - expected).abs() < 1e-9,
+                    "delta {delta} for {choices:?} -> {proposed:?}, full energy changes {expected}"
+                );
+                let leaders = (0..6)
+                    .flat_map(|j| (0..j).map(move |i| (i, j)))
+                    .map(|(i, j)| geometry.leader_pair_cost(i, proposed[i], j, proposed[j]))
+                    .sum::<f64>();
+                leader_moves += usize::from(leaders > 0.0);
+                choices = proposed;
+                energy += delta;
+            }
+            assert!((energy - full(&choices)).abs() < 1e-6);
+            assert!(leader_moves > 100, "only {leader_moves} moves met a leader");
+            // The leader terms are bitwise symmetric.
+            for (i, j) in [(0, 1), (1, 3), (2, 4), (0, 5)] {
+                for (choice, other) in [(0, 0), (1, 3), (4, 2)] {
+                    assert_eq!(
+                        geometry.leader_pair_cost(i, choice, j, other).to_bits(),
+                        geometry.leader_pair_cost(j, other, i, choice).to_bits()
+                    );
+                }
+            }
+        }
     }
 }

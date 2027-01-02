@@ -1,10 +1,8 @@
 //! Bounded, read-only component snapshots for self-contained notebook exploration.
 use crate::Spensor;
 use crate::display;
-use crate::display::{
-    ConcreteTensorView, DisplayIndex, DisplaySettings, IndexAliases, NOTEBOOK_STYLE,
-    TensorDisplayMode,
-};
+use crate::display::{ConcreteTensorView, DisplayIndex, DisplaySettings, NOTEBOOK_STYLE};
+use idenso::display::{IndexAliases, TensorDisplayMode};
 use pyo3::exceptions::PyValueError;
 use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyModule};
 use pyo3::{PyResult, Python};
@@ -77,13 +75,13 @@ impl Renderer<'_, '_> {
 impl ConcreteTensorView<'_> {
     fn axis_labels(&self) -> Vec<String> {
         let aliases =
-            IndexAliases::for_descriptor(&self.tensor.descriptor, &self.settings.index_style);
+            IndexAliases::for_descriptor(&self.tensor.descriptor, &self.settings.inner.index_style);
         self.tensor
             .descriptor
             .structure()
             .logical_slots()
             .into_iter()
-            .map(|slot| aliases.port_label(slot, self.settings))
+            .map(|slot| aliases.port_plain(slot, self.settings.as_core()))
             .collect()
     }
 

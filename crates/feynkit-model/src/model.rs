@@ -28,6 +28,7 @@ use crate::{
 mod builtins;
 mod counterterm;
 mod format;
+mod half_edge_index;
 mod names;
 mod parameter_print;
 pub(crate) mod quantum_number;
@@ -36,6 +37,7 @@ mod tex_label;
 
 pub use counterterm::{OrderKind, VertexRole};
 use format::{FIRST_VERSION, Written, unless_default};
+pub use half_edge_index::{HalfEdgeIndexKind, HalfEdgeIndexSlot};
 pub use names::{COLOR_TENSORS, LORENTZ_TENSORS};
 pub use parameter_print::ParameterMathMl;
 use tex_label::TexLabel;
@@ -585,6 +587,19 @@ impl Particle {
     }
 
     /// Particle styles consumed by the shared Typst physics renderer.
+    ///
+    /// The dictionary also carries the UFO `spin` and `color` codes, from which
+    /// the renderer derives half-edge tensor indices as
+    /// [`Self::half_edge_tensor_indices`] does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// let model = Model::standard_model();
+    /// let gluon = model.particle("g").expect("the model has gluons");
+    /// assert!(gluon.generate_edge_typst_dict(&model).contains("spin: 3, color: 8"));
+    /// ```
     pub fn generate_edge_typst_dict(&self, model: &Model) -> String {
         let style = self.line_style(model);
         let color = if style.charged {
@@ -604,10 +619,12 @@ impl Particle {
         let stroke =
             |half| format!("{half}-stroke(c: {color}, thickness: {thickness}{dash}){decoration}");
         format!(
-            "(source:{}, sink:{}, label:$ {} $){}",
+            "(source:{}, sink:{}, label:$ {} $, spin: {}, color: {}){}",
             stroke("source"),
             stroke("sink"),
             self.typst_label(),
+            self.spin,
+            self.color,
             if style.fermion_flow {
                 " + fermion-flow"
             } else {
