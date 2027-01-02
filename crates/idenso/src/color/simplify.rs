@@ -615,7 +615,7 @@ impl SymbolicTensor<PartialStructure> {
                     Ok(())
                 },
                 |value| atom_contains_color_node(value) && !foreign.contains(&value),
-                |selected, complete, _| row(selected, complete),
+                |selected, complete, _, _| row(selected, complete),
             )?,
         };
         // Collection publishes rows as distributed terms. When no row changed,

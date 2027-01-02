@@ -331,6 +331,17 @@ required_metrics = [
   "trace_chain_dd_seconds_per_sample",
 ]
 
+# Coupled four-dimensional words: ordinary and axial trace pairs, and a trace beside
+# an open chain, each sharing several summed Lorentz indices.
+[workloads.dirac-4d-chisholm-merging]
+family = "idenso"
+case = "dirac-4d-chisholm-merging"
+required_metrics = [
+  "coupled_4d_8x8_shared4_seconds_per_sample",
+  "coupled_4d_axial_8x8_shared4_seconds_per_sample",
+  "trace_chain_4d_tr8_chain8_shared6_seconds_per_sample",
+]
+
 [workloads.gl638-overlap-subspace]
 family = "thresholds"
 process = "epem_ttxh"

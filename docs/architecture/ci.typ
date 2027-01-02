@@ -613,15 +613,15 @@ a read-only secondary cache. The temporary credential file has mode 0600 and
 is removed on success or failure. Compiler products are cached; measurements
 always run afresh.
 
-The single manifest in `benchmarks/performance/suite.toml` defines twenty-six
+The single manifest in `benchmarks/performance/suite.toml` defines twenty-seven
 revision comparisons. Twenty-two build CFF integrands: the physical workload,
 twelve scalar route cases (three single-graph probes and one combined
 three-graph scalar corpus across all three routes), two evaluator-layout cases,
 two thermal cases, one tensor-reduction case, one threshold-subtracted cross
 section with overlapping E-surfaces, one NNLO threshold case, one saved-state
 case and one three-loop UV-forest case. The twenty-third generates and groups
-diagrams only, and the last three time `idenso` operations
-that no CLI card reaches. A twenty-seventh fast comparison runs LTD and CFF on the
+diagrams only, and the last four time `idenso` operations
+that no CLI card reaches. A twenty-eighth fast comparison runs LTD and CFF on the
 same candidate; the slow Arb comparison requires explicit selection. Scalar route
 cases share their point corpus and settings. The runner renders `scalar.toml`
 with each workload's graph (or combined multi-graph corpus DOT) and route
@@ -651,6 +651,7 @@ revisions receive those same bytes.
   [BMHV sums of settled summands], [Repeated tensor passes in `simplify_algebra` and `physical_projection`], [Native `idenso` producer],
   [Colour factors beside Dirac traces], [Colour-first scheduling of colour-zero and Fierz words beside four-dimensional traces; colour-invariant spectators of BMHV embedding distribution], [Native `idenso` producer],
   [Pure-gamma open chains], [Chain reduction of a four-dimensional Chisholm sandwich with repeated slashes, of interleaved contracted pairs in D dimensions, and of the residual words of a D-dimensional trace contracted into a chain], [Native `idenso` producer],
+  [Coupled four-dimensional Dirac words], [Ordinary and axial trace pairs and a trace beside an open chain, each sharing several summed Lorentz indices], [Native `idenso` producer],
 )
 
 The scalar routes are orientation-local 3D with the summed evaluator,
@@ -836,8 +837,8 @@ separate local topology-generation comparison. It enumerates the complete
 ungrouped gg → hhh process with the same explicit projector. Compare fresh CLI
 processes in five alternating baseline/candidate pairs, and verify the exported
 particle/vertex topology multiset with fixed external labels and overall factors
-outside the timed process. This diagnostic is separate from the twenty-seven-case
-CI gate (twenty-two CFF revision comparisons plus the grouping, three `idenso` and
+outside the timed process. This diagnostic is separate from the twenty-eight-case
+CI gate (twenty-two CFF revision comparisons plus the grouping, four `idenso` and
 LTD/CFF comparisons) and does not certify symbolic numerator equivalence by
 topology alone.
 Numeric metadata retains the native per-graph total and the Spenso, Symbolica
@@ -1034,7 +1035,7 @@ Both producers receive identical source and fixture bytes. The manifest hashes
 the physical certificate, graph, model, prescriptions and producer source;
 measurement metadata also records the actual executable hashes. Run with the
 usual licensed environment and memory watchdog. `--lane all` includes this
-slow case together with the twenty-seven fast comparisons.
+slow case together with the twenty-eight fast comparisons.
 
 The comparator exits zero for a clean comparison, one for a confirmed
 regression or changed result, and two for invalid, incomplete or inconclusive
@@ -1066,7 +1067,7 @@ do not trigger this workflow. Manual benchmark dispatch remains available.
 A relevant new commit while `final-review` remains set must rerun the gate.
 Returning to development means removing that label; PR-number concurrency
 cancels superseded work. Compiled CLI packages are reused from Nix caches. When a comparison runs,
-the benchmark measures fresh states. All twenty-seven fast cases run sequentially on
+the benchmark measures fresh states. All twenty-eight fast cases run sequentially on
 one worker in a single runner invocation and pinned runtime shell, to avoid timing
 interference and reuse the two CLI packages and two `idenso` producers built once
 before measurement.

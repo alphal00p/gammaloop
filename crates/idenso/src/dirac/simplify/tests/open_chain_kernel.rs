@@ -96,7 +96,7 @@ impl<'a> Words<'a> {
     }
 }
 
-fn algebra(settings: GammaSimplifySettings) -> AlgebraSettings {
+pub(super) fn algebra(settings: GammaSimplifySettings) -> AlgebraSettings {
     AlgebraSettings {
         gamma: Some(settings),
         epsilon: true,
@@ -104,11 +104,11 @@ fn algebra(settings: GammaSimplifySettings) -> AlgebraSettings {
     }
 }
 
-fn simplify(expression: &Atom, settings: GammaSimplifySettings) -> Atom {
+pub(super) fn simplify(expression: &Atom, settings: GammaSimplifySettings) -> Atom {
     simplify_algebra(expression, &algebra(settings))
 }
 
-fn simplify_algebra(expression: &Atom, settings: &AlgebraSettings) -> Atom {
+pub(super) fn simplify_algebra(expression: &Atom, settings: &AlgebraSettings) -> Atom {
     SymbolicTensor::infer(expression.clone())
         .unwrap()
         .simplify_algebra(settings)
@@ -122,11 +122,11 @@ fn simplify_algebra(expression: &Atom, settings: &AlgebraSettings) -> Atom {
         .into_expression()
 }
 
-fn stepwise(expression: &Atom, settings: GammaSimplifySettings) -> Atom {
+pub(super) fn stepwise(expression: &Atom, settings: GammaSimplifySettings) -> Atom {
     stepwise_algebra(expression, &algebra(settings))
 }
 
-fn stepwise_algebra(expression: &Atom, settings: &AlgebraSettings) -> Atom {
+pub(super) fn stepwise_algebra(expression: &Atom, settings: &AlgebraSettings) -> Atom {
     let _stepwise = chain_schedule_test_switch::force_stepwise();
     simplify_algebra(expression, settings)
 }

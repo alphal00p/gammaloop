@@ -61,10 +61,12 @@ pub use kks::{KksTrace, KksTraceError};
 mod larin;
 pub use larin::Larin;
 mod chirality;
+mod chisholm_merge;
 mod open_chain;
 mod trace_kernel;
 
 use chirality::Chirality;
+use chisholm_merge::{Merged, MergedTraces};
 use open_chain::ChainReduction;
 
 // gamma(a) gamma(b) gamma(c): the metric part of the 4D decomposition.
@@ -756,12 +758,25 @@ enum ChainSchedule {
     Stepwise,
 }
 
-/// Inputs governing whether pure-gamma open chains reduce in one pass.
+/// Inputs governing whether pure-gamma open chains reduce in one pass, and
+/// whether coupled four-dimensional words merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ChainSelection {
     intrinsic: bool,
     collect_coefficients: bool,
     has_unevaluated_traces: bool,
     max_passes: Option<usize>,
+}
+
+impl ChainSelection {
+    /// Whether this selection may publish a later word of the stepwise
+    /// rewrites in place of the words between. Normalizers the callback scan
+    /// misses, such as those of broadcast wrappers, would observe the skipped
+    /// words; uncollected coefficients promise the nested recurrence output;
+    /// and a pass budget counts single identities.
+    fn skips_intermediate_words(self) -> bool {
+        self.intrinsic && self.collect_coefficients && self.max_passes.is_none()
+    }
 }
 
 impl ChainSchedule {
@@ -776,18 +791,13 @@ impl ChainSchedule {
 
     /// The schedule of a selected domain outside contextual callback passes.
     /// The complete reduction publishes only the collected fixed point of each
-    /// chain. Normalizers the callback scan misses, such as those of broadcast
-    /// wrappers, would observe its skipped intermediate words; uncollected
-    /// coefficients promise the nested recurrence output; unevaluated traces
-    /// in the same selection can introduce metrics that change repeated-pair
-    /// choices on the next pass; and a pass budget counts single identities.
-    /// Each keeps the stepwise schedule.
+    /// chain, so it needs a selection that
+    /// [skips intermediate words](ChainSelection::skips_intermediate_words).
+    /// Unevaluated traces in the same selection can also introduce metrics
+    /// that change repeated-pair choices on the next pass. Every other
+    /// selection keeps the stepwise schedule.
     fn for_selection(selection: ChainSelection) -> Self {
-        if selection.intrinsic
-            && selection.collect_coefficients
-            && !selection.has_unevaluated_traces
-            && selection.max_passes.is_none()
-        {
+        if selection.skips_intermediate_words() && !selection.has_unevaluated_traces {
             Self::uncontextual()
         } else {
             Self::Stepwise
@@ -796,7 +806,8 @@ impl ChainSchedule {
 }
 
 /// Force the stepwise schedule on this thread, so tests can compare the
-/// complete open-chain reduction with the stepwise passes it replaces.
+/// complete open-chain reduction and the merge of coupled words with the
+/// stepwise passes they replace.
 #[cfg(test)]
 pub(crate) mod chain_schedule_test_switch {
     use std::cell::Cell;
@@ -846,7 +857,10 @@ impl SymbolicTensor<PartialStructure> {
         let collected = RefCell::new(CollectedOutput::new(self));
         let standalone_trace = matches!(self.expression.as_view(), AtomView::Fun(function)
             if function.get_symbol() == T.trace);
-        let mut simplify = |selected: Self, complete: bool, coefficient: &mut Self| {
+        let mut simplify = |selected: Self,
+                            complete: bool,
+                            coefficient: &mut Self,
+                            spectators: &[AtomView<'_>]| {
             // Clifford reduction already requires the complete selected word.
             // Its explicit spinor ports retain matrix order until then; joining
             // and contracting each growing prefix only repeats structural work.
@@ -909,6 +923,19 @@ impl SymbolicTensor<PartialStructure> {
                 // reduction can turn an open prefix into a sum of chains. Such
                 // a sum can hide the cycle closed by a later selected factor.
                 let mut observations = None;
+                let selection = ChainSelection {
+                    intrinsic: selected.normalization_is_intrinsic(),
+                    collect_coefficients,
+                    has_unevaluated_traces: settings.evaluate_traces
+                        && expression.contains_symbol(T.trace),
+                    max_passes,
+                };
+                let simplifier = DiracSimplifier {
+                    settings: &settings,
+                    epsilon_convention,
+                    output,
+                    chain_schedule: ChainSchedule::for_selection(selection),
+                };
                 let expression = if settings.output == GammaOutput::Chains || !complete {
                     expression
                 } else if contextual_callback {
@@ -959,19 +986,27 @@ impl SymbolicTensor<PartialStructure> {
                         current = next;
                         changes += 1;
                     }
+                } else if selection.skips_intermediate_words()
+                    && selection.has_unevaluated_traces
+                    && let Some(traces) = simplifier.mergeable_traces()
+                    && let Some(merged) =
+                        chisholm_merge::merge(expression.as_view(), traces, |index| {
+                            // The tensor around this product, the other
+                            // factors of its row and the detached factors
+                            // multiplying every row must not observe a
+                            // merged index in any spelling of its slot.
+                            index.occurrences(coefficient.expression.as_view()) > 0
+                                || spectators
+                                    .iter()
+                                    .any(|&spectator| index.occurrences(spectator) > 0)
+                                || selected.structure.logical_slots().iter().any(|port| {
+                                    port.aind == PartialIndex::Explicit(index.slot().aind)
+                                        && port.rep().matches(&index.slot().rep())
+                                })
+                        })
+                {
+                    simplifier.evaluate_merged(merged)
                 } else {
-                    let simplifier = DiracSimplifier {
-                        settings: &settings,
-                        epsilon_convention,
-                        output,
-                        chain_schedule: ChainSchedule::for_selection(ChainSelection {
-                            intrinsic: selected.normalization_is_intrinsic(),
-                            collect_coefficients,
-                            has_unevaluated_traces: settings.evaluate_traces
-                                && expression.contains_symbol(T.trace),
-                            max_passes,
-                        }),
-                    };
                     if settings.evaluate_traces
                         && selected.normalization_is_intrinsic()
                         && let Some(rewritten) = simplifier.evaluate_bound_terminal_trace(
@@ -1041,6 +1076,7 @@ impl SymbolicTensor<PartialStructure> {
                     Atom::one(),
                     PartialStructure::from_logical_slots([]),
                 ),
+                &[],
             )
         } else {
             self.collect_rows_with_map(
@@ -1944,6 +1980,50 @@ impl DiracSimplifier<'_> {
             && !matches!(self.settings.scheme, GammaScheme::Bmhv(_))
             && !(self.settings.expand_three_gamma_epsilon
                 && self.settings.scheme != GammaScheme::Larin)
+    }
+
+    /// The traces that may merge with a coupled four-dimensional word in one
+    /// rewrite; see [`chisholm_merge::merge`]. Merging replaces the separate
+    /// evaluation of the coupled words, so inert traces keep their words, and
+    /// it requires the physical four-dimensional `gamma5`. BMHV owns its words,
+    /// Larin lowers `gamma5` by the dimensions its word supplies, and the
+    /// three-gamma epsilon expansion runs between the chain identities, so
+    /// none of them merges. KKS gives axial traces an explicit reading point,
+    /// so it keeps them unmerged.
+    fn mergeable_traces(self) -> Option<MergedTraces> {
+        #[cfg(test)]
+        if chain_schedule_test_switch::is_stepwise() {
+            return None;
+        }
+        if !self.settings.evaluate_traces || self.settings.expand_three_gamma_epsilon {
+            return None;
+        }
+        match self.settings.scheme {
+            GammaScheme::FourDimensional
+            | GammaScheme::AnticommutingGamma5Pairs
+            | GammaScheme::Ndr => Some(MergedTraces::OrdinaryAndAxial),
+            GammaScheme::Kks => Some(MergedTraces::Ordinary),
+            GammaScheme::Larin | GammaScheme::Bmhv(_) => None,
+        }
+    }
+
+    /// Evaluate the merged traces in this pass. Their remaining shared indices
+    /// are summed pairs within one word, which the trace recurrence contracts.
+    /// Expanding the merged polynomials cancels their terms, as contracting
+    /// the product of the separate polynomials would. The two results are the
+    /// same polynomial up to eight remaining gammas, and equal modulo Schouten
+    /// identities at ten; see [`chisholm_merge`]. Merged chains are left to
+    /// the chain identities of the next pass.
+    fn evaluate_merged(self, merged: Merged) -> Atom {
+        let words = merged.words.replace_map(|node, _, out| {
+            if let AtomView::Fun(function) = node
+                && function.get_symbol() == T.trace
+                && let Some((value, _)) = self.evaluate_terminal_trace::<true>(node)
+            {
+                **out = value;
+            }
+        });
+        words.expand() * merged.spectators
     }
 
     /// Contract equal-index gamma pairs, adjacent or around physical gamma0.
@@ -3438,6 +3518,7 @@ mod tests {
 
     mod collected_trace;
     mod contracted_trace;
+    mod coupled_words;
     mod open_chain_kernel;
     mod sliced_trace;
 
