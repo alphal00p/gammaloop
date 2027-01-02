@@ -1135,6 +1135,7 @@ impl AmplitudeGraph {
     ) -> Result<GraphGenerationStats> {
         let _progress_guard = generation_progress::enter_detailed_progress_span("preprocessing");
         let preprocess_started = std::time::Instant::now();
+        self.graph.validate_counterterms(settings.uv.subtract_uv)?;
         let vk = crate::utils::vakint()?;
 
         let mut stats = self.generate_cff(settings)?;
@@ -1324,6 +1325,7 @@ impl AmplitudeGraph {
                 self.graph.param_builder.medium_mode
             ));
         }
+        self.graph.validate_counterterm_scheme()?;
         let mut true_settings = config.true_settings.clone();
         let pysec_dec_enabled_in_vakint = true_settings.evaluation_order.0.iter().find_map(|o| {
             if let EvaluationMethod::PySecDec(opts) = o {

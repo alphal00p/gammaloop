@@ -182,6 +182,8 @@ impl Graph {
         };
         let settings = &generation_settings.uv;
         let cuts = CutStructure::empty(self);
+        // Unlike the next check, this one does not depend on `subtract_uv`.
+        self.validate_counterterm_scheme()?;
         validate_local_counterterm_schemes(self, &cuts, settings)?;
         let mut forest = Wood::new(cuts, self, model, &generation_settings)?.unfold();
         forest.integrate(self, model, utils::vakint()?, settings)?;

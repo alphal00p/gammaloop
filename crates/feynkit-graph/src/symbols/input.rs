@@ -116,8 +116,8 @@ fn leaves_chain_body(head: &str) -> bool {
 }
 
 /// Parse graph input using canonical graph and tensor heads in function position.
-/// Bare scalars can name parameters and couplings of the supplied model, or the
-/// standard constants `dim`, `dim_hat` and `Nc`. Inside `chain` and `trace` bodies, bare `in`
+/// Bare scalars can name parameters, couplings and the regulator of the supplied model,
+/// or the standard constants `dim`, `dim_hat` and `Nc`. Inside `chain` and `trace` bodies, bare `in`
 /// and `out` resolve to Spenso's chain placeholders unless shadowed by `local_scalars`.
 /// Qualified names, Symbolica built-ins (including one-argument Euler `gamma(z)`), and
 /// the caller's namespace for unknown symbols retain their ordinary Symbolica
@@ -144,8 +144,9 @@ pub fn parse_expression(
 }
 
 /// Parse graph input like [`parse_expression`], keeping bare scalar names listed
-/// in `local_scalars` in `default_namespace` instead of resolving them as model
-/// parameters, built-in scalar constants, or chain placeholders.
+/// in `local_scalars` in `default_namespace` instead of resolving them as names of
+/// the model (parameters, couplings and the regulator), built-in scalar constants,
+/// or chain placeholders.
 ///
 /// ```
 /// use feynkit_graph::symbols;

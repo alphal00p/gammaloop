@@ -417,6 +417,7 @@ impl Graph {
         result.certify_feynkit_numerators(diagram)?;
         result.validate_spatial_momentum_convention()?;
         result.validate_external_order()?;
+        result.validate_regulator()?;
         Ok(result)
     }
 

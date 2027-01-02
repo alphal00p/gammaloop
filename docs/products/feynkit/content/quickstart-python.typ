@@ -573,12 +573,12 @@ need `coupling_sign`.
 === Version 2: counterterm rules
 
 A model file can contain counterterms beside the rules of the Lagrangian. Three keys of
-version 2 describe them:
+version 2 describe them, and two more their poles, see below:
 
 #table(
   columns: (auto, auto, 1fr),
   table.header([*Entry*], [*Key*], [*Meaning*]),
-  [Vertex rule], [`role`], [`"tree"`, the default, or `"ct_finite"` for a finite counterterm.],
+  [Vertex rule], [`role`], [`"tree"`, the default, `"ct_finite"` for a finite counterterm, or `"ct_singular"` for one with poles.],
   [Vertex rule], [`loop_order`], [Number of loops of the diagrams that the counterterm belongs to. It is 0, the default, for the role `"tree"`, and at least 1 for a counterterm.],
   [Coupling order], [`kind`], [`"coupling"`, the default, or `"loop_counterterm"` for the order that counts the loops of counterterms. A model has at most one such order, with any name.],
 )
@@ -661,6 +661,10 @@ assert [vertex.interaction for vertex in counterterms[0].vertices] == ["V_CT"]
   a `select` hook.
 - FeynKit does not check that a finite counterterm belongs to the subtraction in use, and
   `expansion_order` of an order has no effect on a request.
+- Grouping never puts diagrams with different powers of the order that counts the loops of
+  counterterms into one group. The vertex of a counterterm can be a multiple of that of a tree
+  rule, and the sum of the two diagrams would be a diagram of the tree rules times a factor, in
+  which nothing shows the counterterm.
 - A run has the same name and settings for a file with and without counterterm rules. Keep the
   file with the results.
 
@@ -671,7 +675,8 @@ functions, and the scalar factors of its structures. Version 1 has no such check
 may contain names that nothing defines.
 
 - Such a name is a parameter, a function with its arguments, a form factor or, in the expression of
-  a function, one of its arguments.
+  a function, one of its arguments. A coupling can also have the regulator, see "Version 2: poles
+  and the regularization" below.
 - The other factors of a structure are tensors with their indices. In a Lorentz structure, these are
   `Identity`, `IdentityL`, `Gamma`, `Gamma5`, `ProjM`, `ProjP`, `Sigma`, `C`, `Metric`, `PSlash`,
   `Epsilon` and the momentum `P`; in a color structure, `Identity`, `Epsilon`, `EpsilonBar`, `T`,
@@ -711,6 +716,80 @@ may contain names that nothing defines.
 - `orders` of a coupling has each order once.
 - A function that the importer of a UFO model leaves as a call, for example `reglogp`, must be
   declared in `functions`.
+
+=== Version 2: poles and the regularization
+
+The counterterms of dimensional regularization have poles in $epsilon$, where the dimension is
+$d = 4 - 2 epsilon$. `regularization` of the model names $epsilon$, `laurent` of a coupling states
+the coefficient of each of its powers, and a rule with poles has the role `"ct_singular"`. For
+$cal(L) = -lambda phi^4 \/ 4!$ and one loop, with the `file` of the example above:
+
+// docs-example: compile
+```python
+file["regularization"] = {"epsilon": "eps"}
+file["couplings"].append(
+    {
+        "name": "GC_POLE",
+        "expression": "-3𝑖*lam^2/(32*pi^2*eps)",
+        "laurent": {"variable": "eps", "terms": {"-1": "-3𝑖*lam^2/(32*pi^2)"}},
+        "orders": [["SCALAR", 2], ["CT", 1]],
+        "value": None,
+    }
+)
+file["vertex_rules"].append(
+    {
+        **tree,
+        "name": "V_POLE",
+        "couplings": [["GC_POLE"]],
+        "role": "ct_singular",
+        "loop_order": 1,
+    }
+)
+model = hep.Model.from_json(json.dumps(file))
+assert list(model.coupling("GC_POLE").laurent) == [-1]
+assert model.regularization == {"epsilon": "eps", "scheme": None}
+
+process = model.process(["phi", "phi"], ["phi", "phi"])
+counterterms = process.generate_diagrams(loops=0, orders={"CT": 1})
+rules = sorted(diagram.vertices[0].interaction for diagram in counterterms)
+assert rules == ["V_CT", "V_POLE"]
+```
+
+- The poles of a counterterm and its finite part are two rules. The couplings of a rule of role
+  `"ct_singular"` have negative powers of $epsilon$ alone, and none below minus its `loop_order`.
+  Those of the roles `"tree"` and `"ct_finite"` have no power but 0. A coupling without `laurent`
+  has the power 0.
+- The terms add up to `expression` exactly, or the file is refused. Write numbers in the same way
+  in both: `0.33` is not `1/3`, and $1\/(2 x + 2 y)$ is compared with $1\/(2 (x + y))$ as another
+  expression.
+- An expression that has $epsilon$ needs `laurent` with a power other than 0. Write a finite
+  coupling without $epsilon$, also if it would cancel as in $(epsilon x + epsilon) \/ epsilon$.
+- Only the expression of a coupling can have $epsilon$: not a parameter, a function, a form factor,
+  a structure or a propagator.
+- The name of $epsilon$ is plain, not built in, and not that of a tensor or an index, such as
+  `Epsilon` or `d`. It has no other meaning, as `ZERO`, `Slash`, `complex` and `complexconjugate`
+  have, nor in the text of a graph, as `dim`, `dim_hat`, `Nc`, `mUV`, `ε`, `eid`, `source`, `sink`,
+  `in` and `out`. No parameter, coupling, function or form factor has it, and no argument of a function.
+- A term that expands to zero, with the parameters as independent symbols, a power that stands
+  twice, `laurent` without `regularization` or with another `variable`, and a `value` beside a pole
+  are errors. The definitions and the values of the parameters are not used, so a term that they
+  make zero is accepted. A rule with poles remains even when a restriction makes every pole
+  coefficient zero.
+- `regularization` can also have a `scheme`: the treatment of $gamma_5$ and of the Lorentz indices
+  that the counterterms belong to. The only one that has a name here is `"BMHV"`, the scheme of
+  Breitenlohner, Maison, 't Hooft and Veltman. It does not say which finite counterterms were
+  chosen, nor how the poles are subtracted, for example in MS or in MS-bar. Say this where you
+  describe the file.
+- *Nothing checks whether the counterterms of a file fit the loop diagrams that they are added to.*
+  If the file states a scheme, GammaLoop refuses a graph with a counterterm where it subtracts,
+  renormalizes or evaluates a vacuum graph; an integrand without a subtraction is built. If it
+  states none, GammaLoop computes the finite counterterms as they are.
+- A coupling with a power of $epsilon$ other than 0 has no number: `Coupling.value` raises an error,
+  and an evaluation leaves it out. Its diagrams keep the name of the coupling in their numerators.
+  GammaLoop refuses them. `Coupling.laurent` has the terms, and `Model.regularization` the scheme and
+  the name of $epsilon$, which is real in the square of an amplitude.
+- A request selects the poles together with the finite counterterms of the same loop order. Leave
+  the rules of one role out with `exclude_vertices`.
 
 Try the #link("guides/showcases/first-diagram/")[interactive first-diagram showcase] or choose
 a component from the #link("guides/showcases/")[notebook gallery].

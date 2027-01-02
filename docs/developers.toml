@@ -694,7 +694,9 @@ anchor = "impl Request {"
 # stage ownership and canonical order are unchanged.
 # Reviewed 2026-12-28: the report, the counts and explain name the counterterm rules that a request leaves out by not naming
 # their coupling order. The architecture records the default; the stages are unchanged.
-digest = "9f334dc8443a8a1482629c37ecc550e914d578c6"
+# Reviewed 2026-12-31: without a relation between orders, the class that grouping never mixes is the power of the order
+# that counts the loops of counterterms. The architecture records it; the stages are unchanged.
+digest = "066fd19b25abb280d538ff735dfdd4a049f529a6"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -774,7 +776,10 @@ anchor = "pub struct Model {"
 # serialization and fingerprints.
 # Reviewed 2026-12-31: a model of version 2 has its names without `UFO::`, and they are checked before the expressions are
 # simplified. The architecture note says so.
-digest = "d4d27d2fdd85a501aab4814e37123886d74fe06c"
+# Reviewed 2026-12-31: version 2 also has regularization of the model and laurent of a coupling; model/regulator.rs
+# checks them. The architecture records it. Model ownership is unchanged, and so are the serialization and fingerprints
+# of files without the new keys.
+digest = "852d70799a51ebfd89a8957e30b05f3feeddb5dd"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -1204,7 +1209,9 @@ anchor = "impl Graph {"
 # main (with #414, #452, #457, #456 and #443, without #438); the legacy comparison code
 # that #457 moved to `try_*` arithmetic is removed with the legacy forest, and the
 # remaining hedge-poset paths are unchanged.
-digest = "145861abb7b7a4a5c689a2185e45ed5ddb71b5a3"
+# Reviewed 2026-12-31: renormalization_part refuses a pole that a program put into a graph, and a counterterm of the
+# scheme that the model file states. The architecture records it; other graphs are unchanged.
+digest = "6483f40512fa5467a96272c5a6fc59924f482d3e"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"

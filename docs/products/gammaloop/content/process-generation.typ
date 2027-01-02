@@ -124,8 +124,9 @@ distinguish that calculation definition from the formal perturbative reach of Lo
 
 === Counterterm rules
 
-A model file of version 2 can contain vertex rules of role `ct_finite` and a coupling order of
-kind `loop_counterterm`, here called `CT`, whose power is the loop order of these rules. *This
+A model file of version 2 can contain vertex rules of the roles `ct_finite` and `ct_singular` and a
+coupling order of kind `loop_counterterm`, here called `CT`, whose power is the loop order of these
+rules. *This
 order is 0 unless the process names it.* A run without it has no counterterm, and a warning
 shows up to five of the rules that it leaves out and the number of the others; `CT==0` says the
 same without a warning:
@@ -159,9 +160,26 @@ amplitude or `QED^2<=8` for a cross section. The bound on the vertices must not 
 
 `--allowed-vertex-interactions` with a rule that is left out because the process does not name `CT`
 is an error. `display model --show-vertices` shows
-roles, loop orders and the kind of the order. GammaLoop does not check that a finite counterterm belongs to the
-subtraction that it uses for the loop diagrams, and the generated names and cards are the same
-for a model with and without counterterm rules.
+roles, loop orders and the kind of the order. The generated names and cards are the same for a model
+with and without counterterm rules.
+
+A rule of role `ct_singular` has poles in the regulator $epsilon$. GammaLoop has no value for it and
+refuses its graphs, generated or imported, so a process with `CT==1` needs a model file without these
+rules, or `--veto-vertex-interactions` with their names. An import with a restriction drops the
+couplings with the value 0, and a rule when none remain, unless `--simplify-model=false`. A pole has
+no value, so it stays.
+
+A model file can state the scheme of its counterterms, `"regularization": {"scheme": "BMHV", ...}`.
+Then GammaLoop refuses to build an integrand for a graph with a counterterm if
+`global.generation.uv.subtract_uv` is `true`, the default, also for a graph without a loop. With
+`false` it builds the integrand, and nothing checks what its value is added to. `renormalize` and
+`evaluate` refuse such a graph in both cases. This holds for every `uv.lorentz_scheme` and every
+model, with $gamma_5$ or without: the file gives too little information to establish a match to any
+of these settings. For analytically integrated UV subgraphs with $gamma_5$ or a chiral projector,
+`bmhv` accepts only one-loop insertions of a non-singlet axial current, and adds a finite axial
+renormalization, which the counterterms of the file may already contain.
+*If the file states no scheme, nothing checks that its finite counterterms belong to the subtraction
+that GammaLoop uses for the loop diagrams.*
 
 `--filter-selfenergies` removes only insertions with a loop, so a counterterm with two legs stays
 on an external leg, next to a propagator that diverges on shell if the two particles of the rule

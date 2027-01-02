@@ -242,6 +242,9 @@ pub struct BuiltDiagramSet {
     sources: Vec<usize>,
     // Prepared-source indices whose explicit basis was resolved before cut selection.
     explicit_bases: BTreeSet<usize>,
+    /// Diagrams of different classes are never grouped. The class is that of [`Self::relation`].
+    /// Without a relation, it is the power of the order that counts the loops of counterterms: a
+    /// diagram with a counterterm would else become a factor of one without it.
     classes: Vec<usize>,
 }
 impl Debug for BuiltDiagramSet {
@@ -1533,7 +1536,7 @@ impl BuiltDiagramSet {
                 run,
                 false,
                 DiagramLabels {
-                    classes: self.relation.as_ref().map(|_| classes.as_slice()),
+                    classes: Some(classes.as_slice()),
                     source_indices: Some(&source_indices),
                 },
             )

@@ -236,56 +236,17 @@ fn version_1_has_none_of_the_keys() {
 
 #[test]
 fn other_words_are_refused_with_the_accepted_ones() {
-    for (word, list, name, key, accepted) in [
-        (
-            "breaking",
-            "vertex_rules",
-            "ONE",
-            "role",
-            ["tree", "ct_finite"],
-        ),
-        (
-            "source",
-            "vertex_rules",
-            "ONE",
-            "role",
-            ["tree", "ct_finite"],
-        ),
-        (
-            "insertion",
-            "vertex_rules",
-            "ONE",
-            "role",
-            ["tree", "ct_finite"],
-        ),
-        (
-            "ct_singular",
-            "vertex_rules",
-            "ONE",
-            "role",
-            ["tree", "ct_finite"],
-        ),
-        (
-            "CT_FINITE",
-            "vertex_rules",
-            "ONE",
-            "role",
-            ["tree", "ct_finite"],
-        ),
-        (
-            "auxiliary",
-            "orders",
-            "CT",
-            "kind",
-            ["coupling", "loop_counterterm"],
-        ),
-        (
-            "role",
-            "orders",
-            "CT",
-            "kind",
-            ["coupling", "loop_counterterm"],
-        ),
+    let role = ("vertex_rules", "ONE", "role");
+    let roles = &["tree", "ct_finite", "ct_singular"][..];
+    let kind = ("orders", "CT", "kind");
+    let kinds = &["coupling", "loop_counterterm"][..];
+    for (word, (list, name, key), accepted) in [
+        ("breaking", role, roles),
+        ("source", role, roles),
+        ("insertion", role, roles),
+        ("CT_FINITE", role, roles),
+        ("auxiliary", kind, kinds),
+        ("role", kind, kinds),
     ] {
         let mut candidate = definition();
         entry(&mut candidate, list, name)[key] = json!(word);

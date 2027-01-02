@@ -160,9 +160,10 @@ impl PyAmplitudeLeg {
 /// A coherent sum of amputated, unintegrated Feynman-diagram operators.
 ///
 /// Diagrams must describe the same external states in the same model. Named
-/// couplings are expanded; model-declared real parameters and physical momenta
-/// are real under conjugation. Complex parameters remain complex. Quadratic
-/// denominators use the graph convention without widths or an i0 prescription.
+/// couplings are expanded; model-declared real parameters, the regulator that a
+/// model names and physical momenta are real under conjugation. Complex
+/// parameters remain complex. Quadratic denominators use the graph convention
+/// without widths or an i0 prescription.
 /// Already-sewn forward diagrams are rejected. Convert a generated FeynmanDiagramSet with
 /// ``to_amplitude()`` to preserve its allowed interference pairs. Constructing
 /// ``Amplitude`` from a plain diagram sequence explicitly uses unrestricted pairing.

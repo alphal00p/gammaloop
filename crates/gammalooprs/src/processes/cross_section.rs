@@ -1954,6 +1954,7 @@ impl CrossSectionGraph {
     ) -> Result<GraphGenerationStats> {
         let preprocess_started = std::time::Instant::now();
         let mut stats = GraphGenerationStats::default();
+        self.graph.validate_counterterms(settings.uv.subtract_uv)?;
         self.graph.validate_real_masses(model)?;
         process_definition.covariant_cut_states(model)?;
         self.derived_data.covariant_cut_representatives =

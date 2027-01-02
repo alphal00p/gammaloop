@@ -451,8 +451,8 @@ These expressions are amputated and unintegrated. External wavefunctions remain 
 spin/color ports until explicitly summed. `legs` exposes each physical particle,
 incoming/outgoing state, momentum, and bare tensor index. `terms` exposes individual
 `TensorExpression` operators. Conjugation uses Idenso's physical-leg Dirac adjoint and
-color conjugation. Model-declared real parameters and physical momenta are real;
-additional assumptions can be supplied with `AmplitudeOptions(real=[...])`. Other scalar symbols,
+color conjugation. Model-declared real parameters, the regulator that a model names and physical
+momenta are real; additional assumptions can be supplied with `AmplitudeOptions(real=[...])`. Other scalar symbols,
 including complex couplings, retain their conjugation. Named model couplings are expanded
 into their analytic parameter expressions before conjugation.
 
@@ -906,7 +906,7 @@ diagram's momentum basis and physical cuts. An invalid graph fails the whole imp
 
 In a DOT numerator, `Q(0,cind(0))` selects the time component of edge 0's
 momentum. FeynKit resolves `Q` to `gammalooprs::Q` and `cind` to
-`spenso::cind`. Parameters and couplings from the diagram's model, along with
+`spenso::cind`. Parameters, couplings and the regulator of the diagram's model, along with
 the spacetime dimension `dim` (`gammalooprs::dim`), its hatted part `dim_hat`
 (`gammalooprs::dim_hat`) and color count `Nc` (`spenso::Nc`), also have short names.
 For example, with the Standard Model

@@ -1,6 +1,7 @@
 //! Counterterm rules: the role of a vertex rule and the coupling order that counts their loops.
 
 use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
@@ -81,9 +82,14 @@ pub enum VertexRole {
     /// The Lagrangian without counterterms.
     #[default]
     Tree,
-    /// A finite counterterm. Its value belongs to one subtraction of the divergences of the loop
-    /// diagrams that it is added to; that it is the one in use is not checked.
+    /// A finite counterterm: its couplings have no power of the regulator but 0. Its value belongs
+    /// to one computation of the loop diagrams that it is added to. Of this, the file can state the
+    /// treatment of γ5 and of the indices, as the scheme of its
+    /// [`Regularization`](super::Regularization), but not how the divergences are subtracted.
     CtFinite,
+    /// The poles of a counterterm: every coupling has negative powers of the regulator alone, and
+    /// none below minus the loop order. The finite part of the counterterm is a rule of its own.
+    CtSingular,
 }
 
 impl VertexRole {
@@ -93,12 +99,22 @@ impl VertexRole {
     /// use feynkit_model::VertexRole;
     /// assert_eq!(VertexRole::default().as_str(), "tree");
     /// assert_eq!(VertexRole::CtFinite.as_str(), "ct_finite");
+    /// assert_eq!(VertexRole::CtSingular.as_str(), "ct_singular");
     /// ```
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Tree => "tree",
             Self::CtFinite => "ct_finite",
+            Self::CtSingular => "ct_singular",
+        }
+    }
+
+    /// The powers of the regulator that the couplings of a rule can have.
+    fn regulator_powers(self, loop_order: usize) -> RangeInclusive<i32> {
+        match self {
+            Self::Tree | Self::CtFinite => 0..=0,
+            Self::CtSingular => -i32::try_from(loop_order).unwrap_or(i32::MAX)..=-1,
         }
     }
 }
@@ -127,8 +143,8 @@ impl Model {
         (self.orders().iter()).filter(|order| order.kind == OrderKind::LoopCounterterm)
     }
 
-    /// Check the roles and the loop orders of the vertex rules against each other and against
-    /// the powers of the order that counts loops of counterterms.
+    /// Check the roles and the loop orders of the vertex rules against each other, against the
+    /// powers of the order that counts loops of counterterms, and against those of the regulator.
     pub(super) fn validate_counterterms(&self) -> Result<(), ModelError> {
         let mut orders = self.loop_counterterm_orders();
         let order = orders.next();
@@ -173,6 +189,23 @@ impl Model {
                 loop_order,
             }
             .into());
+        }
+        let accepted = role.regulator_powers(loop_order);
+        for &id in rule.couplings.iter().flatten().flatten() {
+            let coupling = self.coupling_by_id(id)?;
+            let powers = (coupling.laurent.as_ref())
+                .map_or(vec![0], |terms| terms.keys().copied().collect());
+            if let Some(power) = powers.into_iter().find(|power| !accepted.contains(power)) {
+                return Err(ModelValidationError::RegulatorPower {
+                    rule: rule.name.clone(),
+                    role,
+                    loop_order,
+                    coupling: coupling.name.clone(),
+                    power,
+                    accepted,
+                }
+                .into());
+            }
         }
         let order = match order {
             Some(order) => order,

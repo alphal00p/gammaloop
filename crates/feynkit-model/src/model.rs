@@ -33,6 +33,7 @@ mod names;
 mod parameter_print;
 pub(crate) mod quantum_number;
 mod quantum_number_token;
+mod regulator;
 mod tex_label;
 
 pub use counterterm::{OrderKind, VertexRole};
@@ -40,6 +41,8 @@ use format::{FIRST_VERSION, Written, unless_default};
 pub use half_edge_index::{HalfEdgeIndexKind, HalfEdgeIndexSlot};
 pub use names::{COLOR_TENSORS, LORENTZ_TENSORS};
 pub use parameter_print::ParameterMathMl;
+use regulator::LaurentDefinition;
+pub use regulator::{Regularization, RegularizationScheme};
 use tex_label::TexLabel;
 
 const fn default_true() -> bool {
@@ -197,6 +200,12 @@ pub(crate) struct CouplingDefinition {
     pub orders: Vec<(String, usize)>,
     #[serde(default, with = "crate::card::optional_complex")]
     pub value: Option<ComplexValue>,
+    #[serde(
+        default,
+        deserialize_with = "format::key_of_version_2",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub laurent: Option<Option<LaurentDefinition>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -331,6 +340,12 @@ pub(crate) struct ModelDefinition {
     /// The reason for which `ufo_model_loader` could not add them.
     #[serde(default, skip_serializing)]
     pub raw_ufo_error: IgnoredAny,
+    #[serde(
+        default,
+        deserialize_with = "format::key_of_version_2",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub regularization: Option<Option<Regularization>>,
 }
 
 macro_rules! entity_id {
@@ -832,6 +847,9 @@ pub struct Coupling {
     pub expression: Atom,
     pub orders: BTreeMap<String, usize>,
     pub value: Option<ComplexValue>,
+    /// The coefficients of the powers of the regulator in [`Self::expression`], if the file states
+    /// them. See [`Regularization`] and [`Self::depends_on_regulator`].
+    pub laurent: Option<BTreeMap<i32, Atom>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1130,6 +1148,7 @@ pub struct Model {
     vertex_rules: Vec<VertexRule>,
     functions: Vec<ModelFunction>,
     form_factors: Vec<ModelFormFactor>,
+    regularization: Option<Regularization>,
     indexes: ModelIndexes,
     parameter_symbols: OnceLock<Vec<Symbol>>,
     coupling_symbols: OnceLock<Vec<Symbol>>,
@@ -1183,6 +1202,7 @@ impl Model {
             schema_version: FIRST_VERSION,
             raw_ufo: IgnoredAny,
             raw_ufo_error: IgnoredAny,
+            regularization: None,
         })
         .expect("an empty model definition is valid")
     }
@@ -1228,6 +1248,8 @@ impl Model {
                 }
             })?;
         }
+        let regularization = definition.regularization.flatten();
+        (regularization.as_ref()).map_or(Ok(()), Regularization::validate_name)?;
         // Match the UFO importer's standard helper lowering. In version 1, explicit model functions
         // and customized symbol definitions keep their own semantics, and only scalar data are
         // lowered. In version 2, a function of this name is always the helper, in every expression.
@@ -1462,6 +1484,14 @@ impl Model {
                     )?,
                     orders: coupling.orders.iter().cloned().collect(),
                     value: coupling.value,
+                    laurent: (coupling.laurent.as_ref().and_then(Option::as_ref))
+                        .map(|laurent| {
+                            let stated = regularization.as_ref();
+                            laurent.read(&coupling.name, stated, |term| {
+                                parse(EntityKind::Coupling, &coupling.name, "laurent", term)
+                            })
+                        })
+                        .transpose()?,
                 })
             })
             .collect::<Result<Vec<_>, ModelError>>()?;
@@ -1561,6 +1591,7 @@ impl Model {
             vertex_rules,
             functions,
             form_factors,
+            regularization,
             indexes,
             parameter_symbols: OnceLock::new(),
             coupling_symbols: OnceLock::new(),
@@ -1570,6 +1601,7 @@ impl Model {
             structure_fingerprint: OnceLock::new(),
         };
         model.validate_covariant_cut_multiplets()?;
+        model.validate_regulator()?;
         model.validate_grassmann_orders()?;
         model.validate_counterterms()?;
         model.validate_names(&parsed.into_inner())?;
@@ -1754,16 +1786,22 @@ impl Model {
     /// `raw_ufo_error`, which the Python package `ufo_model_loader` may add, are accepted and
     /// not kept.
     ///
-    /// Version 2 has four more keys, which a file of version 1 cannot have:
+    /// Version 2 has six more keys, which a file of version 1 cannot have:
     ///
     /// - `grassmann_order` of a vertex rule: the order of the anticommuting legs for which the
     ///   rule states its coefficient. See [`VertexRule::grassmann_order`] and
     ///   [`VertexRule::coupling_sign`]. It is compulsory for every rule with two or more
     ///   anticommuting legs, because a missing order would be a silent sign.
-    /// - `role` of a vertex rule, `"tree"` (default) or `"ct_finite"`: see [`VertexRole`].
+    /// - `role` of a vertex rule, `"tree"` (default), `"ct_finite"` or `"ct_singular"`: see
+    ///   [`VertexRole`].
     /// - `loop_order` of a vertex rule, by default 0: the loop order of a counterterm.
     /// - `kind` of a coupling order, `"coupling"` (default) or `"loop_counterterm"`: see
     ///   [`OrderKind`].
+    /// - `regularization` of the model, an object with `epsilon`, the name of the regulator, and
+    ///   the optional `scheme`: see [`Regularization`].
+    /// - `laurent` of a coupling, an object with `variable`, the name of the regulator again, and
+    ///   `terms`, an object with the coefficient of each power. It is compulsory for an expression
+    ///   that has the regulator, and the terms must add up to the expression exactly.
     ///
     /// A file of version 2 declares the names in the expressions of its couplings, parameters and
     /// functions, and the scalar factors of its structures. Declared are the parameters, the
@@ -1776,14 +1814,16 @@ impl Model {
     /// `cos(arg(x))` becomes `cos(x)`.
     ///
     /// No expression has the name of a coupling, hides a name in a number, as `coeff(1/x)` does, or
-    /// has a built-in name behind `UFO::`. Only a propagator can have a number without a value, such
+    /// has a built-in name behind `UFO::`. Only the expression of a coupling can have the regulator,
+    /// and only with a power other than 0. Only a propagator can have a number without a value, such
     /// as `1/0`. Parameters, couplings, functions and form factors do not share a name. None of these
     /// names is built in, and none has a namespace, apart from `UFO::` of a function, its arguments
     /// and a form factor, which the model leaves out. Only a function whose `expression` is `null`
     /// can have a built-in name, also with `UFO::` or `symbolica::`, and with the arguments of the
     /// built-in one. An argument of a function does not end in `_`. A function or a form factor does
     /// not have the name of a tensor or an index. A tensor and a coupling can have the same name: in
-    /// `P(1)`, `P` is the momentum. `orders` of a coupling has each order once.
+    /// `P(1)`, `P` is the momentum. `orders` of a coupling has each order once. The terms of
+    /// `laurent` follow the same rules.
     ///
     /// Some names have a meaning of their own. Only a parameter can have the name `ZERO`, and it is
     /// zero. No function and no form factor has the name `Slash`, `complex` or `complexconjugate`,
@@ -1813,9 +1853,9 @@ impl Model {
     /// missing, unknown or repeated key on the model object or on one of its entries, and for a
     /// key of version 2 in a file of version 1. Returns [`ModelError::Validation`] for a missing
     /// or wrong `grassmann_order`, for a rule whose `role`, `loop_order` and couplings do not
-    /// agree, and in version 2 for a name or a number that breaks one of the rules above, and for a
-    /// repeated order of a coupling. Other errors report inconsistent definitions and expressions
-    /// that cannot be parsed.
+    /// agree, for a `laurent` that is missing or is not the expression, and in version 2 for a name
+    /// or a number that breaks one of the rules above, and for a repeated order of a coupling. Other
+    /// errors report inconsistent definitions and expressions that cannot be parsed.
     ///
     /// In a model that is a JSON object, the version is checked first, then the keys, then the
     /// values. A missing key is found with the values, and so is a key of version 2 in an entry
@@ -1997,6 +2037,15 @@ impl Model {
                     expression: expression(&coupling.expression),
                     orders: coupling.orders.clone().into_iter().collect(),
                     value: coupling.value,
+                    laurent: match (&coupling.laurent, &self.regularization) {
+                        (Some(terms), Some(stated)) => Some(Some(LaurentDefinition {
+                            variable: stated.epsilon.clone(),
+                            terms: (terms.iter())
+                                .map(|(&power, term)| (power, expression(term)))
+                                .collect(),
+                        })),
+                        _ => None,
+                    },
                 })
                 .collect(),
             vertex_rules: self
@@ -2050,6 +2099,7 @@ impl Model {
             schema_version: self.schema_version,
             raw_ufo: IgnoredAny,
             raw_ufo_error: IgnoredAny,
+            regularization: self.regularization.clone().map(Some),
         }
     }
 
@@ -2100,7 +2150,8 @@ impl Model {
     }
 
     /// Remove parameters and interactions that evaluate to zero, rebuilding
-    /// all typed identifiers atomically after compaction.
+    /// all typed identifiers atomically after compaction. A coupling with a pole has no value, so
+    /// it stays, also where all its terms are zero.
     pub fn simplify_zero_values(&mut self) -> Result<(), ModelError> {
         let mut definition = self.definition();
         for parameter in &mut definition.parameters {
@@ -2286,6 +2337,12 @@ impl Model {
         &self.couplings
     }
 
+    /// The couplings that have a number, which are those without a power of the regulator other
+    /// than 0. An evaluation gives a value to each of them, and to no other coupling.
+    pub fn numeric_couplings(&self) -> impl Iterator<Item = &Coupling> {
+        (self.couplings.iter()).filter(|coupling| !coupling.depends_on_regulator())
+    }
+
     pub fn vertex_rules(&self) -> &[VertexRule] {
         &self.vertex_rules
     }
@@ -2458,7 +2515,7 @@ impl Model {
             .is_ok_and(|particle| particle.is_massless(self))
     }
 
-    /// Look up the symbol for a parameter or coupling declared by this model.
+    /// Look up the symbol for a parameter or coupling declared by this model, or for its regulator.
     ///
     /// ```
     /// use feynkit_model::Model;
@@ -2473,7 +2530,9 @@ impl Model {
         if let Some(&id) = self.indexes.couplings.get(name) {
             return self.coupling_symbol(id).ok();
         }
-        None
+        (self.regularization())
+            .filter(|stated| stated.epsilon == name)
+            .map(Regularization::symbol)
     }
 
     /// Cached Symbolica symbol `UFO::<name>` for a parameter declared by this model.
@@ -2906,8 +2965,7 @@ impl Model {
             })
             .collect();
         let couplings = self
-            .couplings
-            .iter()
+            .numeric_couplings()
             .map(|coupling| ModelExpression {
                 name: coupling.name.clone(),
                 expression: export_expression(&coupling.expression),
@@ -2973,7 +3031,7 @@ impl Model {
                 });
             }
         }
-        for coupling in &self.couplings {
+        for coupling in self.numeric_couplings() {
             if !evaluated.couplings.contains_key(&coupling.name) {
                 return Err(RecomputeError::MissingValue {
                     kind: EntityKind::Coupling,
@@ -2982,7 +3040,7 @@ impl Model {
             }
         }
         for name in evaluated.couplings.keys() {
-            if !self.indexes.couplings.contains_key(name) {
+            if (self.coupling(name)).map_or(true, Coupling::depends_on_regulator) {
                 return Err(RecomputeError::UnexpectedValue {
                     kind: EntityKind::Coupling,
                     name: name.clone(),

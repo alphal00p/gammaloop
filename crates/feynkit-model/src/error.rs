@@ -1,4 +1,4 @@
-use std::{io, path::PathBuf};
+use std::{io, ops::RangeInclusive, path::PathBuf};
 
 use symbolica_notation::MathMlSubsetError;
 use thiserror::Error;
@@ -136,6 +136,10 @@ pub enum ModelValidationError {
     },
     #[error("`orders` of coupling '{coupling}' has the order '{order}' twice")]
     RepeatedOrder { coupling: String, order: String },
+    #[error("the name '{name}' of the regulator in `regularization` {reason}")]
+    RegulatorName { name: String, reason: &'static str },
+    #[error("`laurent` of coupling '{coupling}' {reason}")]
+    Laurent { coupling: String, reason: String },
     /// A name, or a number, where an expression cannot have it.
     #[error("`{field}` of {kind} '{name}' has '{target}', but {reason}")]
     MisplacedName {
@@ -195,6 +199,18 @@ pub enum ModelValidationError {
         order: String,
         loop_order: usize,
         power: usize,
+    },
+    #[error(
+        "vertex rule '{rule}' has `role` \"{role}\" and `loop_order` {loop_order}, so that the power of the regulator in its couplings is at least {} and at most {}, but its coupling '{coupling}' has the power {power}. A coupling without `laurent` has the power 0",
+        .accepted.start(), .accepted.end()
+    )]
+    RegulatorPower {
+        rule: String,
+        role: VertexRole,
+        loop_order: usize,
+        coupling: String,
+        power: i32,
+        accepted: RangeInclusive<i32>,
     },
 }
 

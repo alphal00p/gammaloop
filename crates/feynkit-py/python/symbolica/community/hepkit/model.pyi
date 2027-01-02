@@ -90,11 +90,26 @@ class Coupling:
         >>> qed_couplings = [c for c in model.couplings if c.orders.get("QED", 0) > 0]
         """
     @property
+    def laurent(self) -> typing.Optional[builtins.dict[builtins.int, Expression]]:
+        r"""
+        Return the coefficients of the powers of the regulator in the expression.
+
+        The result is ``None`` if the model file states none. The name of the regulator is in
+        ``Model.regularization``. A coupling with a power other than 0 has no number.
+
+        Examples
+        --------
+        Using the setup in the ``Coupling`` class example:
+
+        >>> assert coupling.laurent is None
+        """
+    @property
     def value(self) -> complex:
         r"""
         Return the evaluated coupling as a Python ``complex`` number.
 
-        Raises :class:`ModelError` when this coupling has not been evaluated.
+        Raises :class:`ModelError` when this coupling has not been evaluated, or has no number
+        because its expression has a power of the regulator other than 0.
 
         Examples
         --------
@@ -531,6 +546,25 @@ class Model:
         >>> assert newer.schema_version == 2
         """
     @property
+    def regularization(self) -> typing.Optional[builtins.dict[builtins.str, typing.Optional[builtins.str]]]:
+        r"""
+        Return the regularization that the counterterms belong to, if the model file states it.
+
+        ``"epsilon"`` is the name of the regulator in the expressions of the couplings, where the
+        dimension is 4 minus twice the regulator. ``"scheme"`` is ``"BMHV"`` or ``None``.
+
+        Examples
+        --------
+        >>> import json
+        >>> from symbolica.community import hepkit as hep
+        >>> file = json.loads(hep.Model.phi4().to_json())
+        >>> file["schema_version"] = 2
+        >>> file["regularization"] = {"scheme": "BMHV", "epsilon": "eps"}
+        >>> model = hep.Model.from_json(json.dumps(file))
+        >>> model.regularization
+        {'epsilon': 'eps', 'scheme': 'BMHV'}
+        """
+    @property
     def restriction(self) -> typing.Optional[builtins.str]:
         r"""
         Return the applied restriction name, when present.
@@ -953,7 +987,7 @@ class Model:
         """
     def parse_expression(self, source: builtins.str) -> Expression:
         r"""
-        Parse a diagram expression with this model's parameter and coupling names.
+        Parse a diagram expression with this model's parameter, coupling and regulator names.
 
         Graph and tensor functions use the same short names as DOT input.
         Bare ``dim``, ``dim_hat`` and ``Nc`` resolve to ``gammalooprs::dim``,
@@ -2549,7 +2583,8 @@ class VertexRule:
     @property
     def role(self) -> builtins.str:
         r"""
-        Return the role of this rule: ``"tree"``, or ``"ct_finite"`` for a finite counterterm.
+        Return the role of this rule: ``"tree"``, or for a counterterm ``"ct_finite"`` for a finite
+        value and ``"ct_singular"`` for poles in the regulator.
 
         A request leaves counterterm rules out unless it names the coupling order that counts
         their loops, as in ``orders={"CT": 1}`` for an order ``CT``. Only a model file of version 2

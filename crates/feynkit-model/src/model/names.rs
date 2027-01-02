@@ -53,7 +53,7 @@ fn is_tensor(name: &str) -> bool {
 }
 
 /// Whether this name in a structure is that of a tensor or of an index.
-pub(super) fn is_indexed(name: &str) -> bool {
+fn is_indexed(name: &str) -> bool {
     is_tensor(name) || ["idx", "dummy"].contains(&name)
 }
 
@@ -90,6 +90,18 @@ fn read_elsewhere(kind: EntityKind, name: &str) -> Option<&'static str> {
         ),
         _ if is_indexed(name) => Some("is that of a tensor or an index: choose another one"),
         _ => None,
+    }
+}
+
+/// The same for the regulator, which is as strict as for a function. Text of a graph would have the
+/// regulator where it means the dimension, the UV mass or the regulator of GammaLoop, `ε`, and `eid`
+/// in the place of the regulator.
+pub(super) fn regulator_read_elsewhere(name: &str) -> Option<&'static str> {
+    match name {
+        "dim" | "dim_hat" | "Nc" | "mUV" | "ε" | "eid" | "source" | "sink" | "in" | "out" => {
+            Some("has a meaning of its own in the text of a graph: choose another one")
+        }
+        _ => read_elsewhere(EntityKind::ModelFunction, name),
     }
 }
 
@@ -139,7 +151,7 @@ fn symbol_of(name: &str) -> Option<Symbol> {
 /// Whether an expression with this name has the symbol `UFO::<name>`. The names of built-in symbols
 /// do not, such as `pi` and `gamma`, and neither do `x::y` and `a+b`. `x_` would match any
 /// expression.
-fn is_symbol_name(name: &str) -> bool {
+pub(super) fn is_symbol_name(name: &str) -> bool {
     let own = |symbol: Symbol| symbol.get_name() == format!("UFO::{name}");
     symbol_of(name).is_some_and(own) && !name.ends_with('_')
 }
@@ -321,6 +333,7 @@ fn names_in_fixed(
 impl Model {
     /// The names of the parameters, couplings, functions and form factors, which are the scalars of a
     /// numerator. A model of version 2 has them without the `UFO::` or `symbolica::` of its file.
+    /// The regulator is not among them, so that no factor between two diagrams has it.
     pub fn scalar_names(&self) -> impl Iterator<Item = (EntityKind, &str)> {
         use EntityKind as Kind;
         (self.parameters.iter().map(|it| (Kind::Parameter, &it.name)))
@@ -347,6 +360,8 @@ impl Model {
         };
         let not_plain = "is built in, such as `pi` and `gamma`, or not plain, such as `a::b` and \
                          `x_`: choose another one";
+        let is_regulator =
+            |name: &str| (self.regularization()).is_some_and(|stated| stated.epsilon == name);
         let mut names = BTreeMap::new();
         for (kind, name) in self.scalar_names() {
             if let Some(other) = names.insert(name, kind) {
@@ -380,8 +395,8 @@ impl Model {
                     "stands twice among the arguments: choose another one"
                 } else if !is_symbol_name(name) {
                     not_plain
-                } else if names.get(name) == Some(&EntityKind::Coupling) {
-                    "of an argument is that of a coupling: choose another one"
+                } else if names.get(name) == Some(&EntityKind::Coupling) || is_regulator(name) {
+                    "of an argument is that of a coupling or the regulator: choose another one"
                 } else if let Some(reason) = read_elsewhere(EntityKind::Coupling, name) {
                     // An argument stands without arguments, as a coupling does.
                     reason
@@ -428,13 +443,14 @@ impl Model {
     /// without a split.
     ///
     /// A file of version 2 declares every name, each for one entry, and uses it as it is declared. No
-    /// expression has a coupling: a counterterm could stand where the orders of the rule do not show
-    /// it. An index has no declared name, because a mass that is zero would be replaced in it. In a
-    /// propagator, a name that stands directly in a slot, as in `spenso::mink(4,MV)`, is not seen. The
-    /// other names in propagators and in the values of form factors stay free, and so do those of
-    /// indices. No name is hidden in a number, and none gets another meaning when the model is written.
-    /// A propagator can have a number without a value, because a mass in the denominator of its
-    /// numerator can become zero.
+    /// expression has a coupling, and only that of a coupling has the regulator: a counterterm or a
+    /// pole could stand where the orders and the powers of the rule do not show it. An index has no
+    /// declared name, because a mass that is zero would be replaced in it. In a propagator, a name that
+    /// stands directly in a slot, as in `spenso::mink(4,MV)`, is not seen. The other names in
+    /// propagators and in the values of form factors stay free, and so do those of indices. No name is
+    /// hidden in a number, and none gets another meaning when the model is written. A propagator can
+    /// have a number without a value, because a mass in the denominator of its numerator can become
+    /// zero.
     ///
     /// `parsed` has the expressions of a file of version 2 as they were parsed. They can lose a name
     /// later: a parameter that is zero takes a term away. Numbers, the fixed arguments of built-in
@@ -455,6 +471,7 @@ impl Model {
         } else {
             self.declared_names()?
         };
+        let epsilon = self.regularization().map(|stated| stated.epsilon.as_str());
         let structures;
         let expressions = if version_1 {
             structures = self.structures();
@@ -521,6 +538,7 @@ impl Model {
             }
             for (target, form) in names {
                 let declared_kind = declared.get(target.as_str()).copied();
+                let regulator = Some(target.as_str()) == epsilon;
                 let reason = match form {
                     Form::Undefined if kind == Propagator => continue,
                     Form::Undefined => "a number needs a value, unlike `1/0` and `0/0`",
@@ -529,6 +547,10 @@ impl Model {
                     Form::Index if declared_kind.is_some() => {
                         "an index cannot have a name that the file declares: rename one of them"
                     }
+                    _ if regulator && kind != Coupling => {
+                        "only the `expression` of a coupling can have the regulator"
+                    }
+                    Form::Variable if regulator => continue,
                     _ if declared_kind == Some(Coupling) => {
                         "no expression can have a coupling, because nothing would see its orders \
                          there: write out its expression, and check that the orders of the \
