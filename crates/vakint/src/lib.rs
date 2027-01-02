@@ -4923,6 +4923,18 @@ Evaluated (n_loops=1, mu_r=1) :
                 scalar.expression
             )));
         }
+        // The indices that PySecDec contracts run over all dimensions.
+        let mut in_a_part = false;
+        scalar.expression.visitor(&mut |view| {
+            in_a_part |= lorentz::LorentzTensor::part_of_space(view).is_some();
+            !in_a_part
+        });
+        if in_a_part {
+            return Err(VakintError::InvalidNumerator(format!(
+                "PySecDec cannot contract indices in a part of the space: {}",
+                scalar.expression
+            )));
+        }
         Ok(scalar.expression)
     }
 
