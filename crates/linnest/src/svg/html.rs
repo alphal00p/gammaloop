@@ -927,7 +927,9 @@ const GALLERY_CSS: &str = r##":root {
   pointer-events: none;
   box-sizing: border-box;
   width: max-content;
-  max-width: min(260px, calc(100vw - 16px));
+  max-width: min(340px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   padding: 5px 8px;
   border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
   border-radius: 7px;
@@ -937,13 +939,25 @@ const GALLERY_CSS: &str = r##":root {
   font: 11.5px/1.3 var(--font-sans);
   box-shadow: 0 2px 10px #00000018;
 }
-#linnest-popover .linnet-inspector-header { display: flex; align-items: center; gap: 5px; font-size: 11.5px; white-space: nowrap; }
+#linnest-popover[data-pinned] { pointer-events: auto; }
+#linnest-popover .linnet-inspector-header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 11.5px; }
 #linnest-popover .linnet-inspector-header math { font-size: 12px; line-height: 1; }
 #linnest-popover .linnet-inspector-id { display: inline-flex; align-items: center; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font: 700 10.5px/1.2 var(--font-mono); }
-#linnest-popover .linnet-inspector-chip { display: inline-flex; align-items: center; padding: 0 5px; height: 18px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); font-weight: 600; font-size: 11px; }
-#linnest-popover .linnet-inspector-badge { display: inline-flex; align-items: center; padding: 0 4px; height: 16px; border-radius: 4px; font: 700 9px/1 var(--font-mono); background: color-mix(in srgb, #2563eb 12%, transparent); color: #2563eb; border: 1px solid color-mix(in srgb, #2563eb 28%, transparent); }
+#linnest-popover .linnet-inspector-chip { display: inline-flex; align-items: center; box-sizing: border-box; min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; padding: 0 5px; min-height: 18px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); font-weight: 600; font-size: 11px; }
+#linnest-popover .linnet-inspector-badge { display: inline-flex; align-items: center; box-sizing: border-box; min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; padding: 2px 4px; min-height: 16px; border-radius: 4px; font: 700 9px/1.1 var(--font-mono); background: color-mix(in srgb, #2563eb 12%, transparent); color: #2563eb; border: 1px solid color-mix(in srgb, #2563eb 28%, transparent); }
 #linnest-popover .linnet-inspector-details { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-top: 2px; font-size: 10.5px; color: color-mix(in srgb, var(--panel-ink) 74%, var(--panel-bg)); }
 #linnest-popover .linnet-inspector-details math { font-size: 11px; line-height: 1; }
+#linnest-popover .linnet-inspector-properties { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 4px 0 0; font-size: 10.5px; }
+#linnest-popover .linnet-inspector-properties dt { color: color-mix(in srgb, var(--panel-ink) 74%, var(--panel-bg)); }
+#linnest-popover .linnet-inspector-properties dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Pinning a card adds its badge, its close button and the expanded rows, as in interactive.css. */
+#linnest-popover .linnet-inspector-pinned { color: color-mix(in srgb, var(--panel-ink) 74%, var(--panel-bg)); font-size: 10.5px; }
+#linnest-popover .linnet-inspector-close { margin-left: auto; border: 0; padding: 0 2px 0 6px; background: transparent; color: color-mix(in srgb, var(--panel-ink) 74%, var(--panel-bg)); cursor: pointer; font: 13px/1 var(--font-sans); }
+#linnest-popover .linnet-inspector-close:hover { color: var(--accent); }
+#linnest-popover .linnet-inspector-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#linnest-popover .linnet-inspector-expanded { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--border); }
+#linnest-popover .linnet-inspector-expanded dd { font-family: var(--font-mono); font-size: 10px; user-select: text; -webkit-user-select: text; }
+#linnest-popover .linnet-inspector-more { margin-top: 3px; font-size: 9.5px; color: color-mix(in srgb, var(--panel-ink) 74%, var(--panel-bg)); }
 .trace-panel.is-live-only .trace-playback { display: none !important; }
 * { box-sizing: border-box; }
 body {
@@ -1629,6 +1643,9 @@ const GALLERY_JS: &str = r##"(function () {
   popEl.hidden = true;
   document.body.appendChild(popEl);
   let popKey = "";
+  // The pinned card `{ card, key, el, x, y }`: the gallery card and selection key it belongs
+  // to, and the element it is anchored to, at the fractions `x` and `y` of its box.
+  let popPin = null;
   function positionPopover(cx, cy) {
     if (popEl.hidden) return;
     const pad = 12, vw = window.innerWidth || 800, vh = window.innerHeight || 600;
@@ -1639,9 +1656,47 @@ const GALLERY_JS: &str = r##"(function () {
     popEl.style.left = `${Math.round(left)}px`;
     popEl.style.top = `${Math.round(top)}px`;
   }
-  function showPopover(meta, cx, cy, isLive) {
-    if (!meta) { popEl.hidden = true; popKey = ""; return; }
-    const key = `${meta.kind}:${meta.id}:${isLive ? 1 : 0}`;
+  // The `[label, value]` rows of a detail: the compact `properties` of an element, such as the
+  // tensor indices of a half-edge, or the `expanded-properties` that its pinned card adds.
+  function detailRows(rows) {
+    return Array.isArray(rows) ? rows.filter(Array.isArray) : [];
+  }
+  function appendRows(rows, className) {
+    if (!rows.length) return;
+    const dl = document.createElement("dl");
+    dl.className = className;
+    for (const [label, value] of rows) {
+      dl.appendChild(document.createElement("dt")).textContent = String(label);
+      dl.appendChild(document.createElement("dd")).textContent = String(value);
+    }
+    popEl.appendChild(dl);
+  }
+  // The compact card of a hovered element, which a pinned card outlives. Clicking an
+  // unselected element selects it and pins its card with the full details.
+  function showPopover(meta, ev, isSelected) {
+    if (!popPin) renderPopover(meta, ev.clientX, ev.clientY, isSelected);
+  }
+  function pinPopover(card, meta, ev) {
+    const el = ev.target.closest("[data-linnet-kind]") || ev.target;
+    const box = el.getBoundingClientRect();
+    const fraction = (at, start, size) => (ev.type === "keydown" || !size ? 0.5 : (at - start) / size);
+    popPin = {
+      card,
+      key: `${meta.kind}:${meta.id}`,
+      el,
+      x: fraction(ev.clientX, box.left, box.width),
+      y: fraction(ev.clientY, box.top, box.height),
+    };
+    popKey = "";
+    renderPopover(meta, box.left + popPin.x * box.width, box.top + popPin.y * box.height, true);
+  }
+  function followPin() {
+    if (!popPin || !popPin.el.isConnected) return;
+    const box = popPin.el.getBoundingClientRect();
+    positionPopover(box.left + popPin.x * box.width, box.top + popPin.y * box.height);
+  }
+  function renderPopover(meta, cx, cy, isSelected) {
+    const key = `${meta.kind}:${meta.id}:${isSelected ? 1 : 0}`;
     if (key !== popKey) {
       popKey = key;
       popEl.replaceChildren();
@@ -1658,6 +1713,11 @@ const GALLERY_JS: &str = r##"(function () {
         pChip.className = "linnet-inspector-chip";
         pChip.appendChild(renderParticleMath(o.particle));
         hdr.appendChild(pChip);
+      } else if (o.chip) {
+        const chip = document.createElement("span");
+        chip.className = "linnet-inspector-chip";
+        chip.textContent = String(o.chip);
+        hdr.appendChild(chip);
       }
       if (meta.kind !== "node" && o.momentum) {
         hdr.appendChild(renderExprMath(o.momentum));
@@ -1668,49 +1728,103 @@ const GALLERY_JS: &str = r##"(function () {
         b.className = "linnet-inspector-badge";
         b.textContent = s === "incoming" ? "IN" : (s === "outgoing" ? "OUT" : s.toUpperCase());
         hdr.appendChild(b);
+      } else if (o.badge) {
+        const badge = document.createElement("span");
+        badge.className = "linnet-inspector-badge";
+        badge.textContent = String(o.badge);
+        hdr.appendChild(badge);
       }
       if (meta.kind === "node" && Array.isArray(o.edges)) {
         const d = document.createElement("span");
         d.textContent = `deg ${o.edges.length}`;
         hdr.appendChild(d);
       }
+      if (popPin) {
+        const pinState = document.createElement("span");
+        pinState.className = "linnet-inspector-pinned";
+        pinState.textContent = "Pinned";
+        const dismiss = document.createElement("button");
+        dismiss.type = "button";
+        dismiss.className = "linnet-inspector-close";
+        dismiss.setAttribute("aria-label", "Close graph details");
+        dismiss.textContent = "×";
+        dismiss.addEventListener("click", closePopover);
+        hdr.append(pinState, dismiss);
+      }
       popEl.appendChild(hdr);
+      let abridged = false;
       const det = document.createElement("div");
       det.className = "linnet-inspector-details";
-      if (meta.kind !== "node") {
-        if (meta.kind === "halfedge" && o.edge != null) {
-          // Half-edge: its parent edge and the vertex it is attached to.
-          const sp = document.createElement("span");
-          sp.append(renderIndexMath("e", o.edge));
-          if (o.node != null) sp.append(" · ", renderIndexMath("v", o.node));
-          if (o.flow) sp.append(` ${o.flow}`);
-          det.appendChild(sp);
-        }
-        if (o.source !== undefined || o.sink !== undefined) {
-          const sp = document.createElement("span");
-          const conn = o.orientation === "undirected" ? " — " : (o.orientation === "reversed" ? " ← " : " → ");
-          sp.append(o.source == null ? "ext" : renderIndexMath("v", o.source), conn, o.sink == null ? "ext" : renderIndexMath("v", o.sink));
-          det.appendChild(sp);
-        }
-        if (o.pdg != null) {
-          const sp = document.createElement("span");
-          sp.textContent = `PDG ${o.pdg}`;
-          det.appendChild(sp);
-        }
-      } else if (Array.isArray(o.edges) && o.edges.length) {
+      const addDetail = (...parts) => {
         const sp = document.createElement("span");
-        o.edges.forEach((eid, idx) => {
-          if (idx > 0) sp.append(", ");
-          sp.appendChild(renderIndexMath("e", eid));
-        });
+        sp.append(...parts);
         det.appendChild(sp);
+      };
+      if (meta.kind === "halfedge" && o.edge != null) {
+        // Half-edge: its parent edge and the vertex it is attached to.
+        const place = o.node != null ? [renderIndexMath("v", o.node)] : [];
+        if (o.flow) place.push(` ${o.flow}`);
+        if (o.context) {
+          addDetail(renderIndexMath("e", o.edge), ` · ${o.context}`, ...(place.length ? [" (", ...place, ")"] : []));
+        } else {
+          addDetail(renderIndexMath("e", o.edge), ...(o.node != null ? [" · "] : []), ...place);
+        }
+      } else if (o.context) {
+        addDetail(String(o.context));
+      }
+      if (meta.kind !== "node") {
+        if (o.source !== undefined || o.sink !== undefined) {
+          const conn = o.orientation === "undirected" ? " — " : (o.orientation === "reversed" ? " ← " : " → ");
+          addDetail(o.source == null ? "ext" : renderIndexMath("v", o.source), conn, o.sink == null ? "ext" : renderIndexMath("v", o.sink));
+        }
+        if (meta.kind === "edge") {
+          const halves = [o["source-hedge"], o["sink-hedge"]].filter((h) => h != null).map((h) => renderIndexMath("h", h));
+          if (halves.length) addDetail(...halves.flatMap((h, idx) => (idx ? [" ↔ ", h] : [h])));
+        }
+        if (o.pdg != null) addDetail(`PDG ${o.pdg}`);
+      } else if (Array.isArray(o.edges) && o.edges.length) {
+        const shown = popPin ? o.edges : o.edges.slice(0, 8);
+        const more = o.edges.length - shown.length;
+        abridged = more > 0;
+        addDetail(...shown.flatMap((eid, idx) => (idx ? [", "] : []).concat(renderIndexMath("e", eid))),
+          more ? ` +${more}` : "");
       }
       if (det.childNodes.length) popEl.appendChild(det);
+      appendRows(detailRows(o.properties), "linnet-inspector-properties");
+      const expanded = detailRows(o["expanded-properties"]);
+      if (popPin) {
+        appendRows(expanded, "linnet-inspector-properties linnet-inspector-expanded");
+      } else if (!isSelected && (abridged || expanded.length)) {
+        // Clicking a selected element deselects it instead of pinning its card.
+        const hint = document.createElement("div");
+        hint.className = "linnet-inspector-more";
+        hint.textContent = "Click to pin full details";
+        popEl.appendChild(hint);
+      }
     }
+    popEl.toggleAttribute("data-pinned", !!popPin);
+    popEl.setAttribute("role", popPin ? "dialog" : "tooltip");
+    // An open modal paints over the page and makes the rest of it inert.
+    const host = modal && modal.open ? modal : document.body;
+    if (popEl.parentNode !== host) host.appendChild(popEl);
     popEl.hidden = false;
     positionPopover(cx, cy);
   }
-  function hidePopover() { popEl.hidden = true; popKey = ""; }
+  function hidePopover() { if (!popPin) closePopover(); }
+  // Dismisses the card, pinned or not. The selection stays.
+  function closePopover() {
+    const pin = popPin;
+    popPin = null;
+    popKey = "";
+    if (pin && popEl.contains(document.activeElement)) pin.el.focus({ preventScroll: true });
+    popEl.hidden = true;
+  }
+  // Pressing anywhere but on the pinned card or the selection's own controls dismisses it.
+  document.addEventListener("pointerdown", (ev) => {
+    if (popPin && !popEl.contains(ev.target) && !ev.target.closest(".sel-bar")) closePopover();
+  }, true);
+  window.addEventListener("scroll", followPin, { capture: true, passive: true });
+  window.addEventListener("resize", followPin, { passive: true });
 
   // Restore saved theme preference in standalone mode (notebooks supply their own theme).
   if (!isEmbeddedNotebook) {
@@ -1799,6 +1913,7 @@ const GALLERY_JS: &str = r##"(function () {
   }
 
   function switchCardView(card, label, writeHash) {
+    closePopover();
     // If the live trace player is open, close it so clicking Strip/Annulus/Both immediately shows that view.
     const panel = card.querySelector(".trace-panel");
     const slot = card.querySelector(".stage-slot");
@@ -2076,6 +2191,16 @@ const GALLERY_JS: &str = r##"(function () {
       addSep();
       add("insp-topo", String(o.summary));
       plain.push(String(o.summary));
+    }
+    for (const [label, value] of [...detailRows(o.properties), ...detailRows(o["expanded-properties"])]) {
+      const chip = document.createElement("span");
+      chip.className = "kv-chip";
+      const key = chip.appendChild(document.createElement("span"));
+      key.className = "kv-k";
+      key.textContent = String(label);
+      chip.append(` ${value}`);
+      output.appendChild(chip);
+      plain.push(`${label}: ${value}`);
     }
     output.dataset.plainMeta = plain.join(" · ");
   }
@@ -2630,6 +2755,8 @@ const GALLERY_JS: &str = r##"(function () {
     };
 
     const syncSelectionVisuals = () => {
+      // A pinned card never outlives the selection of its element.
+      if (popPin && popPin.card === card && !selected.has(popPin.key)) closePopover();
       wrap.querySelectorAll(".linnest-selected-glow, .linnest-cut-glow-l, .linnest-cut-glow-r, .linnest-cut-glow-c").forEach((el) => el.remove());
       wrap.querySelectorAll(".is-selected-node").forEach((el) => el.classList.remove("is-selected-node"));
       if (activeCut) {
@@ -2733,6 +2860,26 @@ const GALLERY_JS: &str = r##"(function () {
       const last = Array.from(selected.values())[selected.size - 1];
       lastInspectorKey = `sel:${last.kind}:${last.id}`;
       renderInspector(getOutput(), last, true, clearSelection);
+    };
+
+    // Click or keyboard activation of an element: selecting it pins its card, and
+    // deselecting it closes the card.
+    const toggleSelected = (meta, ev) => {
+      activeCut = null;
+      const key = `${meta.kind}:${meta.id}`;
+      if (ev.shiftKey) {
+        if (selected.has(key)) selected.delete(key);
+        else selected.set(key, meta);
+      } else {
+        const onlyThis = selected.size === 1 && selected.has(key);
+        selected.clear();
+        if (!onlyThis) selected.set(key, meta);
+      }
+      if (selected.size === 0) focusDim = false;
+      if (selected.has(key)) pinPopover(card, meta, ev);
+      else closePopover();
+      syncSelectionVisuals();
+      renderSelectionFallback();
     };
 
     const clearSelection = () => {
@@ -2879,27 +3026,15 @@ const GALLERY_JS: &str = r##"(function () {
     card._resyncSelection = syncSelectionVisuals;
     card._sel = {
       // `fallbackMeta` describes entities the static anchors lack (live-only half-edges).
-      selectEntity(kind, id, shiftKey, fallbackMeta) {
-        activeCut = null;
+      selectEntity(kind, id, ev, fallbackMeta) {
         let meta = card._sel.getMeta(kind, id);
         if (!meta && fallbackMeta) {
           rememberHalfEdge(fallbackMeta);
           meta = card._sel.getMeta(kind, id) || fallbackMeta;
         }
-        if (!meta) meta = { kind, id: String(id), obj: {}, entries: [] };
-        const key = `${meta.kind}:${meta.id}`;
-        if (shiftKey) {
-          if (selected.has(key)) selected.delete(key);
-          else selected.set(key, meta);
-        } else {
-          const onlyThis = selected.size === 1 && selected.has(key);
-          selected.clear();
-          if (!onlyThis) selected.set(key, meta);
-        }
-        if (selected.size === 0) focusDim = false;
-        syncSelectionVisuals();
-        renderSelectionFallback();
+        toggleSelected(meta || { kind, id: String(id), obj: {}, entries: [] }, ev);
       },
+      isSelected(meta) { return selected.has(`${meta.kind}:${meta.id}`); },
       clear: clearSelection,
       // Whole selected edges, selected half-edges (glowed on their own), and vertices.
       getState() {
@@ -2952,7 +3087,7 @@ const GALLERY_JS: &str = r##"(function () {
       }
     }
 
-    wrap.addEventListener("mouseover", (ev) => {
+    const hover = (ev) => {
       const target = ev.target.closest("[data-linnet-kind]");
       const meta = parseElementMeta(target);
       setLinkedHover(wrap, meta && meta.kind, meta && meta.id);
@@ -2962,13 +3097,16 @@ const GALLERY_JS: &str = r##"(function () {
           lastInspectorKey = key;
           renderInspector(getOutput(), meta, selected.has(`${meta.kind}:${meta.id}`), clearSelection);
         }
-        showPopover(meta, ev.clientX, ev.clientY, false);
+        showPopover(meta, ev, selected.has(`${meta.kind}:${meta.id}`));
       } else {
         hidePopover();
       }
-    });
+    };
+    wrap.addEventListener("mouseover", hover);
     wrap.addEventListener("pointermove", (ev) => {
-      if (!popEl.hidden) positionPopover(ev.clientX, ev.clientY);
+      // Motion also brings back the card of an element under a dismissed one.
+      if (popEl.hidden) hover(ev);
+      else if (!popPin) positionPopover(ev.clientX, ev.clientY);
     });
     wrap.addEventListener("mouseleave", () => {
       setLinkedHover(wrap, null, null);
@@ -2999,23 +3137,14 @@ const GALLERY_JS: &str = r##"(function () {
     wrap.addEventListener("click", (ev) => {
       const target = ev.target.closest("[data-linnet-kind]");
       const meta = parseElementMeta(target);
-      if (meta) {
-        activeCut = null;
-        const key = `${meta.kind}:${meta.id}`;
-        if (ev.shiftKey) {
-          if (selected.has(key)) selected.delete(key);
-          else selected.set(key, meta);
-        } else {
-          const onlyThis = selected.size === 1 && selected.has(key);
-          selected.clear();
-          if (!onlyThis) selected.set(key, meta);
-        }
-        if (selected.size === 0) focusDim = false;
-        syncSelectionVisuals();
-        renderSelectionFallback();
-      } else if (selected.size > 0 || activeCut) {
-        clearSelection();
-      }
+      if (meta) toggleSelected(meta, ev);
+      else if (selected.size > 0 || activeCut) clearSelection();
+    });
+    wrap.addEventListener("keydown", (ev) => {
+      const meta = ev.key === "Enter" || ev.key === " " ? parseElementMeta(ev.target.closest("[data-linnet-kind]")) : null;
+      if (!meta) return;
+      ev.preventDefault();
+      toggleSelected(meta, ev);
     });
   }
 
@@ -3135,6 +3264,7 @@ const GALLERY_JS: &str = r##"(function () {
 
   function applyModalViewBox(svg, x, y, w, h) {
     svg.setAttribute("viewBox", `${x.toFixed(3)} ${y.toFixed(3)} ${w.toFixed(3)} ${h.toFixed(3)}`);
+    followPin();
   }
 
   function resetModalZoom() {
@@ -3170,6 +3300,7 @@ const GALLERY_JS: &str = r##"(function () {
   }
 
   function restoreModalWrap() {
+    closePopover();
     if (!modalState) return;
     resetModalZoom();
     if (modalState.panCleanup) modalState.panCleanup();
@@ -3281,6 +3412,12 @@ const GALLERY_JS: &str = r##"(function () {
       return;
     }
     if (ev.key === "Escape") {
+      // The pinned card goes first, then the selection.
+      if (popPin) {
+        closePopover();
+        ev.preventDefault();
+        return;
+      }
       let cleared = false;
       document.querySelectorAll(".card").forEach((c) => {
         if (c._hasSelection && c._hasSelection()) {
@@ -5535,7 +5672,7 @@ const GALLERY_JS: &str = r##"(function () {
     const cardInspector = card.querySelector(".inspector");
     const selectLiveEntity = (kind, id, label, ev) => {
       if (card._sel) {
-        card._sel.selectEntity(kind, id, !!(ev && ev.shiftKey));
+        card._sel.selectEntity(kind, id, ev);
         return;
       }
       if (!cardInspector) return;
@@ -5597,10 +5734,12 @@ const GALLERY_JS: &str = r##"(function () {
       return (occurrence && traceHalfEdgeMeta(occurrence.idx, occurrence.end))
         || { kind: "halfedge", id: String(target.id), obj: {}, entries: [] };
     };
+    // Without selection a click pins nothing either, as on a selected element.
+    const isSelected = (meta) => !card._sel || card._sel.isSelected(meta);
     const selectLiveTarget = (target, ev) => {
       const meta = liveTargetMeta(target);
       if (card._sel) {
-        card._sel.selectEntity(target.kind, target.id, !!(ev && ev.shiftKey), meta);
+        card._sel.selectEntity(target.kind, target.id, ev, meta);
         return;
       }
       if (cardInspector) renderInspector(cardInspector, meta, false);
@@ -5623,7 +5762,7 @@ const GALLERY_JS: &str = r##"(function () {
           liveHoverKey = key;
           if (cardInspector) renderInspector(cardInspector, m, false);
         }
-        showPopover(m, ev.clientX, ev.clientY, true);
+        showPopover(m, ev, isSelected(m));
       };
       el.addEventListener("pointerenter", update);
       el.addEventListener("pointermove", update);
@@ -5640,11 +5779,12 @@ const GALLERY_JS: &str = r##"(function () {
         if (dragState) return;
         const m = liveHoverMeta(kind, id, fallbackLabel);
         if (cardInspector) renderInspector(cardInspector, m, false);
-        showPopover(m, ev.clientX, ev.clientY, true);
+        showPopover(m, ev, isSelected(m));
       });
       el.addEventListener("pointermove", (ev) => {
         if (dragState) { hidePopover(); return; }
-        if (!popEl.hidden) positionPopover(ev.clientX, ev.clientY);
+        const m = liveHoverMeta(kind, id, fallbackLabel);
+        showPopover(m, ev, isSelected(m));
       });
       el.addEventListener("pointerleave", () => {
         hidePopover();
@@ -5858,6 +5998,7 @@ const GALLERY_JS: &str = r##"(function () {
     };
 
     toggle.addEventListener("click", () => {
+      closePopover();
       const open = panel.hidden;
       if (open) {
         openLivePanel();

@@ -112,6 +112,49 @@ impl MathMlSubset {
         PresentationNode::needs_power_fence(&self.0)
     }
 
+    /// Whether this head visibly ends in a subscript, which a following
+    /// subscript would continue in MathML: its last part is an `msub` or
+    /// `msubsup`, inside any grouping rows. Unlike [`Self::needs_power_fence`],
+    /// this ignores how many parts precede it.
+    ///
+    /// ```
+    /// use symbolica_notation::MathMlSubset;
+    /// let head = MathMlSubset::parse("<mrow><msub><mi>T</mi><mn>4</mn></msub></mrow>")?;
+    /// assert!(head.ends_in_subscript() && !head.ends_in_superscript());
+    /// assert!(!head.needs_power_fence());
+    /// let primed = MathMlSubset::parse("<msub><mi>T</mi><mn>4</mn></msub><mo>′</mo>")?;
+    /// assert!(!primed.ends_in_subscript());
+    /// # Ok::<(), symbolica_notation::MathMlSubsetError>(())
+    /// ```
+    #[must_use]
+    pub fn ends_in_subscript(&self) -> bool {
+        matches!(
+            PresentationNode::trailing_element(&self.0),
+            Some("msub" | "msubsup")
+        )
+    }
+
+    /// Whether this head visibly ends in a superscript, which a following
+    /// superscript would continue in MathML: its last part is an `msup` or
+    /// `msubsup`, inside any grouping rows. A prime written as an operator
+    /// after its symbol, as in `<mi>A</mi><mo>′</mo>`, is no script.
+    ///
+    /// ```
+    /// use symbolica_notation::MathMlSubset;
+    /// let primed = MathMlSubset::parse("<msup><mi>A</mi><mo>′</mo></msup>")?;
+    /// assert!(primed.ends_in_superscript() && !primed.ends_in_subscript());
+    /// assert!(!MathMlSubset::parse("<mi>A′</mi>")?.ends_in_superscript());
+    /// assert!(!MathMlSubset::parse("<mi>A</mi><mo>′</mo>")?.ends_in_superscript());
+    /// # Ok::<(), symbolica_notation::MathMlSubsetError>(())
+    /// ```
+    #[must_use]
+    pub fn ends_in_superscript(&self) -> bool {
+        matches!(
+            PresentationNode::trailing_element(&self.0),
+            Some("msup" | "msubsup")
+        )
+    }
+
     /// Whether operators join several parts of this head, as in `A+B`, so it needs
     /// parentheses before scripts or arguments. Primes belong to their symbol.
     ///
@@ -158,6 +201,21 @@ impl PresentationNode {
                 matches!(name.as_str(), "msup" | "msubsup" | "munderover")
             }
             Self::Text(_) => false,
+        }
+    }
+
+    /// The name of the last element of `nodes`, past whitespace and inside
+    /// grouping rows; `None` if they end in text or an empty row.
+    fn trailing_element(nodes: &[Self]) -> Option<&str> {
+        let last = nodes
+            .iter()
+            .rfind(|node| !matches!(node, Self::Text(text) if text.trim().is_empty()))?;
+        match last {
+            Self::Element { name, children, .. } if name == "mrow" => {
+                Self::trailing_element(children)
+            }
+            Self::Element { name, .. } => Some(name),
+            Self::Text(_) => None,
         }
     }
 

@@ -145,6 +145,77 @@ def check_particle_flow(model, edges):
             assert detail["orientation"] == expected, detail
 
 
+# The graph style names half-edge 0 by its number, as in `μ_0` and `a_0`. Alphabet
+# labels never take the subscript 0: their first cycle has none, and later
+# cycles count from 1.
+GRAPH_INDEX = re.compile(r"<msub><mi[^>]*>[^<]+</mi><mi>0</mi></msub>")
+RAW_INDEX = "<mi>.</mi>"
+
+
+def check_tensor_index_styles(amplitude):
+    """Half-edge indices print with the tensor display settings of the terms."""
+    diagram = amplitude.diagrams[0]
+
+    def indices(style):
+        return external_metrics_snapshot(diagram.render(style=style)).to_svg()
+
+    alphabet = indices(hep.diagram.DiagramStyle(show_tensor_indices=True))
+    graph_style = hep.diagram.DiagramStyle(
+        show_tensor_indices=True,
+        tensor_settings=spenso.DisplaySettings(
+            index_style="graph", show_dimensions=True
+        ),
+    )
+    graph = indices(graph_style)
+    raw = indices(hep.diagram.DiagramStyle(show_tensor_indices=True, index_style="raw"))
+    assert GRAPH_INDEX.search(graph) and "<mi>coad</mi>" in graph
+    assert not GRAPH_INDEX.search(alphabet) and "<mi>coad</mi>" not in alphabet
+    assert RAW_INDEX in raw and RAW_INDEX not in alphabet + graph
+    # Explicit style fields refine the selected tensor settings.
+    raw_dimensions = indices(graph_style.replace(index_style="raw"))
+    assert RAW_INDEX in raw_dimensions and "<mi>coad</mi>" in raw_dimensions
+    assert "<mi>coad</mi>" not in indices(graph_style.replace(show_dimensions=False))
+    assert repr(hep.diagram.DiagramStyle(index_style="raw", show_dimensions=True)) == (
+        "DiagramStyle(show_dimensions=True, index_style='raw')"
+    )
+    assert "tensor_settings=" in repr(graph_style)
+    for invalid in (
+        lambda: hep.diagram.DiagramStyle(index_style="greek"),
+        lambda: graph_style.replace(index_style="Graph"),
+    ):
+        try:
+            invalid()
+        except ValueError as error:
+            assert "index_style" in str(error) or "index style" in str(error)
+        else:
+            raise AssertionError("an unknown index style was accepted")
+
+    def rendered(style=None, **settings):
+        return external_metrics_snapshot(
+            amplitude.render(
+                max_diagrams=1,
+                style=style,
+                term_settings=spenso.DisplaySettings(**settings),
+            )
+        )
+
+    # Term settings print the weighted term and default the diagram indices.
+    shown = hep.diagram.DiagramStyle(show_tensor_indices=True)
+    graph_terms = rendered(shown, index_style="graph")
+    assert GRAPH_INDEX.search(graph_terms.diagrams[0].to_svg())
+    alphabet_terms = rendered(shown, index_style="alphabet")
+    assert not GRAPH_INDEX.search(alphabet_terms.diagrams[0].to_svg())
+    hidden = rendered(index_style="graph").to_html()
+    assert hidden != rendered(index_style="alphabet").to_html()
+    assert GRAPH_INDEX.search(hidden.split('class="fk-row"', 1)[1]), hidden[:4000]
+    # The style keeps priority over the term settings.
+    raw_terms = rendered(
+        hep.diagram.DiagramStyle(show_tensor_indices=True, index_style="raw"),
+        index_style="graph",
+    )
+    assert RAW_INDEX in raw_terms.diagrams[0].to_svg()
+
+
 def check_staged_snapshots():
     """Skeletons, prepared and signed routed geometries before numerators."""
     standard_model = hep.Model.standard_model()
@@ -512,6 +583,7 @@ try:
     assert drawing.to_svg() == view.measured().to_svg()
     assert diagram.loop_momentum_basis.loop_edges == basis.loop_edges
     assert "<math" in drawing.to_svg()
+    check_tensor_index_styles(amplitude)
     ET.fromstring(external_metrics_snapshot(diagram.render()).to_svg())
     ET.fromstring(
         external_metrics_snapshot(

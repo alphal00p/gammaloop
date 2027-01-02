@@ -1883,7 +1883,11 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // version 32's `integrand/format.toml` helper layout tag. States through
 // version 32 can hold encoded dimensions, which would load as opaque symbols,
 // and require regeneration.
-const CURRENT_STATE_MANIFEST_VERSION: u32 = 33;
+// Version 34 no longer stores evaluators of the multichannel weights in the
+// overlap groups of amplitude threshold counterterms, which evaluate the weights
+// numerically. It keeps version 32's `integrand/format.toml` helper layout tag.
+// States through version 33 require regeneration.
+const CURRENT_STATE_MANIFEST_VERSION: u32 = 34;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
 /// Buffer size for reading and writing `symbolica_state.bin`: Symbolica's state
 /// (de)serialisation issues many small reads and writes.
@@ -4484,7 +4488,7 @@ mod tests {
         let manifest = load_state_manifest(temp.path()).unwrap();
         // The load guard accepts only the current constant; pin its value so a
         // layout bump must revisit this replay fixture.
-        assert_eq!(manifest.version, 33);
+        assert_eq!(manifest.version, 34);
         assert!(manifest
             .ufo_print_symbols
             .contains(&"orphan_ufo_printer".to_owned()));
