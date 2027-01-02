@@ -184,6 +184,54 @@ fn dot_statement_value<'a>(
         .or_else(|| statements.get(&format!("\"{key}\"")))
 }
 
+/// Removes a statement under its bare or quoted key.
+pub(crate) fn remove_dot_statement(statements: &mut BTreeMap<String, String>, key: &str) {
+    statements.retain(|existing, _| existing.trim().trim_matches('"') != key);
+}
+
+/// Whether the bare or quoted node statement `key` places one node: positions
+/// (`pos`, `pos-*`), pins, depth, shifts and grouped-start flags. Every node
+/// carries its own copy of a graph default, so exporting these as a default as
+/// well would restore them on reparsing to nodes whose layout cleared them.
+fn is_node_placement_key(key: &str) -> bool {
+    let key = key.trim().trim_matches('"');
+    key == "pos"
+        || key.starts_with("pos-")
+        || matches!(
+            key,
+            "pin" | "z" | "z-mode" | "shift" | "group-start-x" | "group-start-y"
+        )
+}
+
+/// Whether the bare or quoted edge statement `key` places one edge or its
+/// label. Cutting an edge clears exactly these keys from its fragments, and
+/// DOT export omits them from graph defaults so that reparsing cannot restore
+/// them; see [`is_node_placement_key`].
+pub(crate) fn is_edge_placement_key(key: &str) -> bool {
+    is_node_placement_key(key)
+        || matches!(
+            key.trim().trim_matches('"'),
+            "bend"
+                | "label-pos"
+                | "label-pos-set"
+                | "label-angle"
+                | "layout-label-gap"
+                | "route-points"
+        )
+}
+
+/// The graph defaults in `defaults` other than placement keys.
+fn defaults_without_placement(
+    defaults: &BTreeMap<String, String>,
+    is_placement_key: fn(&str) -> bool,
+) -> BTreeMap<String, String> {
+    defaults
+        .iter()
+        .filter(|(key, _)| !is_placement_key(key))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
 struct Point2Rkyv;
 
 impl ArchiveWith<Point2<f64>> for Point2Rkyv {
@@ -476,6 +524,8 @@ pub struct TypstEdge {
     #[with(rkyv::with::Map<Vector2Rkyv>)]
     shift: Option<Vector2<f64>>,
     bend_explicit: bool,
+    /// Whether `label_pos` was authored rather than computed by layout.
+    label_pos_explicit: bool,
     statements: BTreeMap<String, String>,
     pub constraints: PointConstraint,
 }
@@ -498,6 +548,7 @@ impl Default for TypstEdge {
             label_angle: None,
             shift: None,
             bend_explicit: false,
+            label_pos_explicit: false,
             statements: BTreeMap::new(),
             constraints: PointConstraint::default(),
         }
@@ -519,6 +570,9 @@ impl TypstEdge {
 
             let label_pos = TypstNode::parse_position(&d.statements, "label-pos")
                 .map(|(x, y)| Point2::new(x, y));
+            // Authored unless `to_dot` recorded a layout-computed position.
+            let label_pos_explicit = label_pos.is_some()
+                && TypstNode::parse_bool_statement(&d.statements, "label-pos-set").unwrap_or(true);
             let label_angle = dot_statement_value(&d.statements, "label-angle").and_then(|value| {
                 let unquoted = value.trim().trim_matches('"');
                 let cleaned = unquoted.trim().trim_end_matches("rad");
@@ -566,10 +620,21 @@ impl TypstEdge {
                 shift,
                 bend,
                 bend_explicit,
+                label_pos_explicit,
                 data: d.payload,
                 statements: d.statements,
             }
         })
+    }
+
+    /// Replaces the label position with a layout-computed one, or none. Any
+    /// authored label position statement no longer applies, so it is removed
+    /// rather than left to contradict the replacement.
+    pub(crate) fn replace_label_pos(&mut self, label_pos: Option<Point2<f64>>) {
+        self.label_pos = label_pos;
+        self.label_pos_explicit = false;
+        remove_dot_statement(&mut self.statements, "label-pos");
+        remove_dot_statement(&mut self.statements, "label-pos-set");
     }
 
     /// Convert back to DotEdgeData
@@ -591,8 +656,16 @@ impl TypstEdge {
             statements.insert("bend".to_string(), format!("{}rad", b.0));
         }
 
+        // Preserve whether the label position was authored or laid out. Without
+        // a position, a leftover statement would parse back as authored.
+        remove_dot_statement(&mut statements, "label-pos");
+        remove_dot_statement(&mut statements, "label-pos-set");
         if let Some(p) = self.label_pos {
             statements.insert("label-pos".to_string(), format!("{},{}", p.x, p.y));
+            statements.insert(
+                "label-pos-set".to_string(),
+                self.label_pos_explicit.to_string(),
+            );
         }
 
         if let Some(a) = self.label_angle {
@@ -3490,15 +3563,16 @@ impl TypstGraph {
                     (self.layout_config.internal_label_length_scale * spring_length).to_string(),
                 );
             }
-            self.graph[idx].label_pos = Some(labels[idx]);
+            self.graph[idx].replace_label_pos(Some(labels[idx]));
             let angle = self.edge_label_angle(idx);
             self.graph[idx].label_angle = Some(angle);
+            remove_dot_statement(&mut self.graph[idx].statements, "label-angle");
         }
     }
 
     fn clear_edge_label_positions(&mut self) {
         for i in 0..self.graph.n_edges() {
-            self.graph[EdgeIndex(i)].label_pos = None;
+            self.graph[EdgeIndex(i)].replace_label_pos(None);
             self.graph[EdgeIndex(i)]
                 .statements
                 .remove("layout-label-gap");
@@ -5270,8 +5344,10 @@ impl TypstGraph {
             .filter(|(key, _)| !LayoutConfig::is_layout_statement_key(key))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        global_data.edge_statements = self.default_edge_statements.clone();
-        global_data.node_statements = self.default_node_statements.clone();
+        global_data.edge_statements =
+            defaults_without_placement(&self.default_edge_statements, is_edge_placement_key);
+        global_data.node_statements =
+            defaults_without_placement(&self.default_node_statements, is_node_placement_key);
         if let Some(eval) = &self.global_eval {
             global_data
                 .statements
