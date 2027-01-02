@@ -1774,6 +1774,8 @@ with sync_playwright() as driver:
                     momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
                     split_gap: 0.0,
                     label: None,
+                    source_label: None,
+                    sink_label: None,
                     details: Details::default(),
                 }],
                 preamble: String::new(),
@@ -1784,6 +1786,7 @@ with sync_playwright() as driver:
                 layout_edges: None,
                 label_feedback: false,
                 overlays: Default::default(),
+                svg_theme: None,
             }).collect();
         PyDiagramView::from_scenes(py, scenes, None)
     }
