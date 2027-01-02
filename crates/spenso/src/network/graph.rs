@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use bincode::{Decode, Encode};
 use linnet::half_edge::builder::HedgeGraphBuilder;
-use linnet::half_edge::involution::{EdgeData, Flow, Hedge};
+use linnet::half_edge::involution::{EdgeData, Flow, Hedge, HedgeVec};
 use linnet::half_edge::remap::{NodeRemap, Renumbering};
 use linnet::half_edge::subgraph::{
     Inclusion, ModifySubSet, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps,
@@ -2443,6 +2443,115 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         }
     }
 
+    /// The slot half-edges through which a sum or an even power reads the ports
+    /// of its operands.
+    ///
+    /// Such an input repeats the slot of the port it is joined to, unlike the
+    /// two ends of a contraction, which carry dual slots. An output of a sum is
+    /// not an input, also where a contraction made it the sink of its edge. The
+    /// unpaired inputs of an operator without operands are not included.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use linnet::half_edge::subgraph::{Inclusion, SubSetLike};
+    /// use spenso::network::graph::{NetworkGraph, NetworkLeaf};
+    /// use spenso::structure::representation::{Minkowski, RepName};
+    /// use spenso::structure::{Canonicalized, OrderedStructure};
+    ///
+    /// let tensor = |id| {
+    ///     let slots = [Minkowski {}.new_slot(4, 1)];
+    ///     NetworkGraph::<i8>::tensor(
+    ///         &Canonicalized::<OrderedStructure>::from_iter(slots).into_canonical(),
+    ///         NetworkLeaf::LocalTensor(id),
+    ///     )
+    /// };
+    /// let sum = tensor(0) + tensor(1);
+    /// let inputs = sum.slot_inputs();
+    /// // One input per operand; the free slot of the sum is its output.
+    /// assert_eq!(inputs.n_included(), 2);
+    /// let root = sum.graph.node_id(sum.head());
+    /// assert!(inputs.included_iter().all(|input| sum.graph.node_id(input) == root));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if the graph has no head.
+    pub fn slot_inputs(&self) -> SuBitGraph {
+        let parents = self.expression_parents();
+        let mut inputs: SuBitGraph = self.graph.empty_subgraph();
+        for (node, crown, data) in self.graph.iter_nodes() {
+            if !data.is_op() {
+                continue;
+            }
+            for hedge in crown {
+                let port = self.graph.node_id(self.graph.inv(hedge));
+                if self.graph[[&hedge]].is_slot()
+                    && self.graph.flow(hedge) == Flow::Sink
+                    && Self::ancestors(port, &parents).any(|above| above == node)
+                {
+                    inputs.add(hedge);
+                }
+            }
+        }
+        inputs
+    }
+
+    /// The slot every half-edge itself owns, or `None` for a head.
+    ///
+    /// An edge stores one slot for both of its half-edges:
+    ///
+    /// - A contraction stores the slot of its source half-edge. Its sink owns
+    ///   the dual slot, which is the same for a self-dual representation.
+    /// - An operand port joined to an input of a sum or of an even power (see
+    ///   [`Self::slot_inputs`]) stores the slot both ends share.
+    /// - An unpaired half-edge, free or bound to a value, owns the stored slot.
+    ///   [`Self::extract`] copies the slot of an edge it cuts to both halves, so
+    ///   read the slots of the whole graph instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use spenso::network::graph::{NetworkGraph, NetworkLeaf};
+    /// use spenso::structure::representation::{Lorentz, RepName};
+    /// use spenso::structure::slot::{DualSlotTo, IsAbstractSlot};
+    /// use spenso::structure::{Canonicalized, OrderedStructure};
+    ///
+    /// let upper = Lorentz {}.new_slot(4, 1).to_lib();
+    /// let vector = |id, slot| {
+    ///     NetworkGraph::<i8>::tensor(
+    ///         &Canonicalized::<OrderedStructure>::from_iter([slot]).into_canonical(),
+    ///         NetworkLeaf::LocalTensor(id),
+    ///     )
+    /// };
+    /// let contraction = vector(0, upper) * vector(1, upper.dual());
+    /// let slots: Vec<_> = contraction
+    ///     .hedge_slots()
+    ///     .into_iter()
+    ///     .filter_map(|(_, slot)| slot)
+    ///     .collect();
+    /// assert_eq!(slots, [upper, upper.dual()]);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if the graph has no head.
+    pub fn hedge_slots(&self) -> HedgeVec<Option<LibrarySlot<Aind>>> {
+        let inputs = self.slot_inputs();
+        self.graph
+            .new_hedgevec(|hedge, _| match self.graph[[&hedge]] {
+                NetworkEdge::Head => None,
+                NetworkEdge::Slot(slot)
+                    if self.graph.inv(hedge) != hedge
+                        && self.graph.flow(hedge) == Flow::Sink
+                        && !inputs.includes(&hedge) =>
+                {
+                    Some(slot.dual())
+                }
+                NetworkEdge::Slot(slot) | NetworkEdge::BoundPort { slot, .. } => Some(slot),
+            })
+    }
+
     pub fn head(&self) -> Hedge {
         let exts: SuBitGraph = self.graph.external_filter();
         let head = exts
@@ -3788,11 +3897,12 @@ pub mod test {
     #[cfg(feature = "symbolica")]
     use crate::network::TensorNetworkError;
     use crate::network::graph::NetworkLeaf;
-    use crate::structure::representation::{Euclidean, Lorentz, Minkowski, RepName};
-    use crate::structure::slot::IsAbstractSlot;
+    use crate::structure::abstract_index::AbstractIndex;
+    use crate::structure::representation::{Euclidean, LibrarySlot, Lorentz, Minkowski, RepName};
+    use crate::structure::slot::{DualSlotTo, IsAbstractSlot};
     use crate::structure::{Canonicalized, OrderedStructure};
 
-    use super::{NetworkGraph, NetworkNode, NetworkOp};
+    use super::{NetworkGraph, NetworkNode, NetworkOp, ScalarRef};
 
     impl NetworkGraph<i8> {
         /// The oracle for the cached expression tree: anchors the nodes in
@@ -3817,6 +3927,141 @@ pub mod test {
                 self.graph.node_store.set_anchor(node, Some(anchor));
             }
         }
+    }
+
+    /// A stored tensor leaf with the given ports.
+    fn stored_tensor(id: usize, slots: &[LibrarySlot<AbstractIndex>]) -> NetworkGraph<i8> {
+        NetworkGraph::tensor(
+            &Canonicalized::<OrderedStructure>::from_iter(slots.iter().copied()).into_canonical(),
+            NetworkLeaf::LocalTensor(id),
+        )
+    }
+
+    /// The own slots of the ports of `node`, sorted.
+    fn owned_slots(
+        graph: &NetworkGraph<i8>,
+        is_node: impl Fn(&NetworkNode<i8, i8>) -> bool,
+    ) -> Vec<LibrarySlot<AbstractIndex>> {
+        let slots = graph.hedge_slots();
+        let (_, crown, _) = graph
+            .graph
+            .iter_nodes()
+            .find(|(_, _, node)| is_node(node))
+            .unwrap();
+        let mut owned: Vec<_> = crown.filter_map(|hedge| slots[hedge]).collect();
+        owned.sort();
+        owned
+    }
+
+    fn is_tensor(id: usize) -> impl Fn(&NetworkNode<i8, i8>) -> bool {
+        move |node| *node == NetworkNode::Leaf(NetworkLeaf::LocalTensor(id))
+    }
+
+    #[test]
+    fn contracted_tensors_own_the_slots_they_were_built_with() {
+        let upper = Lorentz {}.new_slot(4, 31).to_lib();
+        let lower = upper.dual();
+        let free = Lorentz {}.new_slot(4, 7).to_lib();
+        assert_ne!(upper, lower);
+        for (first, second) in [(upper, lower), (lower, upper)] {
+            // Either operand order, and either duality first.
+            let graph = stored_tensor(0, &[first, free]) * stored_tensor(1, &[second]);
+            let mut expected = vec![first, free];
+            expected.sort();
+            assert_eq!(owned_slots(&graph, is_tensor(0)), expected);
+            assert_eq!(owned_slots(&graph, is_tensor(1)), [second]);
+            assert!(graph.slot_inputs().is_empty());
+        }
+
+        // Both ends of a trace belong to one tensor and stay dual.
+        let traced = stored_tensor(0, &[upper, lower]);
+        let mut expected = vec![upper, lower];
+        expected.sort();
+        assert_eq!(owned_slots(&traced, is_tensor(0)), expected);
+
+        // A self-dual contraction has the same slot on both ends.
+        let slot = Minkowski {}.new_slot(4, 3).to_lib();
+        let graph = stored_tensor(0, &[slot]) * stored_tensor(1, &[slot]);
+        assert_eq!(owned_slots(&graph, is_tensor(0)), [slot]);
+        assert_eq!(owned_slots(&graph, is_tensor(1)), [slot]);
+    }
+
+    #[test]
+    fn operator_inputs_share_the_slot_of_their_operand() {
+        let upper = Lorentz {}.new_slot(4, 31).to_lib();
+        let is_sum = |node: &NetworkNode<i8, i8>| *node == NetworkNode::Op(NetworkOp::Sum);
+        for slot in [upper, upper.dual()] {
+            let sum = || stored_tensor(0, &[slot]) + stored_tensor(1, &[slot]);
+            let partner = || stored_tensor(2, &[slot.dual()]);
+            // The output of a sum is a source when the sum is joined first and
+            // the sink of its contraction when it is joined second.
+            for graph in [sum(), sum() * partner(), partner() * sum()] {
+                assert_eq!(graph.slot_inputs().n_included(), 2);
+                assert_eq!(owned_slots(&graph, is_sum), [slot; 3]);
+                assert_eq!(owned_slots(&graph, is_tensor(0)), [slot]);
+                assert_eq!(owned_slots(&graph, is_tensor(1)), [slot]);
+            }
+            for graph in [sum() * partner(), partner() * sum()] {
+                assert_eq!(owned_slots(&graph, is_tensor(2)), [slot.dual()]);
+            }
+
+            let square = stored_tensor(0, &[slot]).pow(2);
+            assert_eq!(square.slot_inputs().n_included(), 1);
+            assert_eq!(
+                owned_slots(&square, |node| *node
+                    == NetworkNode::Op(NetworkOp::Power(2))),
+                [slot]
+            );
+            assert_eq!(owned_slots(&square, is_tensor(0)), [slot]);
+        }
+
+        // An operator without operands has no paired input yet.
+        let bare = NetworkGraph::<i8>::add_graph(2, &[upper]);
+        assert!(bare.slot_inputs().is_empty());
+        assert_eq!(owned_slots(&bare, is_sum), [upper; 3]);
+    }
+
+    #[test]
+    fn executed_sums_and_bound_ports_keep_their_own_slots() {
+        let upper = Lorentz {}.new_slot(4, 31).to_lib();
+        let lower = upper.dual();
+        for sum_first in [false, true] {
+            let sum = stored_tensor(0, &[upper]) + stored_tensor(1, &[upper]);
+            let partner = stored_tensor(2, &[lower]);
+            let mut graph = if sum_first {
+                sum * partner
+            } else {
+                partner * sum
+            };
+            // Replace the sum by its result, as network execution does.
+            let mut members: SuBitGraph = graph.graph.empty_subgraph();
+            for (_, crown, node) in graph.graph.iter_nodes() {
+                if *node == NetworkNode::Op(NetworkOp::Sum)
+                    || is_tensor(0)(node)
+                    || is_tensor(1)(node)
+                {
+                    crown.for_each(|hedge| members.add(hedge));
+                }
+            }
+            graph.identify_nodes_without_self_edges(
+                &graph
+                    .graph
+                    .iter_nodes_of(&members)
+                    .map(|(node, _, _)| node)
+                    .collect::<Vec<_>>(),
+                NetworkNode::Leaf(NetworkLeaf::LocalTensor(3)),
+            );
+            assert_eq!(owned_slots(&graph, is_tensor(3)), [upper]);
+            assert_eq!(owned_slots(&graph, is_tensor(2)), [lower]);
+        }
+
+        let mut bound = stored_tensor(0, &[lower]);
+        let node = bound.graph.node_id(bound.head());
+        assert!(bound.bind_dangling_port(node, 0, ScalarRef::Store(0)));
+        assert_eq!(owned_slots(&bound, is_tensor(0)), [lower]);
+        let slots = bound.hedge_slots();
+        assert_eq!(slots[bound.head()], None);
+        assert_eq!(slots.into_iter().count(), bound.graph.n_hedges());
     }
 
     #[test]

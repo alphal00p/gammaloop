@@ -1199,7 +1199,7 @@ impl ProjectionSession {
                 data.statements.remove("layout-label-gap");
             }
             if let Some([x, y]) = center {
-                data.label_pos = Some(Point2::new(x, y));
+                data.replace_label_pos(Some(Point2::new(x, y)));
             }
         }
         graph.project_coordinates(CoordinateProjection::Proposal)?;

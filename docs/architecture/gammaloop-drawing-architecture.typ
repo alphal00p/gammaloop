@@ -400,6 +400,13 @@ placements can put incoming or outgoing legs on either side. Left endpoints anch
 endpoints west, and vertical endpoints anchor south or north; explicit user anchors take precedence.
 Their default momentum style leaves Linnest's solved label position intact; explicit momentum
 shifts or `momentum-label-anchor` select the path-relative placement instead. Unmatched cut legs receive the same outward anchors.
+A dangling leg that `overlays.to-annulus` glues to the annulus seam (`annulus-seam: true`, on the
+edge or its data) has no free endpoint: its label follows its carrier like a paired edge's, at
+least the painted edge band (`0.06` plus pattern amplitude) and its `label-gap` (`0.15` by
+default) from it, as in native SVG's annulus scenes. Only an authored `label-pos` (the edge
+record's `label-pos-set`) pins such a label; positions computed by layout do not. A crowded carrier-following
+label may step out by the gap tiers `0.30` and `0.62` (biases `0.10` and `0.35`) in both
+renderers, native SVG's `DEFAULT_GAP_TIERS`.
 Amplitude and cross-section layout presets use label length scale `0.45` with momentum labels
 and `0.30` without them; explicit layout-pass settings still take precedence.
 
@@ -410,6 +417,144 @@ IDs `$h_i$`, independently of momentum arrows. The `just draw-debug` shortcut wr
 endpoint labels retain Linnest's normal precedence over the generated half-edge IDs.
 The typed GammaLoop entrypoint accepts the same flag as `config.options.debug`; the direct
 `layout` adapter accepts `debug: true`.
+
+Half-edge labels have two more independent modes. `show-half-edge-ids: true` labels every
+half-edge with `$h_k$` and draws no node IDs; `show-tensor-indices: true` labels it with the
+tensor indices that the numerator attaches to that half-edge. Spin comes first:
+
+- spin $<= 1$: no index;
+- even spin $2n$: $n$ bispinor indices (Spenso `bis`);
+- odd spin $2n + 1 > 1$: $n$ Lorentz indices (`mink`).
+
+Color follows. On the source half-edge, color `3` gives a fundamental index (`cof`), `-3` its
+dual, `6` a sextet index (`cos`), `-6` its dual, and `8` an adjoint index (`coad`). Sink
+half-edges conjugate the triplet and sextet. The `k`-th index of a family on half-edge `h` is
+GammaLoop's numerator index `hedge(h, k)`, with `k = 1` for a unique family, and both renderers
+print it exactly as Spenso's tensor display prints that index: `index-style: "alphabet"` (the
+default) takes the half-edge's letter of the family's palette, such as `$lambda$` and `$e$` for
+a gluon on half-edge 4, where half-edges 0 to 7 take the eight Lorentz, fundamental and sextet
+letters without a subscript and half-edges 0 to 5 the six bispinor and adjoint ones; `"graph"`
+writes the half-edge number, as in `$mu_4$` and `$mu_(4.2)$`, with dual color indices unbarred,
+as in `$i_0$`; `"raw"` keeps Spenso's own `hedge` notation. `show-dimensions: true` prints the
+whole slot, as in `$upright("mink")_4^lambda$`. FeynKit's native scenes take these from
+`SceneOptions::tensor_display`, and its `to_linnest` output prints every style and dimension
+setting as trusted math content in a top-level `tensor-index-labels` dictionary, keyed by
+half-edge ID and passed to the templates as a render option; the labels extend the numerator's
+own indices: a numerator slot lends its dimension, such as `D`, and the numerator keeps exactly
+the labels it prints alone. Endpoint data never supplies labels, and the templates never
+evaluate it: they print only validated half-edge IDs and ordinals. Without that option the
+templates emulate the same labels, short of numerator collisions. The particle-map entries carry UFO `spin` and `color` codes for this
+purpose, and FeynKit's model `edge-style.typ` dictionaries do the same. Explicit `indices` on
+endpoint data, or in a port statement that is a JSON object whose `indices` entries are index
+names or dictionaries with a known `kind`, override the derived set. Typst's `json` has no
+fallible form, so the templates check a statement's JSON grammar before decoding it: other
+brace-prefixed statements, such as a DOT port `source="{port}"` or a hand-written
+`external="{leg}"`, stay plain statements instead of aborting the render. With both modes on, a
+label reads `$h_k : lambda, e$`; a half-edge without indices shows only `$h_k$`. Labels use the
+diagram's native half-edge ID: explicit `diagram-hedge` endpoint data, as FeynKit emits it,
+takes precedence over inspection identities and then over the original half-edge of an opened
+cut, so an opened initial-state leg keeps the ID of the half-edge it came from. Linnest's own
+`h_i` fallback and its identity links resolve the same precedence. FeynKit's inspection
+identities (`source-hedge`, `sink-hedge`) name the same native half-edges in both renderers, so a
+displayed `$h_k$` is the half-edge its link selects and `subgraph(half_edges=...)` accepts.
+Inspecting a half-edge names its side of the edge, whether or not its indices are drawn: FeynKit
+adds a `source-details` and a `sink-details` object to the inspection data, each with a `summary`
+such as `g · source · μ, a`, the `properties` rows of the compact card an inspector shows on hover,
+which name the representation and dimension of every index, and the `expanded-properties` rows that
+pinning the card adds, which hold the slot expression in the numerator. Linnest takes both
+objects out of the shared data and merges each one into the link of its own half: the `properties`
+after the edge's own rows and in place of those with the same label, every other field in place of
+the edge's. An edge link therefore carries neither object and an opened cut keeps the side it draws.
+An inspector shows the optional `chip` and `badge` beside the ID and `context` on the line below, as
+TensorNetwork drawings set them, and names the half-edges of an edge from its `source-hedge` and
+`sink-hedge`, which both renderers fill in with the displayed half-edge IDs where the inspection
+data leaves them out. The hover cards of HTML galleries pin and dismiss in the same way, over static
+views and live layouts. A card offers pinning only while its target is unselected, since clicking a
+selected one deselects it. A host that handles the clicks on a target itself, as the LTD explorer does, marks it
+with `data-linnet-hover-only`, since its card can never be pinned and shows all rows on hover. The details of a half never replace its topology: Linnest ignores an `edge`,
+`source`, `sink`, `orientation`, `source-hedge`, `sink-hedge`, `half-edge`, `node`, `flow` or `pair`
+among them. Label links in
+Linnest's native SVG also name their side in `data-linnet-half-edge-target` and keep a `<title>` in
+the compact widget transport, where other hit regions leave it to the popup.
+Half-edge labels are set at 60% of the `9pt` text size (`5.4pt`: Linnest's `0.60em`, the physics
+`half-edge-label-size: 5.4pt`, 72% of the `7.5pt` physics edge-label size, and native MathML's
+`mathsize="60%"`, centered in its `foreignObject` by a flex container, which sets it on no
+`9px` line strut). The label source keeps its `<mstyle mathsize="60%">` wrapper, but a typeset
+page and the browser measurement probe move a sole wrapper's `mathsize` onto the outer `<math>`,
+since Firefox otherwise keeps the `<math>` box at `9px` (an `11pt` box for a `7.2pt` `h_3` estimate)
+and paints subscripts into the leaders. Labels are set in the secondary
+`palette.half-edge` ink (`#6d597a`, `#cbb8d9` in dark themes) unless a custom `label-fill` is
+inherited. Linnest sets the label in `0.60em` around the label content, so an absolute physics size
+is kept and an `em` size scales the `0.60em`. Each label prefers `0.25` of its half from the vertex
+(`0.75` on a sink half, whose vertex is at its end, self-loops included) and slides at `16` steps
+within most of its half, arc fractions `[0.14, 0.85]` of a source half or `[0.15, 0.86]` of a sink
+half, widened to include an explicit `position`, so the labels around a crowded vertex stagger along
+their halves. In native LTD scenes, whose explorer swaps in cut and pole split variants that leave
+each paired half a stub of at least `0.3` of its length, paired halves slide only within
+`[0.14, 0.28]` of their vertex (mirrored on sink halves), so each leader's dot stays on the painted
+stub. Crowded labels then step out by six gap tiers: `0.22`, `0.45` and `0.70` (biases `0.10`,
+`0.25` and `0.50`), about a half, one and one and a half label heights; a costlier `1.15` (bias
+`0.80`), nearly three heights, that lets a label of a crowded vertex leave the pocket between short
+halves; and `1.60` and `2.10` (biases `1.00` and `1.30`), which let a label whose scripts stack
+step past a neighbour as tall, or past a momentum label. A half-edge label's collision
+padding is `0.08`, so it can sit close to its vertex and neighbours. In a drawing with half-edge
+labels the other labels pad by `0.15` instead of the shared `0.6`, which would push particle labels
+off their curves beside the small half-edge labels; `label-collision-padding: auto` selects either
+default, and an explicit value overrides it. The Typst plugin and the native search read the same
+per-placement `label-padding` and gap tiers. A leader ties each label to its half in both
+renderers: a dot of radius `1.15pt` on the half where the label
+was placed, with a `0.45pt` paper halo, and a `0.55pt` round-capped hairline at 65% opacity from
+the dot toward the label center that stops `0.08` graph units (`1.08pt`) short of the label box, omitted when
+the dot lies within `0.04` of the way to that padded box. Leaders paint over edges, patterns and
+arrowheads and under momentum arrows, fixed ones included, labels and vertices; they are not
+collision strokes, but the shared label search of both renderers scores each candidate's leader:
+entering another label's padded box costs `4 + 4 * depth / short_side`, two leaders crossing cost
+`0.5`, and a label with a leader whose padded box meets another label's pays a fixed `16` penalty
+on top of box-overlap cost, so the search prefers separating label boxes, then avoiding leader cuts,
+and finally untangling crossed leaders. The same `16` penalty applies per node or other obstacle that
+covers part of the label's text, since vertices paint over labels. Only native SVG paints half-edge
+labels last, above the vertices and every hit region, so that the hit box of a wide vertex, which has
+the size of the vertex, never takes the pointer from a label beside it. Native SVG writes the leaders as `.linnet-half-edge-leader` groups in the half-edge
+ink with a white halo and `pointer-events="none"`, which the explorer's sanitizer keeps and
+`themed_svg` restates in CSS;
+Typst writes the 65% opaque hairline as the eight-digit `#6d597aa6`, which `themed_svg` maps to
+`--feynkit-half-edge-leader` (`#cbb8d9a6` in dark themes) beside the half-edge ink and surface.
+Typst's `half-edge-label-style` accepts `leader: false` to drop a leader and `leader-color`,
+which the physics callback sets to the label's ink, or to the half-edge ink for a gradient or
+tiling label fill; a gradient or tiling `leader-color` paints the hairline without fading it.
+The physics `half-edge-label-style` callback
+keeps each label box `0.26` plus the pattern amplitude from its carrier (native SVG clears the
+painted band, `0.06` plus the amplitude, by `0.20`), so that even on a straight half each
+leader's hairline runs `2.43pt`, past its `1.375pt` dot and halo, and, with momentum arrows
+on, prefers the side opposite the drawn
+arrow, honouring `momentum-arrow-side` and `momentum-arrow-offset` endpoint data as the arrow
+does: a paired edge's single arrow follows its source endpoint, and a dangling edge's follows
+its only endpoint. The side stays a preference, so crowded labels may still cross or step
+out. The `half-edge-label-offset` and `half-edge-label-side` options override both choices;
+an explicit side is fixed. A draw-level `half-edge-label-style` patches this callback rather
+than replacing it.
+
+From the CLI, `just draw-half-edge-ids` and `just draw-indices` write `drawings-half-edge-ids.pdf`
+and `drawings-indices.pdf`, and `just draw --input show-half-edge-ids=true --input
+show-tensor-indices=true` combines them. `debug=true` still implies half-edge IDs unless
+`draw.show-half-edge-ids` overrides it. Linnest itself exposes the generic `half-edge-label` and
+`half-edge-label-style` callbacks on `draw` and `graph.style`; an explicit `draw` value of `none`
+inherits the `graph.style` callback. The style dictionary may set the
+placement keys `position` (arc-length fraction along the half-edge, also for an explicit
+`anchor`), `side` (fixed `"left"`, `"right"` or
+signed number), `preferred-side` (where an automatic side starts), `offset`, `gap-tiers`,
+`leader` (`false` drops the leader), and `leader-color`.
+Without an explicit `anchor`, half-edge labels join the label collision search, sliding along
+their half, crossing it with an automatic side, and stepping out by their gap tiers to avoid
+vertices, painted edges and other labels. With `identity-targets`, the label text links to its
+half-edge identity. Native SVG scenes expose the same modes through
+`SceneOptions::show_half_edge_index`, `SceneOptions::show_tensor_indices` and
+`SceneOptions::tensor_display`, which hepkit surfaces as `DiagramStyle(show_half_edge_index=...,
+show_tensor_indices=..., tensor_settings=..., index_style=..., show_dimensions=...)`. Scenes from
+`FeynmanDiagram::to_scene` and `SceneOptions::process_scene` render through their
+`Scene::svg_theme`, `feynkit_graph::themed_svg`, so standalone SVGs follow light and dark themes;
+node fills marked `data-linnet-literal-fill` keep their color, and explorer thumbnails drop the
+theme to paint in the surrounding text color.
 
 CLI paint overrides accept named colors and hex colors, for example
 `just momentum_paint='#3d2645' draw-momentum`.

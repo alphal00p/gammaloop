@@ -10,9 +10,7 @@ use crate::display::PREVIEW_LIMIT;
 use crate::explorer;
 use crate::explorer::{MimeFilter, Source};
 use crate::graph::PyLoopMomentumBasis;
-use crate::staged_scenes::{
-    add_index_labels, prepared_diagram_scene, routed_diagram_scene, skeleton_scene,
-};
+use crate::staged_scenes;
 use feynkit_amplitude::AmplitudeOptions;
 use feynkit_generator::{
     BuiltDiagramSet, DiagramSet, ExternalLabel, ExternalNode, GenerationError, Grouping,
@@ -332,7 +330,8 @@ impl PySkeleton {
     /// config : RenderSettings or None, optional
     ///     Shared layout and drawing overrides.
     /// style : DiagramStyle or None, optional
-    ///     Edge and node index labels; a skeleton has neither particle lines nor momenta.
+    ///     Edge, node, and half-edge index labels; tensor indices appear only on
+    ///     the particle legs, and a skeleton has no momenta.
     #[pyo3(signature = (config=None, style=None))]
     fn render(
         &self,
@@ -341,8 +340,10 @@ impl PySkeleton {
         style: Option<&PyDiagramStyle>,
     ) -> PyResult<PyDiagramView> {
         let options = PyDiagramStyle::resolve(style, false);
-        let mut scene = skeleton_scene(&self.inner, &self.model, false).map_err(error::diagram)?;
-        add_index_labels(&mut scene, &options);
+        let mut scene = staged_scenes::skeleton_scene(&self.inner, &self.model, false)
+            .map_err(error::diagram)?;
+        staged_scenes::add_index_labels(&mut scene, &self.model, &options)
+            .map_err(error::diagram)?;
         let view = self.inner.view();
         let aut = self
             .inner
@@ -625,7 +626,8 @@ impl PyPreparedDiagram {
     ) -> PyResult<PyDiagramView> {
         let options = PyDiagramStyle::resolve(style, false);
         let inner = self.inner();
-        let scene = prepared_diagram_scene(inner, &self.model, &options).map_err(error::diagram)?;
+        let scene = staged_scenes::prepared_diagram_scene(inner, &self.model, &options)
+            .map_err(error::diagram)?;
         let orders: Vec<String> = inner
             .orders()
             .iter()
@@ -2301,8 +2303,8 @@ impl PySignedRoutedDiagram {
     ) -> PyResult<PyDiagramView> {
         let options = PyDiagramStyle::resolve(style, true);
         let inner = self.inner();
-        let scene =
-            routed_diagram_scene(inner, &self.model, &options, true).map_err(error::diagram)?;
+        let scene = staged_scenes::routed_diagram_scene(inner, &self.model, &options, true)
+            .map_err(error::diagram)?;
         let id = inner.id().map_err(error::diagram)?.to_string();
         let facts = [
             ("Weight", explorer::signed_weight(inner)),

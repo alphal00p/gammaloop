@@ -1010,6 +1010,12 @@
             changed.insert(name, value)
           }
         }
+        // A `none` statement removes an existing one.
+        for (name, value) in value {
+          if value == none and previous.at(name, default: none) != none {
+            changed.insert(name, none)
+          }
+        }
         if changed.len() != 0 {
           structural.insert(key, changed)
         }
@@ -1431,6 +1437,8 @@
     sink-style: options.sink-style,
     edge-label: options.edge-label,
     edge-label-style: options.edge-label-style,
+    half-edge-label: options.half-edge-label,
+    half-edge-label-style: options.half-edge-label-style,
     scope: options.scope,
     unit: options.unit,
   )

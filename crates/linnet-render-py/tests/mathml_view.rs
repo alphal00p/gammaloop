@@ -80,6 +80,8 @@ fn fixture_scene(marker: &str) -> Scene {
                 momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
                 split_gap: 0.0,
                 label: Some(if index == 0 { 4 } else { 3 }),
+                source_label: None,
+                sink_label: None,
                 details: [
                     ("fixture", marker.to_owned()),
                     ("particle", format!("p{index}")),
@@ -107,6 +109,7 @@ fn fixture_scene(marker: &str) -> Scene {
         layout_edges: None,
         label_feedback: false,
         overlays: Default::default(),
+        svg_theme: None,
     }
 }
 
