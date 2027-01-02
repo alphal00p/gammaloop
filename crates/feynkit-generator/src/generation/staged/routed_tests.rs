@@ -1,10 +1,13 @@
 use super::*;
 use crate::GenerationControl;
 use crate::generation::cases::Case;
-use crate::{GraphGroupingOptions, Loops, Process, TopologyRules};
+use crate::generation::tests::scalar_model;
+use crate::{Cuts, GraphGroupingOptions, Loops, Process, TopologyRules};
 use feynkit_graph::NumeratorInterface;
 use feynkit_graph::symbols;
 use feynkit_kinematics::symbols as kinematics_symbols;
+use serde_json::Value;
+use serde_json::json;
 use spenso::structure::representation::{Minkowski, RepName};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use symbolica::atom::{Atom, FunctionBuilder};
@@ -576,6 +579,89 @@ fn routed_forced_cuts_preserve_full_source_provenance() {
                 .len(),
             1
         );
+    }
+}
+
+#[test]
+fn forced_cuts_through_other_momenta_keep_their_own_groups() {
+    // The loop momenta are routed along all cuts of a diagram, and the forced selection drops
+    // cuts without routing again. Two of the selected diagrams then have one set of routed
+    // propagators and one numerator `q1.q2`, where the cut crosses the line of `q2` in one of
+    // them only. At one point their numerators without common factors are 276 and -312 over the
+    // same denominator D: a group of both would stand for 552/D, and the sum is -36/D.
+    let scalar = |pdg: i64, name: &str, mass: &str| {
+        json!({
+            "pdg_code": pdg, "name": name, "antiname": name, "texname": name, "antitexname": name,
+            "spin": 1, "color": 1, "mass": mass, "width": "ZERO", "charge": 0.0,
+            "ghost_number": 0, "lepton_number": 0, "y_charge": 0,
+        })
+    };
+    let masses = [
+        ("b", "ZERO"),
+        ("A", "M"),
+        ("B", "M"),
+        ("G", "M"),
+        ("H", "M"),
+        ("J", "M"),
+        ("X", "M"),
+    ];
+    let particles = (1..).zip(masses);
+    let structures = [
+        ("one", "1"),
+        ("first", "P(dummy(1),1)*P(dummy(1),2)"),
+        ("second", "P(dummy(1),1)*P(dummy(1),3)"),
+    ];
+    // The order of the rules decides which lines carry the loop momenta.
+    let rules = [
+        (["b", "G", "B"], "one"),
+        (["X", "B", "B"], "one"),
+        (["X", "B", "H"], "one"),
+        (["b", "G", "J"], "one"),
+        (["b", "G", "A"], "one"),
+        (["X", "A", "J"], "second"),
+        (["X", "A", "H"], "first"),
+        (["b", "G", "H"], "one"),
+    ];
+    let mut model: Value = serde_json::from_str(&scalar_model().to_json().unwrap()).unwrap();
+    model["propagators"] = json!([]);
+    model["particles"] = particles
+        .map(|(pdg, (name, mass))| scalar(pdg, name, mass))
+        .collect();
+    model["lorentz_structures"] = structures
+        .map(|(name, structure)| json!({"name": name, "spins": [1, 1, 1], "structure": structure}))
+        .into();
+    model["vertex_rules"] = (0..)
+        .zip(rules)
+        .map(|(index, (particles, structure))| {
+            json!({
+                "name": format!("V{index}"), "particles": particles, "color_structures": ["1"],
+                "lorentz_structures": [structure], "couplings": [["GC1"]],
+            })
+        })
+        .collect();
+    let model = Arc::new(Model::from_json(&model.to_string()).unwrap());
+    let run = Run::default().threads(1);
+    for (symmetrize_left_right, count) in [(true, 4), (false, 8)] {
+        let built = Process::new(["b", "b"], ["A", "B"])
+            .with_final_state_alternatives([vec!["A", "B"], vec!["A", "B", "X"]])
+            .unwrap()
+            .cross_section(Loops::forward(2..=2))
+            .with_topology(TopologyRules::amputated())
+            .with_cuts(Cuts::new().with_symmetrize_left_right(symmetrize_left_right))
+            .generate(Arc::clone(&model), &run)
+            .unwrap()
+            .build(&NumeratorOptions::default(), &run)
+            .unwrap();
+        let selection = Selection::new().with_forced_cuts([[3, 4, 7].map(EdgeId)]);
+        let selected = built.select(&selection, &run).unwrap();
+        assert_eq!(selected.len(), count);
+        let grouping = Grouping::UpToScalar(GraphGroupingOptions::default());
+        let grouped = selected.group(&grouping, &run).unwrap();
+        let cuts = grouped
+            .diagrams()
+            .iter()
+            .map(|diagram| diagram.cuts().len());
+        assert_eq!(cuts.collect::<Vec<_>>(), [1; 4]);
     }
 }
 
