@@ -361,6 +361,23 @@ In a notebook, end a cell with a single member to display it; in a terminal, ite
   linking a second Symbolica extension breaks that ownership contract.
 ])
 
+== Numerators of propagators
+
+In the numerator of a propagator, slot 1 is the start of the line and slot 2 is its end. The line has
+one momentum, `P(mu)`, which runs from slot 1 to slot 2, and `PSlash(i,j)` is its product with a gamma
+matrix. The numerator contains the imaginary unit, `1i` in a JSON model file. For a Dirac fermion of mass
+`M`, the particle with the positive PDG code has the numerator `1i*(PSlash(2,1) + M*Identity(2,1))` and
+its antiparticle `1i*(-PSlash(1,2) + M*Identity(1,2))`. One of the two is enough: a line without a
+propagator of its own uses the one of its antiparticle.
+
+These forms are refused when a diagram uses the line:
+
+- a momentum with a leg, such as `P(mu,1)`, `P(mu,id)` or `PSlash(2,1,1)`, because a propagator has no
+  numbered legs;
+- `P` without an index, as in `P^2`. Write `P(mu)*P(mu)`;
+- `Mass(id)`, `Width(id)` and `OverMass2(id)`. Write the names of the parameters. If the model file
+  declares a function or a form factor with this name, the call is admitted and stays symbolic.
+
 == Exact particle quantum numbers
 
 `Particle.charge` is a Symbolica expression backed by Rust's `Rational`.

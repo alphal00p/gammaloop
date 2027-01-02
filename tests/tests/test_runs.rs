@@ -74,6 +74,8 @@ mod spin_sums;
 mod test_3d_reps;
 #[path = "test_runs/test_integrated_uv_cts.rs"]
 mod test_integrated_uv_cts;
+#[path = "test_runs/unread_numerator.rs"]
+mod unread_numerator;
 #[path = "test_runs/utils.rs"]
 mod utils;
 

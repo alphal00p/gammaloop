@@ -450,7 +450,9 @@ gives it one value, and a definition through momenta has none.
 Grouping refuses color indices in a subspace in every mode, because its color algebra sums
 over the whole representation.
 
-An explicit-leg slash source uses the same all-incoming momentum as `P` on that leg. An
+An explicit-leg slash source uses the same all-incoming momentum as `P` on that leg. Only
+vertices have such legs: a propagator numerator with one, or with another form of
+`Model::unread_in_numerator`, is refused when the numerator of the line is written. An
 empty sum of active couplings is zero, and active symbolic couplings remain admitted.
 Sewn pairs require matching normalized particle species.
 

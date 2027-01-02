@@ -211,6 +211,21 @@ pub enum GenerationError {
         "cannot apply nonzero mass override '{mass}' to massless fermion '{particle}' whose model propagator carries no mass parameter; supply an explicit edge `num`"
     )]
     MasslessFermionMassOverride { particle: String, mass: String },
+    /// The model file writes a form in the numerator of a propagator that is not read there, see
+    /// [`feynkit_model::Model::unread_in_numerator`].
+    #[error(
+        "the propagator '{propagator}' of the particle '{particle}' has '{part}' in its numerator '{numerator}', which is not supported there; write the mass and the width by the names of their parameters and the momentum of the line as P(mu) or PSlash(i,j), or supply an explicit edge `num`"
+    )]
+    UnreadPropagatorNumerator {
+        /// The particle of the line.
+        particle: String,
+        /// The part, for example `Mass(id)`.
+        part: String,
+        /// The numerator of the model file.
+        numerator: String,
+        /// The name of the propagator.
+        propagator: String,
+    },
     #[error(transparent)]
     Grouping(#[from] GroupingError),
     #[error("invalid generation grouping provenance: {0}")]
@@ -660,31 +675,17 @@ impl<'legs> NumeratorInstantiation<'legs> {
         match term {
             AtomView::Fun(function) if Self::is_model_symbol(function.get_symbol(), "P") => {
                 let arguments = function.iter().collect::<Vec<_>>();
-                let momentum = match arguments.as_slice() {
-                    [] | [_] => {
-                        let (leg, reversed) = self.implicit_momentum_leg()?;
-                        let index = arguments
-                            .first()
-                            .map(|index| self.localize_index_argument(*index))
-                            .transpose()?;
-                        let momentum = self.momentum(leg, index)?;
-                        if reversed { -momentum } else { momentum }
-                    }
-                    [index, momentum_leg] => {
-                        let leg = self.leg(self.local_leg_number(*momentum_leg)?)?;
-                        let momentum =
-                            self.momentum(leg, Some(self.localize_index_argument(*index)?))?;
-                        // The UFO all-incoming convention reverses momentum on
-                        // the source half-edge of an interaction.
-                        if leg.flow == Flow::Source {
-                            -momentum
-                        } else {
-                            momentum
-                        }
-                    }
+                let (leg, reversed) = match arguments.as_slice() {
+                    [] | [_] => self.implicit_momentum_leg()?,
+                    [_, momentum_leg] => self.explicit_momentum_leg(*momentum_leg)?,
                     _ => return Err(self.invalid_index(term)),
                 };
-                Ok(Some(momentum))
+                let index = arguments
+                    .first()
+                    .map(|index| self.localize_index_argument(*index))
+                    .transpose()?;
+                let momentum = self.momentum(leg, index)?;
+                Ok(Some(if reversed { -momentum } else { momentum }))
             }
             AtomView::Fun(function)
                 if Self::is_model_symbol(function.get_symbol(), "PSlash") =>
@@ -693,12 +694,9 @@ impl<'legs> NumeratorInstantiation<'legs> {
                 if !(2..=3).contains(&arguments.len()) {
                     return Err(self.invalid_index(term));
                 }
-                // An explicit leg follows the same all-incoming rule as P(mu, N).
-                let (leg, reversed) = if let Some(momentum_leg) = arguments.get(2) {
-                    let leg = self.leg(self.local_leg_number(*momentum_leg)?)?;
-                    (leg, leg.flow == Flow::Source)
-                } else {
-                    self.implicit_momentum_leg()?
+                let (leg, reversed) = match arguments.get(2) {
+                    Some(momentum_leg) => self.explicit_momentum_leg(*momentum_leg)?,
+                    None => self.implicit_momentum_leg()?,
                 };
                 let mut localized = FunctionBuilder::new(function.get_symbol());
                 for index in &arguments[..2] {
@@ -1533,6 +1531,17 @@ impl<'legs> NumeratorInstantiation<'legs> {
         Ok((leg, reversed))
     }
 
+    /// The half-edge carrying the momentum of a named leg of an interaction, and whether
+    /// the UFO all-incoming convention reverses it, as it does on a source half-edge.
+    /// A propagator has no such leg: [`Generator::propagator_numerator`] refuses it.
+    fn explicit_momentum_leg(
+        &self,
+        leg: AtomView<'_>,
+    ) -> Result<(NumeratorHalfEdge, bool), GenerationError> {
+        let leg = self.leg(self.local_leg_number(leg)?)?;
+        Ok((leg, leg.flow == Flow::Source))
+    }
+
     fn index(&self, leg: NumeratorHalfEdge, shift: i64) -> Result<Atom, GenerationError> {
         let hedge = i64::try_from(leg.hedge)
             .map_err(|_| GenerationError::ArithmeticOverflow("a symbolic half-edge identifier"))?;
@@ -1581,10 +1590,7 @@ impl<'legs> NumeratorInstantiation<'legs> {
     }
 
     fn is_model_symbol(symbol: symbolica::atom::Symbol, name: &str) -> bool {
-        symbol.get_stripped_name() == name
-            && (symbol.get_namespace() == "feynkit_generator_numerator"
-                || symbol.get_namespace() == "UFO"
-                || symbol.get_namespace().starts_with("UFO::"))
+        feynkit_model::is_model_symbol(symbol, name)
     }
 }
 
@@ -1963,8 +1969,8 @@ pub trait FeynmanDiagramRulesExt {
 
     /// The numerator fragments and the projector that [`Self::apply_feynman_rules`] would
     /// not rebuild: those that differ from the model's rules, the fragments of vertices
-    /// without an interaction and of edges whose mass override the model's propagator
-    /// refuses, which no rule fills. These are the factors a short export,
+    /// without an interaction and of edges whose mass override or propagator numerator is
+    /// refused, which no rule fills. These are the factors a short export,
     /// [`FeynmanDiagram::to_compact_dot_graph`], must write. The explicit edges whose
     /// numerator reading would complete with the colour identity state their interface.
     ///
@@ -2146,7 +2152,8 @@ impl FeynmanRules {
                 Ok(rule_num) => rule_num,
                 Err(
                     GenerationError::SingularPropagatorMass { .. }
-                    | GenerationError::MasslessFermionMassOverride { .. },
+                    | GenerationError::MasslessFermionMassOverride { .. }
+                    | GenerationError::UnreadPropagatorNumerator { .. },
                 ) => {
                     edges.insert(edge);
                     continue;
@@ -3334,12 +3341,21 @@ impl Generator {
     /// with `mass_override`, a [`DiagramEdge::mass_override`] that writes a zero mass as
     /// `0`, in place of the model mass. A massless propagator carries no mass to replace,
     /// so a nonzero override of a massless fermion is refused, as is an override that
-    /// makes the numerator singular.
+    /// makes the numerator singular, and a numerator with a form that is not read
+    /// ([`Model::unread_in_numerator`]).
     fn propagator_numerator(
         &self,
         particle: &Particle,
         mass_override: Option<&Atom>,
     ) -> Result<(Atom, bool), GenerationError> {
+        if let Some(unread) = self.model.unread_in_numerator(particle)? {
+            return Err(GenerationError::UnreadPropagatorNumerator {
+                particle: particle.name.clone(),
+                part: unread.part,
+                numerator: unread.numerator,
+                propagator: unread.propagator,
+            });
+        }
         let model_mass =
             (!particle.is_massless(&self.model)).then(|| particle.symbolic_mass(&self.model));
         if let Some(new_mass) = mass_override
@@ -9609,6 +9625,14 @@ mod tests {
                 instantiate("Gamma(-1,2,1)*P(-1,3)"),
                 "PSlash and Gamma*P disagree on a {flow:?} momentum leg"
             );
+            // The momentum of the edge leaves the vertex at a source half-edge.
+            let momentum = test_atom("gammalooprs::Q(2,spenso::mink(4,gammalooprs::vertex(0,1)))");
+            let incoming = if flow == Flow::Source {
+                -momentum
+            } else {
+                momentum
+            };
+            assert_eq!(instantiate("P(dummy(1),3)"), incoming);
         }
     }
 
@@ -12234,6 +12258,57 @@ mod tests {
         ));
     }
 
+    /// Like a vertex rule that cannot be read, such a numerator is refused where a diagram uses it.
+    #[test]
+    fn a_propagator_numerator_that_is_not_read_is_refused_where_it_is_used() {
+        for (numerator, part) in [
+            ("Gamma(-1,2,1)*P(-1,1)", "P(-1,1)"),
+            ("PSlash(2,1,2)", "PSlash(2,1,2)"),
+            ("Gamma(-1,2,1)*P(-1,id)", "P(-1,id)"),
+            ("PSlash(2,1)+Mass(id)*Identity(2,1)", "Mass(id)"),
+            ("PSlash(2,1)*P^2", "P"),
+        ] {
+            let mut definition = serde_json::to_value(fermion_model()).unwrap();
+            definition["propagators"][0]["numerator"] = json!(numerator);
+            let model = Model::from_json(&definition.to_string()).unwrap();
+            let generator = Generator::new(model.clone());
+            // `f~` has no propagator of its own and uses the one of `f`.
+            for (pdg, name) in [(1, "f"), (-1, "f~")] {
+                let error = generator
+                    .edge_numerator(particle(&model, pdg), None, 5, [10, 11])
+                    .unwrap_err()
+                    .to_string();
+                let start =
+                    format!("the propagator 'f_prop' of the particle '{name}' has '{part}' in ");
+                assert!(error.starts_with(&start), "{error}");
+            }
+        }
+
+        let mut definition = serde_json::to_value(scalar_model()).unwrap();
+        definition["propagators"][0]["numerator"] = json!("P(1,1)*P(1,2)");
+        let model = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+        let run = Run::default().threads(1);
+        for (outgoing, uses_the_line) in [(2, false), (3, true)] {
+            let routed = Process::new(["phi"], vec!["phi"; outgoing])
+                .amplitude(Loops::total(0..=0))
+                .generate(Arc::clone(&model), &run)
+                .unwrap()
+                .route(&NumeratorOptions::default(), &run)
+                .unwrap();
+            assert!(!routed.is_empty());
+            let count = routed.len();
+            let numerators = routed.numerators(&run);
+            if uses_the_line {
+                assert!(matches!(
+                    numerators,
+                    Err(GenerationError::UnreadPropagatorNumerator { .. })
+                ));
+            } else {
+                assert_eq!(numerators.unwrap().len(), count);
+            }
+        }
+    }
+
     #[test]
     fn requested_projectors_name_process_external_legs() {
         let generator = Generator::new(scalar_model());
@@ -13783,6 +13858,50 @@ mod tests {
                 short.contains("mass=") && short.contains("num="),
                 "short export must keep the override and its numerator:\n{short}"
             );
+        }
+    }
+
+    /// The numerator of the edge is all that such a line has, so every export has to write it.
+    #[test]
+    fn an_own_numerator_replaces_one_that_is_not_read_in_every_export() {
+        let dot = |numerator: &str| {
+            format!(
+                r#"digraph own_numerator {{
+                    ext [style=invis];
+                    ext -> a [particle="e-"];
+                    ext -> a [particle="e+"];
+                    a -> b [particle="Z"{numerator}];
+                    b -> ext [particle="mu-"];
+                    b -> ext [particle="mu+"];
+                }}"#
+            )
+        };
+        for longitudinal in [
+            "P(idx(1,1),1)*P(idx(1,2),1)/MZ^2",
+            "P(idx(1,1),id)*P(idx(1,2),id)/MZ^2",
+            "P(idx(1,1))*P(idx(1,2))/Mass(id)^2",
+            "P(idx(1,1))*P(idx(1,2))/P^2",
+        ] {
+            let mut definition = serde_json::to_value(standard_model()).unwrap();
+            for propagator in definition["propagators"].as_array_mut().unwrap() {
+                if propagator["particle"] == "Z" {
+                    propagator["numerator"] =
+                        json!(format!("-1𝑖*(Metric(idx(1,1),idx(1,2))-{longitudinal})"));
+                }
+            }
+            let model = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+            let read = |numerator: &str| {
+                DotDiagram::from_dot(Arc::clone(&model), &dot(numerator))
+                    .unwrap()
+                    .apply_feynman_rules()
+            };
+            assert!(matches!(
+                read(""),
+                Err(GenerationError::UnreadPropagatorNumerator { .. })
+            ));
+            let own = read(", num=\"-𝑖*g(mink(4,source(1)),mink(4,sink(1)))\"").unwrap();
+            let short = levels_round_trip(&model, &own);
+            assert!(short.contains("num="), "{longitudinal}: {short}");
         }
     }
 
