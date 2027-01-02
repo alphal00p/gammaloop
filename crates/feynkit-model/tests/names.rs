@@ -356,6 +356,8 @@ fn an_index_with_a_declared_name_is_refused() {
         for (place, text) in [
             (PROPAGATOR, "1𝑖*Metric(1,NAME)*Metric(NAME,2)"),
             (PROPAGATOR, "1𝑖*Metric(1,mu(NAME))*Metric(mu(NAME),2)"),
+            (PROPAGATOR, "1𝑖*spenso::mink(4,idx(1,NAME))"),
+            (PROPAGATOR, "1𝑖*spenso::mink(4,dummy(NAME))"),
             (STRUCTURE, "Gamma(NAME,1,2)*Metric(NAME,3)"),
             (STRUCTURE, "Gamma(NAME(1),1,2)*Metric(NAME(1),3)"),
             (COLOR, "Identity(1,NAME)*Identity(NAME,1)"),

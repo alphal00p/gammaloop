@@ -466,7 +466,8 @@ impl Model {
             let tensors = match kind {
                 LorentzStructure => is_lorentz_tensor,
                 VertexRule => is_color_tensor,
-                Propagator => is_tensor,
+                // Also an index outside these tensors, as in `spenso::mink(4,idx(1,1))`.
+                Propagator => is_indexed,
                 _ => no_tensor,
             };
             let mut found = None;
