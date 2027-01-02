@@ -257,15 +257,22 @@ points to it, and copies the packages from that commit. It then tags their
 snapshots `vX.Y.Z` in the mirrors without moving the mirror branches; an
 existing tag must hold the same files.
 
-The workflow runs in two jobs. The `stage` job holds no credentials. It checks
-the inputs, stages both packages and uploads their snapshots as one archive,
-whose SHA-256 digest is an output of the job. The `mirror` job runs only for a
+The workflow runs in two jobs. The `stage` job holds no mirror credentials. It
+checks the inputs, including that `tag_packages` names only known Typst
+packages, stages both packages and uploads their snapshots as one archive, whose
+SHA-256 digest is an output of the job. The `mirror` job runs only for a
 workflow run on `main`, in the `typst-mirror` environment that holds
 `TYPST_MIRROR_TOKEN`. It checks the downloaded archive against that digest
 before it checks out the mirrors, and then pushes or tags the snapshots. It runs
 no code of the packages. Dispatched on another branch, the workflow runs only
 the `stage` job: the `typst-mirror-snapshots` artifact is a preview of the
 mirrored files, and the run neither accesses the token nor changes a mirror.
+
+A rerun uses the commit of the original run. Before it pushes, the `mirror` job
+compares the files that trigger the workflow between that commit and the head of
+`main`. If they differ, the job skips the push with a notice, so rerunning an
+older run does not roll the mirrors back; the run of the newer commit updates
+them. Release tags are not subject to this check.
 
 Typst Universe publishes a package when its pull request to
 #link("https://github.com/typst/packages")[`typst/packages`] merges.

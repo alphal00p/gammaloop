@@ -1,7 +1,10 @@
+import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 import unittest
@@ -534,6 +537,295 @@ class MirrorCredentialTests(unittest.TestCase):
             )
         ]
         self.assertEqual(positions, sorted(positions))
+
+
+def step_script(job: str, name: str) -> str:
+    """Return the shell script of a named step of a workflow job."""
+
+    _, step = job.split(f"name: {name}\n")
+    _, script = step.split("        run: |\n", 1)
+    lines = []
+    for line in script.splitlines():
+        if line and not line.startswith(" " * 10):
+            break
+        lines.append(line[10:])
+    return "\n".join(lines)
+
+
+class MirrorScriptTests(unittest.TestCase):
+    """Run the scripts of the mirror workflow against local repositories."""
+
+    MIRRORS = ("kurvst", "linnest")
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.workflow = (
+            ROOT / ".github/workflows/mirror-typst-packages.yml"
+        ).read_text()
+        _, self.jobs = workflow_jobs(self.workflow)
+        python = self.root / "bin/python3"
+        python.parent.mkdir()
+        python.symlink_to(sys.executable)
+        identity = {
+            f"GIT_{role}_{field}": value
+            for role in ("AUTHOR", "COMMITTER")
+            for field, value in (("NAME", "Test"), ("EMAIL", "test@example.test"))
+        }
+        self.environment = {
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+            **identity,
+            "PATH": f"{python.parent}{os.pathsep}{os.environ['PATH']}",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GITHUB_SERVER_URL": self.root.as_uri(),
+            "GITHUB_REF": "refs/heads/main",
+        }
+
+        self.origin = self.root / "owner/project"
+        self.git(self.root, "init", "-q", "-b", "main", str(self.origin))
+        # GitHub serves partial fetches too.
+        self.git(self.origin, "config", "uploadpack.allowFilter", "true")
+        self.older = self.commit("0.1.0")
+        for package in self.MIRRORS:
+            self.git(self.root, "init", "-q", "--bare", "-b", "main", f"{package}.git")
+            seed = self.root / "seed" / package
+            self.git(self.root, "init", "-q", "-b", "main", str(seed))
+            self.git(seed, "commit", "-q", "--allow-empty", "-m", "start")
+            self.git(seed, "push", "-q", str(self.root / f"{package}.git"), "main")
+
+    def git(self, root: Path, *arguments: str) -> str:
+        return subprocess.run(
+            ["git", *arguments],
+            cwd=root,
+            env=self.environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def commit(self, version: str) -> str:
+        """Commit both packages at a version to main of the source repository."""
+
+        for package in self.MIRRORS:
+            path = self.origin / f"crates/{package}/typst/typst.toml"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f'[package]\nname = "{package}"\nversion = "{version}"\n')
+        return self.commit_all(version)
+
+    def commit_all(self, message: str) -> str:
+        self.git(self.origin, "add", ".")
+        self.git(self.origin, "commit", "-qm", message)
+        return self.git(self.origin, "rev-parse", "HEAD")
+
+    def run_step(self, job: str, name: str, workspace: Path, **variables: str):
+        """Run a step as GitHub runs it; return its result and its outputs."""
+
+        outputs = workspace / "outputs"
+        outputs.write_text("")
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
+            + [step_script(self.jobs[job], name)],
+            cwd=workspace,
+            env={
+                **self.environment,
+                "RUNNER_TEMP": str(workspace / "temp"),
+                "GITHUB_OUTPUT": str(outputs),
+                **variables,
+            },
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        return result, dict(
+            line.split("=", 1) for line in outputs.read_text().splitlines()
+        )
+
+    def workspace(self) -> Path:
+        workspace = Path(tempfile.mkdtemp(dir=self.root))
+        (workspace / "temp").mkdir()
+        return workspace
+
+    def mirror(self, source: str, tag_packages: str = ""):
+        """Run the steps of the mirror job that follow its checkouts."""
+
+        workspace = self.workspace()
+        for package in self.MIRRORS:
+            snapshot = workspace / "temp/snapshots" / package
+            snapshot.mkdir(parents=True)
+            manifest_text = self.git(
+                self.origin, "show", f"{source}:crates/{package}/typst/typst.toml"
+            )
+            (snapshot / "typst.toml").write_text(f"{manifest_text}\n")
+            bare = str(self.root / f"{package}.git")
+            self.git(workspace, "clone", "-q", bare, f"mirrors/{package}")
+        update, _ = self.run_step("mirror", "Update the mirror checkouts", workspace)
+        self.assertEqual(update.returncode, 0, update.stderr)
+        variables = {"SOURCE_REPOSITORY": "owner/project", "SOURCE_SHA": source}
+        if tag_packages:
+            step = "Tag released snapshots"
+            variables["TAG_PACKAGES"] = tag_packages
+        else:
+            step = "Push mirror snapshots"
+            variables["MIRRORED_PATHS"] = self.mirrored_paths()
+        result, _ = self.run_step("mirror", step, workspace, **variables)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def mirrored_paths(self) -> str:
+        _, block = self.jobs["mirror"].split("          MIRRORED_PATHS: |\n")
+        return re.sub(
+            r"^ {12}", "", block.split("        run: |\n")[0], flags=re.MULTILINE
+        )
+
+    def mirror_heads(self) -> dict[str, str]:
+        return {
+            package: self.git(self.root / f"{package}.git", "rev-parse", "main")
+            for package in self.MIRRORS
+        }
+
+    def assert_mirrored(self, version: str, source: str) -> None:
+        for package in self.MIRRORS:
+            bare = self.root / f"{package}.git"
+            self.assertIn(
+                f'version = "{version}"', self.git(bare, "show", "main:typst.toml")
+            )
+            self.assertIn(source, self.git(bare, "log", "-1", "--format=%B", "main"))
+
+    def test_the_mirrored_paths_are_those_that_trigger_the_workflow(self):
+        _, block = self.workflow.split("    paths:\n")
+        triggers = re.findall(
+            r"^      - '(.*)'$", block.split("  workflow_dispatch:")[0], re.MULTILINE
+        )
+        self.assertTrue(triggers)
+        self.assertEqual(self.mirrored_paths().splitlines(), triggers)
+
+    def test_a_rerun_of_an_older_commit_leaves_newer_mirrors_alone(self):
+        self.mirror(self.older)
+        self.assert_mirrored("0.1.0", self.older)
+        newer = self.commit("0.2.0")
+        self.mirror(newer)
+        self.assert_mirrored("0.2.0", newer)
+        heads = self.mirror_heads()
+
+        self.assertIn("::notice::main has newer", self.mirror(self.older))
+        self.assertEqual(self.mirror_heads(), heads)
+
+    def test_an_older_commit_does_not_overtake_an_unpublished_one(self):
+        heads = self.mirror_heads()
+        self.commit("0.2.0")
+        self.assertIn("::notice::main has newer", self.mirror(self.older))
+        self.assertEqual(self.mirror_heads(), heads)
+
+    def test_unrelated_commits_on_main_do_not_hold_back_a_snapshot(self):
+        # Such a commit starts no run that could mirror the packages instead.
+        (self.origin / "README.md").write_text("unrelated\n")
+        self.commit_all("unrelated")
+        self.assertNotIn("::notice::", self.mirror(self.older))
+        self.assert_mirrored("0.1.0", self.older)
+
+    def test_a_failed_comparison_with_main_fails_the_push(self):
+        heads = self.mirror_heads()
+        workspace = self.workspace()
+        result, _ = self.run_step(
+            "mirror",
+            "Push mirror snapshots",
+            workspace,
+            SOURCE_REPOSITORY="owner/missing",
+            SOURCE_SHA=self.older,
+            MIRRORED_PATHS=self.mirrored_paths(),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("::notice::", result.stdout)
+        self.assertEqual(self.mirror_heads(), heads)
+
+    def test_an_older_release_is_tagged_without_moving_the_mirrors(self):
+        newer = self.commit("0.2.0")
+        self.mirror(newer)
+        heads = self.mirror_heads()
+        self.mirror(self.older, tag_packages="kurvst linnest tydenso")
+        self.assertEqual(self.mirror_heads(), heads)
+        for package in self.MIRRORS:
+            bare = self.root / f"{package}.git"
+            self.assertIn(
+                'version = "0.1.0"', self.git(bare, "show", "v0.1.0:typst.toml")
+            )
+
+    def select_source(self, tag_packages: str):
+        """Run the input checks of the stage job for a release of the older commit."""
+
+        workspace = self.workspace()
+        scripts = workspace / "tools/.github/scripts"
+        scripts.parent.mkdir(parents=True)
+        scripts.symlink_to(ROOT / ".github/scripts")
+        self.git(workspace, "clone", "-q", self.origin.as_uri(), "source")
+        return self.run_step(
+            "stage",
+            "Select the source commit",
+            workspace,
+            GITHUB_SHA=self.git(self.origin, "rev-parse", "main"),
+            SOURCE_COMMIT=self.older,
+            RELEASE_TAG="v1.0.0",
+            TAG_PACKAGES=tag_packages,
+        )
+
+    def test_tag_packages_accepts_every_registered_package(self):
+        self.git(self.origin, "tag", "v1.0.0", self.older)
+        self.commit("0.2.0")
+        names = " ".join(package.name for package in typst_packages.PACKAGES)
+        self.assertEqual(names, "kurvst linnest tydenso")
+        for requested in (names, names.replace(" ", "\n"), f"  {names} "):
+            with self.subTest(tag_packages=requested):
+                result, outputs = self.select_source(requested)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(outputs, {"commit": self.older, "tag_packages": names})
+
+    def test_tag_packages_rejects_unknown_names(self):
+        self.git(self.origin, "tag", "v1.0.0", self.older)
+        for requested, problem in (
+            ("linest", "unknown package linest"),
+            ("kurvst linest", "unknown package linest"),
+            ("kurvst\nlinest", "unknown package linest"),
+            ("kurvst,linnest", "unknown package kurvst,linnest"),
+            ("*", "unknown package *"),
+            (" ", "names no package"),
+        ):
+            with self.subTest(tag_packages=requested):
+                result, outputs = self.select_source(requested)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertRegex(result.stdout, r"^::error::tag_packages ")
+                self.assertIn(problem, result.stdout)
+                self.assertEqual(outputs, {})
+
+    def test_altered_snapshots_are_rejected_before_they_are_extracted(self):
+        # The order of the steps puts this check before the mirror checkouts.
+        workspace = self.workspace()
+        archive = workspace / "temp/staged/snapshots.tar"
+        archive.parent.mkdir()
+        with tarfile.open(archive, "w") as snapshots:
+            snapshots.add(self.origin / "crates/kurvst/typst", "kurvst")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        extracted = workspace / "temp/snapshots"
+
+        def verify():
+            return self.run_step(
+                "mirror", "Verify the snapshots", workspace, SNAPSHOTS_SHA256=digest
+            )[0]
+
+        original = archive.read_bytes()
+        archive.write_bytes(original.replace(b"0.1.0", b"6.6.6"))
+        result = verify()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "::error::the downloaded snapshots have the digest", result.stdout
+        )
+        self.assertFalse(extracted.exists())
+
+        archive.write_bytes(original)
+        result = verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((extracted / "kurvst/typst.toml").is_file())
 
 
 class TagFilterTests(unittest.TestCase):

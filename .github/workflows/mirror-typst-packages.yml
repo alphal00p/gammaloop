@@ -1,16 +1,18 @@
 name: Mirror Typst packages
 
-# The stage job, which holds no credentials, checks the inputs and stages the
-# standalone Kurvst and Linnest packages. On a branch other than main the run
+# The stage job, which holds no mirror credentials, checks the inputs and stages
+# the standalone Kurvst and Linnest packages. On a branch other than main the run
 # ends there, as a preview whose artifact holds the snapshots. On main, the
-# mirror job then pushes the snapshots to the mirrors, or only tags them for a
-# release. It checks the downloaded snapshots against the digest that the stage
-# job reported before it checks out a mirror, and runs no code of the packages.
+# mirror job then pushes the snapshots to the mirrors, unless main has newer
+# ones, or only tags them for a release. It checks the downloaded snapshots
+# against the digest that the stage job reported before it checks out a mirror,
+# and runs no code of the packages.
 
 on:
   push:
     branches:
       - main
+    # MIRRORED_PATHS below lists the same paths.
     paths:
       - '.github/scripts/typst_packages.py'
       - '.github/workflows/mirror-typst-packages.yml'
@@ -56,6 +58,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       source_commit: ${{ steps.source.outputs.commit }}
+      tag_packages: ${{ steps.source.outputs.tag_packages }}
       snapshots_sha256: ${{ steps.snapshots.outputs.sha256 }}
     steps:
       - name: Check out the workflow's scripts
@@ -94,6 +97,20 @@ jobs:
             echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # A release names all its packages, including those without a mirror.
+          output="$(python3 tools/.github/scripts/typst_packages.py list)"
+          mapfile -t known <<< "$output"
+          read -r -d '' -a packages <<< "$TAG_PACKAGES" || true
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo '::error::tag_packages names no package'
+            exit 1
+          fi
+          for package in "${packages[@]}"; do
+            if [[ " ${known[*]} " != *" $package "* ]]; then
+              echo "::error::tag_packages names the unknown package $package; choose from ${known[*]}"
+              exit 1
+            fi
+          done
           if [ "$GITHUB_REF" != refs/heads/main ] || [ -z "$SOURCE_COMMIT" ] || [ -z "$RELEASE_TAG" ]; then
             echo '::error::tag_packages tags a release; dispatch the workflow on main with its source_commit and release_tag'
             exit 1
@@ -119,7 +136,10 @@ jobs:
             exit 1
           fi
           git -C source -c advice.detachedHead=false checkout --quiet "$SOURCE_COMMIT"
-          echo "commit=$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
+          {
+            echo "commit=$SOURCE_COMMIT"
+            echo "tag_packages=${packages[*]}"
+          } >> "$GITHUB_OUTPUT"
 
       - id: snapshots
         name: Stage package snapshots
@@ -238,8 +258,29 @@ jobs:
         env:
           SOURCE_REPOSITORY: ${{ github.repository }}
           SOURCE_SHA: ${{ needs.stage.outputs.source_commit }}
+          MIRRORED_PATHS: |
+            .github/scripts/typst_packages.py
+            .github/workflows/mirror-typst-packages.yml
+            crates/kurvst/typst/**
+            crates/linnest/typst/**
         run: |
           set -euo pipefail
+          # A rerun keeps its original commit, whose snapshots may be older than
+          # the published ones. Commits on main that leave these paths alone start
+          # no run of their own, so compare the paths rather than the commit IDs.
+          # This job checks, since a rerun of it alone reuses the stage job.
+          history="$RUNNER_TEMP/gammaloop.git"
+          git init --quiet --bare "$history"
+          git -C "$history" remote add origin "$GITHUB_SERVER_URL/$SOURCE_REPOSITORY"
+          git -C "$history" fetch --quiet --no-tags --depth=1 --filter=blob:none \
+            origin "$SOURCE_SHA" '+refs/heads/main:refs/remotes/origin/main'
+          mapfile -t paths <<< "${MIRRORED_PATHS%$'\n'}"
+          changed="$(git -C "$history" diff --name-only --no-renames \
+            "$SOURCE_SHA" refs/remotes/origin/main -- "${paths[@]}")"
+          if [ -n "$changed" ]; then
+            echo "::notice::main has newer Typst packages than $SOURCE_SHA; leaving the mirrors to the run of the newer commit"
+            exit 0
+          fi
           for package in kurvst linnest; do
             mirror="mirrors/$package"
             git -C "$mirror" add --all
@@ -261,7 +302,7 @@ jobs:
         env:
           SOURCE_REPOSITORY: ${{ github.repository }}
           SOURCE_SHA: ${{ needs.stage.outputs.source_commit }}
-          TAG_PACKAGES: ${{ inputs.tag_packages }}
+          TAG_PACKAGES: ${{ needs.stage.outputs.tag_packages }}
         run: |
           set -euo pipefail
           for package in kurvst linnest; do
