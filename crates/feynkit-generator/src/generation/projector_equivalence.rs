@@ -166,6 +166,47 @@ fn amplitude_projectors_match_supplied_process_label_projectors() {
     }
 }
 
+/// Grouping finalizes every diagram again, in its comparison and representative frame. Each time
+/// a projector in process labels is resolved in that frame, so the diagrams and groups are those
+/// of the automatic one.
+#[test]
+fn grouping_keeps_supplied_process_label_projectors() {
+    let run = Run::default().threads(1);
+    let plain = |request: Request| request;
+    // The frames of such a request can exchange the two photons.
+    let symmetrized = |request: Request| request.with_symmetrize(crate::Symmetrize::FINAL);
+    for (name, configure, group) in [
+        (
+            "qed_eeaa_sign_L1",
+            plain as fn(_) -> _,
+            Grouping::UpToSign as fn(_) -> _,
+        ),
+        ("qed_eeaa_sign_L1", symmetrized, Grouping::UpToSign),
+        ("xs_qed_eemm_identical_L2", plain, Grouping::Identical),
+        // Beam exchange compares the image of every diagram as well.
+        ("xs_qed_aaee_sym_lr_L2", plain, Grouping::UpToSign),
+    ] {
+        let case = Case::named(name);
+        let generator = Generator::new(case.model());
+        let (options, inputs) = diagram_inputs(&generator, case);
+        let graph = &inputs[0].representative.graph;
+        let supplied = supplied_projector(&generator, graph, case.kind);
+        let prepared = configure(case.request(&generator.model))
+            .generate(generator.model.clone(), &run)
+            .unwrap();
+        let [automatic, supplied] =
+            [options.clone(), options.with_projector(supplied)].map(|options| {
+                let built = prepared.build(&options, &run).unwrap();
+                let grouped = built.group(&group(Default::default()), &run);
+                let grouped = grouped.unwrap_or_else(|error| panic!("{name}: {error}"));
+                let json = |diagram: &FeynmanDiagram| diagram.to_json().unwrap();
+                let diagrams = grouped.iter().map(json).collect::<Vec<_>>();
+                (diagrams, format!("{:?}", grouped.groups()))
+            });
+        assert!(automatic == supplied, "{name}");
+    }
+}
+
 #[test]
 fn cross_section_projectors_match_supplied_process_label_projectors() {
     let entries = [

@@ -692,7 +692,8 @@ anchor = "impl Request {"
 # the scope combines main's explicit-LMB group application, map_ordered granularity and
 # leg_insertions explain with DiagramSet::feynman_rules and the sharded-cache test reads;
 # stage ownership and canonical order are unchanged.
-digest = "e0d535003bca34b40cb4b6aee0c7a1dfd7070843"
+# Reviewed 2026-12-29: grouping leaves a supplied projector in its external-leg labels and moves only the prefactor between frames; the architecture note says so.
+digest = "6a30f95e12640020d82caaac5283be52eab1f3b6"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"

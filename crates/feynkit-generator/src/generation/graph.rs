@@ -10,7 +10,6 @@ use linnet::half_edge::generate::{SkeletonIncidence, SkeletonSnapshot};
 use linnet::half_edge::involution::{Flow, Orientation};
 use linnet::half_edge::{HedgeGraph, NodeIndex};
 use linnet::permutation::Permutation;
-use symbolica::atom::Atom;
 
 use super::{ExternalLabel, GenerationError, NumeratorOptions};
 
@@ -134,8 +133,9 @@ pub(crate) struct FrameMap {
 }
 
 impl FrameMap {
-    /// Move a requested prefactor and projector, written in provisional indices of this map's
-    /// source frame, into its target frame.
+    /// Move a requested prefactor, written in provisional indices of this map's source frame,
+    /// into its target frame. A requested projector names process external legs instead. It
+    /// stays as it is: finalization resolves the legs in the target frame.
     pub(super) fn options(
         &self,
         options: &NumeratorOptions,
@@ -151,12 +151,13 @@ impl FrameMap {
                 }
             })
             .collect::<Vec<_>>();
-        let relabel = |atom: &Atom| {
-            FeynmanDiagram::relabel_expression(atom, &self.vertices, &self.edges, &hedges)
-        };
         let mut result = options.clone();
-        result.prefactor = relabel(&options.prefactor)?;
-        result.projector = options.projector.as_ref().map(relabel).transpose()?;
+        result.prefactor = FeynmanDiagram::relabel_expression(
+            &options.prefactor,
+            &self.vertices,
+            &self.edges,
+            &hedges,
+        )?;
         Ok(result)
     }
 }
