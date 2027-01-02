@@ -553,7 +553,7 @@ impl CookSettings {
     }
 
     /// Cook one function call into an atom, or return it unchanged if skipped.
-    /// Index-payload settings preserve validated native index forms.
+    /// Index-payload settings preserve validated native index forms and fixed components.
     /// See [`Self::indices`] for native-index preservation.
     ///
     /// # Errors
@@ -627,6 +627,10 @@ impl CookSettings {
 
         let head = fun.get_symbol();
         if matches!(context, CookContext::Index) {
+            // A fixed component is no index label; encoded, it would pass for one.
+            if head == AIND_SYMBOLS.cind || head == AIND_SYMBOLS.find {
+                return Ok(None);
+            }
             if head == AIND_SYMBOLS.openind || head == AbstractIndex::scope_symbol() {
                 return Ok(Some(Atom::from(AbstractIndex::try_from(fun.as_view())?)));
             }
@@ -881,7 +885,7 @@ impl CookFunctionName {
 #[cfg(test)]
 mod tests {
     use super::{CookMode, CookSettings, CookingError};
-    use crate::representations::ColorAdjoint;
+    use crate::representations::{Bispinor, ColorAdjoint, ColorFundamental};
     use crate::tensor::SymbolicTensor;
     use crate::test_support::test_initialize;
     use crate::{Cookable, coad, test_support};
@@ -889,7 +893,7 @@ mod tests {
     use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
     use spenso::structure::dimension::Dimension;
     use spenso::structure::partial::{PartialStructure, PartialStructureExt};
-    use spenso::structure::representation::{Minkowski, RepName};
+    use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
     use spenso::structure::slot::{IsAbstractSlot, ParseableAind};
     use spenso::tensor_symbol;
     use spenso::{index_symbol, mink};
@@ -1150,6 +1154,39 @@ mod tests {
                     settings.try_cook_indices(mink!(4, index.clone()).as_view()),
                     Err(CookingError::InvalidIndex(_))
                 ));
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_components_stay_as_written_beside_encoded_indices() {
+        test_support::test_initialize();
+        let index = function!(symbol!("idenso::fixed_component_neighbour"), 3);
+        for mode in [CookMode::FlattenedSymbol, CookMode::ReversibleEncoding] {
+            let settings = CookSettings::indices().with_mode(mode);
+            for representation in [
+                LibraryRep::from(Minkowski {}).new_rep(4),
+                LibraryRep::from(Bispinor {}).new_rep(4),
+                LibraryRep::from(ColorAdjoint {}).new_rep(8),
+                LibraryRep::from(ColorFundamental {}).new_rep(3).dual(),
+            ] {
+                for marker in [AIND_SYMBOLS.cind, AIND_SYMBOLS.find] {
+                    let slot = |index: &Atom| representation.to_symbolic([index.clone()]);
+                    let fixed = slot(&function!(marker, 1));
+                    let input = function!(symbol!("f"), &fixed, slot(&index));
+                    let component = function!(marker, 1);
+                    assert_eq!(
+                        component.cook_function_with_settings(&settings).unwrap(),
+                        component
+                    );
+                    let cooked = settings.try_cook_indices(input.as_view()).unwrap();
+                    let arguments = cooked.as_fun_view().unwrap();
+                    assert_eq!(arguments.get(0), fixed.as_view());
+                    assert!(!arguments.get(1).contains(&index));
+                    if settings.mode == CookMode::ReversibleEncoding {
+                        assert_eq!(settings.uncook(cooked.as_view()), input);
+                    }
+                }
             }
         }
     }

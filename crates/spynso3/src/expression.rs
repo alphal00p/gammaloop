@@ -40,7 +40,7 @@ use spenso::structure::partial::{
     PartialIndex, PartialSlot, PartialStructure, PartialStructureExt,
 };
 use spenso::structure::representation::{LibraryRep, RepName, Representation};
-use spenso::structure::slot::{IsAbstractSlot, Slot};
+use spenso::structure::slot::{IsAbstractSlot, Slot, SlotMatch, SlotMatcher};
 use spenso::structure::{Canonicalized, HasName, TensorStructure};
 use spenso_macros::track_usage;
 use symbolica::api::python::{
@@ -650,8 +650,13 @@ pub(crate) fn index_value(
     match value {
         ConvertibleToAbstractIndex::Aind(index) => Ok(index),
         ConvertibleToAbstractIndex::Atom(expression) => {
-            let atom = match (intern, expression.expr.as_view()) {
-                (Some(settings), AtomView::Fun(fun)) => {
+            // A fixed component, alone or in a slot, is no index label.
+            let view = expression.expr.as_view();
+            let mut slots = SlotMatcher::default();
+            let fixed = slots.concrete_component(view).is_some()
+                || matches!(slots.classify(view), SlotMatch::Explicit(slot) if slot.is_concrete_index());
+            let atom = match (intern, view) {
+                (Some(settings), AtomView::Fun(fun)) if !fixed => {
                     settings.rust().cook_function(fun).map_err(|error| {
                         CookingError::new_err(format!("cannot cook index: {error:?}"))
                     })?
@@ -659,7 +664,7 @@ pub(crate) fn index_value(
                 _ => expression.expr,
             };
             atom.as_view().try_into().map_err(|error| {
-                let hint = if intern.is_some() {
+                let hint = if intern.is_some() || fixed {
                     ""
                 } else {
                     " Try passing intern=\"indices\"."
@@ -5938,11 +5943,12 @@ mod tests {
     use idenso::representations::{Bispinor, ColorAdjoint, ColorFundamental};
     use idenso::{IndexTooling, IndexToolingError};
     use spenso::broadcast_symbol;
+    use spenso::structure::abstract_index::AIND_SYMBOLS;
     use spenso::structure::dimension::Dimension;
     use spenso::structure::partial::PartialSlot;
     use spenso::structure::representation::{ExtendibleReps, Minkowski, RepName};
     use symbolica::atom::{AtomCore, FunctionBuilder};
-    use symbolica::symbol;
+    use symbolica::{function, symbol};
 
     #[test]
     fn reindex_contracts_repeated_labels_and_rename_rejects_collisions() {
@@ -7117,6 +7123,61 @@ mod tests {
                         *result.atom(),
                         policy.rust().try_cook_indices(raw.as_view()).unwrap()
                     );
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn fixed_components_are_refused_by_every_indexing_entry() {
+        representations::initialize();
+        Python::initialize();
+        Python::attach(|py| -> PyResult<()> {
+            let representation = Minkowski {}.new_rep(4).cast::<LibraryRep>();
+            let metric = SpensoSlotOrArgOrRep::Rep(SpensoRepresentation { representation });
+            let metric = TensorExpression::g(py, metric, None)?;
+            let metric = metric.bind(py);
+            let named = metric.call1(("i", "j"))?;
+            for head in [AIND_SYMBOLS.cind, AIND_SYMBOLS.find] {
+                let component = function!(head, 1);
+                let slot = representation.to_symbolic([component.clone()]);
+                let raw = PythonExpression {
+                    expr: ETS.metric(&slot, &slot),
+                }
+                .into_pyobject(py)?;
+                let dual = ColorFundamental {}.new_rep(3).dual();
+                let dual = dual.to_symbolic([component.clone()]);
+                for mode in [None, Some("indices"), Some("flattened")] {
+                    let kwargs = PyDict::new(py);
+                    kwargs.set_item("intern", mode)?;
+                    let kwargs = Some(&kwargs);
+                    let constructor = py.get_type::<TensorExpression>().call((&raw,), kwargs);
+                    let constructor = constructor.unwrap_err().to_string();
+                    assert!(
+                        constructor.contains("is a fixed component"),
+                        "{constructor}"
+                    );
+                    for index in [&component, &slot, &dual] {
+                        let index = PythonExpression {
+                            expr: index.clone(),
+                        }
+                        .into_pyobject(py)?;
+                        let twice = (&index, &index);
+                        let renaming = PyDict::new(py);
+                        renaming.set_item("i", &index)?;
+                        for result in [
+                            metric.call(twice, kwargs),
+                            metric.call_method("index", twice, kwargs),
+                            metric.call_method("reindex", twice, kwargs),
+                            named.call_method("rename_indices", (&renaming,), kwargs),
+                        ] {
+                            let error = result.unwrap_err().to_string();
+                            assert!(error.contains("cannot convert"), "{error}");
+                            assert!(!error.contains("intern"), "{error}");
+                        }
+                    }
                 }
             }
             Ok(())

@@ -469,8 +469,9 @@ With the `IndexPayload` source filter, cooking and inverse restoration
 treat Scalar-tagged function containers as opaque metadata. Their nested labels
 remain literal, preserving the metadata passed to enclosing
 normalization callbacks. Index cooking rewrites only non-native function-valued
-index payloads of explicit slots; native `AbstractIndex` forms and every slot
-dimension, including composite and slice dimensions, are left unchanged.
+index payloads of explicit slots; native `AbstractIndex` forms, fixed components
+such as `cind(0)`, which are not summed indices, and every slot dimension,
+including composite and slice dimensions, are left unchanged.
 `AnyFunction` selection retains its broader traversal and inverse-decoding
 behavior.
 

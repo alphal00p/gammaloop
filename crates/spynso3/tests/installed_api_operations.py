@@ -651,6 +651,32 @@ class TensorOperationsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             a(payload)
 
+    def test_fixed_components_are_refused_by_all_indexing_entry_points(self):
+        a = self.A(self.rep)
+        tensor = sp.Tensor.dense(a, [1.0, 2.0])
+        label = S("api_operations::raw_index")
+        for component in (E("spenso::cind(0)"), E("spenso::find(1)")):
+            raw = a(label).to_expression().replace(label, component)
+            slot = self.rep(component)
+            for mode in (None, "indices", "flattened"):
+                with self.assertRaisesRegex(ValueError, "is a fixed component"):
+                    sp.TensorExpression(raw, intern=mode)
+                for value in (a, tensor, a.to_network()):
+                    for index in (
+                        value,
+                        value.index,
+                        value.reindex,
+                        lambda c, intern: value("i").rename_indices(
+                            {"i": c}, intern=intern
+                        ),
+                    ):
+                        for given in (component, slot):
+                            with self.assertRaises(ValueError) as caught:
+                                index(given, intern=mode)
+                            message = str(caught.exception)
+                            self.assertIn("cannot convert", message)
+                            self.assertNotIn("intern", message)
+
     def test_intern_defaults_validation_and_retired_cooking_surface(self):
         a = self.A(self.rep("i"))
         for source in (a, a.to_expression()):

@@ -22,7 +22,7 @@ use colored::Colorize;
 use eyre::Result;
 use feynkit_tensor::TensorReducer;
 use graph::Graph;
-use idenso::{CookMode, CookSettings};
+use idenso::{CookMode, CookSettings, CookSourceFilter, Cookable};
 #[allow(unused)]
 use log::{debug, info, warn};
 
@@ -32,7 +32,10 @@ use spenso::structure::dimension::Dimension;
 use spenso::{
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
     shadowing::{Collectable, TensorCollectFilter},
-    structure::representation::{BaseRepName, Minkowski, initialize as initialize_spenso_reps},
+    structure::{
+        representation::{BaseRepName, Minkowski, initialize as initialize_spenso_reps},
+        slot::{SlotMatch, SlotMatcher},
+    },
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
@@ -3093,6 +3096,28 @@ impl VakintTerm {
         // when returning to Vakint's raw projector/index notation.
         let cooking =
             idenso::CookSettings::indices().with_mode(idenso::CookMode::ReversibleEncoding);
+        // The encoding of the indices leaves a fixed component as written. It is a port here.
+        let labels = cooking
+            .clone()
+            .with_source_filter(CookSourceFilter::AnyFunction);
+        let mut slots = SlotMatcher::default();
+        let numerator = numerator.replace_map(|view, _, out| {
+            let AtomView::Fun(function) = view else {
+                return;
+            };
+            if function.get_symbol().is_scalar() {
+                **out = view.to_owned();
+            } else if let SlotMatch::Explicit(slot) = slots.classify(view)
+                && slot.representation().wrapper().is_none()
+            {
+                **out = view.to_owned();
+                if slot.is_concrete_index()
+                    && let Ok(label) = slot.index().cook_function_with_settings(&labels)
+                {
+                    **out = function!(function.get_symbol(), slot.dimension(), label);
+                }
+            }
+        });
         let numerator = reducer.admit(
             cooking
                 .try_cook(numerator.as_view())

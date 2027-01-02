@@ -8,6 +8,7 @@ use std::{
 use feynkit_tensor::TensorReductionError;
 use spenso::vector_symbol;
 use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::{function, symbol};
 use test_utils::{TestVakint, get_vakint};
 use vakint::{TensorReductionMethod, Vakint, VakintError, VakintSettings, vakint_parse};
 
@@ -402,6 +403,54 @@ fn tagged_spatial_components_are_not_minkowski_slots() {
         !canonical.contains("mink("),
         "a Minkowski representation was injected around cind: {canonical}"
     );
+}
+
+/// A fixed component that occurs once is a port of the average like an open index.
+#[test]
+fn feynkit_mode_averages_around_a_fixed_component() {
+    let feynkit = feynkit_without_form();
+    for component in ["spenso::cind(0)", "spenso::cind(1)", "spenso::find(1)"] {
+        for (numerator, average) in [
+            ("p(7,U)", "p(7,U)"),
+            (
+                "p(7,spenso::mink(4,U))",
+                "p(7,dot_dummy_ind(1))*g(dot_dummy_ind(1),spenso::mink(4,U))",
+            ),
+            ("g(U,1)*p(7,1)", "p(7,U)"),
+            ("p(7,U)*k(1,1)^2", "p(7,U)*dot(k(1),k(1))"),
+            ("k(1,U)", "0"),
+            ("k(1,U)*k(1,1)*p(7,1)", "p(7,U)*dot(k(1),k(1))/(4-2*ε)"),
+            (
+                "g(U,1)*k(1,1)*k(1,2)*p(7,2)",
+                "p(7,U)*dot(k(1),k(1))/(4-2*ε)",
+            ),
+        ] {
+            let [input, expected] = [numerator, average].map(|numerator| {
+                let numerator = numerator.replace('U', component);
+                vakint_parse!(format!("({numerator})*topo(I1L(muvsq,1))")).unwrap()
+            });
+            let output = feynkit.tensor_reduce(input.as_view()).unwrap();
+            let difference = (&output - expected).together().cancel();
+            assert!(difference.is_zero(), "{input}: {output}");
+        }
+    }
+}
+
+/// A fixed component in scalar metadata is no port.
+#[test]
+fn feynkit_mode_keeps_a_fixed_component_in_scalar_metadata() {
+    let vector = vector_symbol!("vakint_tensor_bridge_test::Q_metadata");
+    let metadata = symbol!("vakint_tensor_bridge_test::M"; Scalar);
+    let slot = |index: &str| vakint_parse!(format!("spenso::mink(4,{index})")).unwrap();
+    let input = function!(
+        vector,
+        function!(metadata, slot("spenso::cind(0)")),
+        slot("7")
+    ) * vakint_parse!("topo(I1L(muvsq,1))").unwrap();
+    let output = feynkit_without_form()
+        .tensor_reduce(input.as_view())
+        .unwrap();
+    assert_eq!(output, input);
 }
 
 #[test]
