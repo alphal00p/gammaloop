@@ -5,7 +5,6 @@
 
 // Keep wrapper captures limited to their implementation functions.
 #import "impl/draw.typ": (
-  _label-collision-padding as _impl-label-collision-padding,
   _overlay-style as _impl-overlay-style,
   draw as _impl-draw,
   edge-halves as _impl-edge-halves,
@@ -273,11 +272,23 @@
 /// may also supply `title`, `summary`, and `properties` in `inspection` data.
 /// `summary` supplies the hover text; `title` names the click inspector and
 /// `properties` is an array of `(label, value)` string pairs shown as detail rows.
+/// A hovered or pinned card shows `chip`, such as an index or a name, and `badge`,
+/// such as its representation, beside the ID, and `"context"`, which Typst reserves
+/// and which therefore needs its quotes as a key, on the line below.
+/// `expanded-properties` are further rows like `properties`, for exact or long
+/// values, which only the pinned card shows.
 /// These fields augment the standard topology and selection information.
 /// Display transformations can retain a source graph's identities with native `inspection` data:
 /// nodes accept `(node, edges)` and edges accept `(edge, source, sink,
 /// source-hedge, sink-hedge)`. These override inspection and selection only;
 /// layout, drawing callbacks, and subgraphs still use the drawn graph's IDs.
+/// Edges also accept `source-details` and `sink-details`, dictionaries that
+/// extend the inspection data of that half-edge alone, for example with its own
+/// `summary` and `properties`. The latter follow the `properties` of the edge
+/// and replace those with the same label, while every other field replaces that
+/// of the edge. They describe the half-edge but never
+/// rename it: the topology fields `edge`, `source`, `sink`, `orientation`,
+/// `source-hedge`, `sink-hedge`, `half-edge`, `node`, `flow` and `pair` are ignored.
 /// -> content
 #let draw(
   /// Graph object with positions from `layout` or explicit graph API `pos` fields. -> dictionary
@@ -320,17 +331,70 @@
   /// Adds to the base label–label and label–obstacle clearances; zero restores
   /// those base boxes. Affects sliding/side choices, not the normal label gap
   /// or the text–edge intersection test. Arrow and text slide together; coupled
-  /// moves help crowded annotations pass one another.
-  /// -> int | float
-  label-collision-padding: _impl-label-collision-padding.extra,
+  /// moves help crowded annotations pass one another. `auto` is `0.6`, or the
+  /// compact `0.15` when the drawing shows half-edge labels, so that particle
+  /// labels stay by their curves beside them; half-edge labels themselves pad
+  /// by `0.08`. Native SVG applies the same defaults.
+  /// -> auto | int | float
+  label-collision-padding: auto,
   /// Clearance from a dangling endpoint to the nearest side of its automatic
   /// label's text box, in canvas units, measured along the outward tangent.
   /// Explicit label positions and path-attached labels keep their placement.
   /// -> int | float
   external-label-gap: 0.25,
-  /// Show `h_i` beside every half-edge without an explicit endpoint label.
+  /// Show `h_i` beside every half-edge without an explicit endpoint label or
+  /// a `half-edge-label` result. `i` is the half-edge's displayed ID, which its
+  /// identity link also names: endpoint `data.diagram-hedge`, then the edge's
+  /// `inspection.source-hedge` / `sink-hedge`, then the `origin` of an opened
+  /// cut, then the drawn `hedge`.
   /// -> bool
   show-half-edge-ids: false,
+  /// Half-edge label content or callback. `none` uses any `graph.style`
+  /// default. A callback receives the half-edge record extended with
+  /// `side: "source" | "sink"` and `edge`, the edge callback data, and may
+  /// return `none`. Explicit endpoint `data.label` values take precedence; with
+  /// `show-half-edge-ids`, unlabeled half-edges fall back to `h_i`.
+  /// -> none | content | string | function
+  half-edge-label: none,
+  /// Half-edge label style or callback receiving the same dictionary as
+  /// `half-edge-label`; it patches any `graph.style` default. Placement keys are
+  /// removed before the rest is forwarded to `cetz.draw.content`: `position`
+  /// (arc fraction along the half in its own direction: `auto` is `0.25` from
+  /// the vertex, so `0.25` along source halves and `0.75` along sink halves,
+  /// including a self-loop's, or a number in `[0, 1]`), `side` (`auto`, or a
+  /// fixed `"left"`, `"right"`, or signed number relative to source-to-sink
+  /// travel), `preferred-side` (where `side: auto` starts; `auto` prefers the
+  /// left of source halves and the right of sink halves), `offset` (graph units,
+  /// default `0.26`), `gap-tiers` (`auto`, `none`, or an array of
+  /// `(extra:, bias:)` steps beyond `offset`), `leader` (`auto` or `true` ties
+  /// the label to its half; `false` leaves it floating), and `leader-color`
+  /// (`auto` is the half-edge ink `rgb("#6d597a")`). Label text defaults to
+  /// `0.60em` (5.4pt at 9pt, as native SVG's `mathsize="60%"`); content with
+  /// its own absolute size keeps it, while an `em` size scales this `0.60em`.
+  /// Without an explicit `anchor`, the label's measured box keeps `offset` from
+  /// its half and joins the label collision search with a small collision
+  /// padding: it may slide along most of its half from near its vertex
+  /// (`[0.14, 0.85]` of a source half, `[0.15, 0.86]` of a sink half, widened to
+  /// include an explicit `position`), with `side: auto` cross to the other side,
+  /// and step out by its gap tiers (`auto` steps `0.22`, `0.45`, `0.70`,
+  /// `1.15`, `1.60` and `2.10` further, at biases `0.10`, `0.25`, `0.50`,
+  /// `0.80`, `1.00` and `1.30`) to avoid vertices, painted edges and other
+  /// labels. With gap tiers it may also trail away from its vertex, its box
+  /// beginning at its point on the half rather than straddling it, beside the
+  /// half or `0.45` or `1.15` further at biases `0.20`, `0.35` and `0.90`; a
+  /// label without gap tiers keeps its box centred. An explicit `anchor` places that anchor `offset` along the normal
+  /// at `position`. The leader is a dot on the half where the label is placed
+  /// and a `0.55pt` hairline, 65% opaque (a gradient or tiling `leader-color`
+  /// paints it as is), from the dot toward the label that stops `0.08` short
+  /// of its box; the dot has a white halo and the hairline is omitted when the
+  /// box nearly touches the dot. Leaders paint over edges and under momentum
+  /// arrows, labels and vertices. They are no collision strokes, but the
+  /// collision search scores them: a leader entering another label's box or
+  /// crossing another leader costs, so labels rather move, as they do from
+  /// behind a vertex that would cover their text. With
+  /// `identity-targets`, the label text links to its half-edge's identity.
+  /// -> dictionary | function | none
+  half-edge-label-style: (:),
   /// Default CeTZ node radius. Use `auto` to fit the node label. -> auto | int | float | array
   node-radius: auto,
   /// Minimum radius used when `node-radius` is `auto`. -> int | float
@@ -574,6 +638,8 @@
       label-collision-padding: label-collision-padding,
       external-label-gap: external-label-gap,
       show-half-edge-ids: show-half-edge-ids,
+      half-edge-label: half-edge-label,
+      half-edge-label-style: half-edge-label-style,
       node-radius: node-radius,
       node-min-radius: node-min-radius,
       node-label-padding: node-label-padding,

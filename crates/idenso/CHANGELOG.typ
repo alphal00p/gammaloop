@@ -7,6 +7,9 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+- `idenso::display` holds the tensor display settings, index aliases and notation that
+  `spynso3` used to keep private: `TensorDisplaySettings`, `IndexAliases` and
+  `TensorNotation`. FeynKit's half-edge index labels print through the same types.
 - Representation-dimension cooking is retired: Spenso parses composite
   (`Dimension::Expr`, such as `Nc^2 - 1`) and slice (`Dimension::Slice`)
   dimensions natively. `CookSettings::with_representation_payloads`,

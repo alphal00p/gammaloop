@@ -1,7 +1,7 @@
 //! Tensor notation in Symbolica's responsive MathML viewer and complete HTML export.
 use crate::display;
-use crate::display::notation::TensorNotation;
-use crate::display::{DisplaySettings, IndexAliases, TensorDisplayMode};
+use crate::display::DisplaySettings;
+use idenso::display::{IndexAliases, TensorNotation};
 use idenso::tensor::SymbolicTensor;
 use linnet_render_py::PyErrExt;
 use pyo3::exceptions::PyValueError;
@@ -12,7 +12,6 @@ use spenso::structure::partial::PartialStructure;
 use std::sync::Arc;
 use symbolica::api::python::{MathMLViewer, PythonExpression};
 use symbolica::atom::{AtomCore, AtomView};
-use symbolica::printer::{PrintUserData, RenderOptions};
 
 /// Expressions with a larger part open in the paged viewer.
 const MAX_LEAF_BYTES: usize = 4096;
@@ -55,25 +54,6 @@ pub(crate) fn needs_paging(value: &SymbolicTensor<PartialStructure>) -> bool {
     )
 }
 
-impl DisplaySettings {
-    /// Tensor presentation options shared by complete exports and notebook pages.
-    pub(crate) fn mathml_options(&self) -> RenderOptions {
-        let mut presentation =
-            display::display_options_with_settings(TensorDisplayMode::Typst, self)
-                .custom_print_mode;
-        for (key, value) in [
-            ("spenso.tensor_layout", &self.tensor_layout),
-            ("spenso.index_gap", &self.index_gap),
-            ("spenso.factor_gap", &self.factor_gap),
-        ] {
-            presentation.insert(key.into(), PrintUserData::String(value.clone()));
-        }
-        RenderOptions::mathml()
-            .max_line_length(None)
-            .custom_print_mode(presentation)
-    }
-}
-
 /// Export without a bounded preview, so each printer runs once per displayed atom.
 pub(super) fn html(
     py: Python<'_>,
@@ -81,7 +61,7 @@ pub(super) fn html(
     settings: &DisplaySettings,
 ) -> PyResult<String> {
     let body = notation
-        .export(&settings.mathml_options())
+        .export(&settings.inner.mathml_options())
         .map_err(|error| export_error(py, error))?;
     Ok(display::notebook_html_fragment(&format!(
         "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mrow>{body}</mrow></math>"
@@ -118,7 +98,7 @@ pub(crate) fn viewer(
             "The direct MathML pager does not accept Typst notation_source; use to_typst_project() or to_svg() for custom Typst exports",
         ));
     }
-    let options = structured::scoped_options(&settings.mathml_options());
+    let options = structured::scoped_options(&settings.inner.mathml_options());
     let owner = expression.clone_ref(py);
     // Read the whole expression once, when its first page is shown. Labels and ports
     // then do not depend on the order in which pages are visited.
@@ -130,7 +110,7 @@ pub(crate) fn viewer(
             let (aliases, ports) = prepared.get_or_insert_with(|| {
                 debug_assert_eq!(root, value.expression().as_view());
                 (
-                    IndexAliases::for_descriptor(&value, &settings.index_style),
+                    IndexAliases::for_descriptor(&value, &settings.inner.index_style),
                     value.presentation_port_plan(),
                 )
             });

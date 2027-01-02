@@ -1,11 +1,14 @@
 //! Recorded layout trajectory (`LayoutTrace`) for live solver playback in HTML
 //! galleries and notebook widgets without requiring a browser WASM solver.
 
+use std::iter;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{ImpredRun, TypstDotEdge, TypstDotEndpoint, TypstGraph};
 
+use super::output;
 use super::overlays;
 use super::{Dash, Details, Laid, Pattern, Scene};
 
@@ -321,12 +324,38 @@ impl Scene {
         })
     }
 
-    /// Lightweight metadata-only SVG carrying `#linnet-node-*` and `#linnet-edge-*`
-    /// links for interactive hover/selection in bare `live=True` / `animate=True` views
-    /// without running a duplicate static SVG layout, label-annealing pass, or embedding fonts.
+    /// Lightweight metadata-only SVG carrying `#linnet-node-*`, `#linnet-edge-*` and
+    /// `#linnet-halfedge-*` links for interactive hover/selection in bare `live=True` /
+    /// `animate=True` views, without a duplicate static layout, label annealing or fonts.
     #[must_use]
     pub fn metadata_svg(&self) -> String {
         let mut out = String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1">"#);
+        let resolved = TypstGraph::from_spec(self.graph.clone())
+            .and_then(|graph| Ok((graph.node_records()?, graph.edge_records()?)));
+        if let Ok((nodes, edges)) = resolved {
+            for node in &nodes {
+                let Some(drawing) = self.nodes.get(node.node) else {
+                    continue;
+                };
+                let href = output::node_href(node, &edges, &drawing.details);
+                out.push_str(&format!(r#"<a href="{href}"></a>"#));
+            }
+            for edge in &edges {
+                let Some(drawing) = self.edges.get(edge.edge) else {
+                    continue;
+                };
+                let hrefs = output::edge_hrefs(edge, &drawing.details);
+                out.push_str(&format!(r#"<a href="{}"></a>"#, hrefs.label));
+                if edge.source.is_some() {
+                    out.push_str(&format!(r#"<a href="{}"></a>"#, hrefs.regions[0]));
+                }
+                if edge.sink.is_some() {
+                    out.push_str(&format!(r#"<a href="{}"></a>"#, hrefs.regions[3]));
+                }
+            }
+            out.push_str("</svg>");
+            return out;
+        }
         for (idx, node) in self.nodes.iter().enumerate() {
             let incident: Vec<Value> = self
                 .graph
@@ -339,8 +368,7 @@ impl Scene {
                 })
                 .map(|(eid, _)| Value::from(eid))
                 .collect();
-            let mut details: super::Details =
-                std::iter::once(("edges", Value::from(incident))).collect();
+            let mut details: Details = iter::once(("edges", Value::from(incident))).collect();
             for (k, v) in node.details.fields() {
                 details.insert(k, v.clone());
             }
@@ -349,22 +377,13 @@ impl Scene {
                 .get("node")
                 .cloned()
                 .unwrap_or_else(|| Value::from(idx));
-            let mut json = String::from("{");
-            for (i, (k, v)) in details.fields().iter().enumerate() {
-                if i > 0 {
-                    json.push(',');
-                }
-                json.push_str(&Value::from(k.as_str()).to_string());
-                json.push(':');
-                json.push_str(&v.to_string());
-            }
-            json.push('}');
-            let href = super::output::xml_escape(&format!("#linnet-node-{id}?{json}"));
+            let href = details.href("node", id);
             out.push_str(&format!(r#"<a href="{href}"></a>"#));
         }
+        let half_edges = self.graph.half_edge_ids();
         for (idx, edge) in self.edges.iter().enumerate() {
             let spec = &self.graph.edges[idx];
-            let mut details: super::Details = [
+            let mut details: Details = [
                 ("edge", Value::from(idx)),
                 (
                     "source",
@@ -390,18 +409,25 @@ impl Scene {
                 .get("edge")
                 .cloned()
                 .unwrap_or_else(|| Value::from(idx));
-            let mut json = String::from("{");
-            for (i, (k, v)) in details.fields().iter().enumerate() {
-                if i > 0 {
-                    json.push(',');
-                }
-                json.push_str(&Value::from(k.as_str()).to_string());
-                json.push(':');
-                json.push_str(&v.to_string());
+            let mut hrefs = vec![details.of_edge().href("edge", id)];
+            // Attached half-edges, named as the static drawing links them: explicit
+            // `source-hedge` / `sink-hedge` details, then the half-edges of the graph.
+            let [source, sink] = half_edges[idx];
+            for (flow, hedge, other, pair) in [
+                ("source", source, "sink", sink),
+                ("sink", sink, "source", source),
+            ] {
+                let Some(hedge) = hedge else { continue };
+                let hedge = details.anchor_id(&format!("{flow}-hedge"), hedge.0);
+                let pair = details
+                    .get(&format!("{other}-hedge"))
+                    .cloned()
+                    .unwrap_or_else(|| pair.map(|pair| pair.0).into());
+                hrefs.push(details.half_edge_href(flow, hedge.into(), pair));
             }
-            json.push('}');
-            let href = super::output::xml_escape(&format!("#linnet-edge-{id}?{json}"));
-            out.push_str(&format!(r#"<a href="{href}"></a>"#));
+            for href in hrefs {
+                out.push_str(&format!(r#"<a href="{href}"></a>"#));
+            }
         }
         out.push_str("</svg>");
         out
@@ -755,7 +781,8 @@ impl Scene {
 mod tests {
     use std::collections::BTreeMap;
 
-    use serde_json::Map;
+    use roxmltree::Document;
+    use serde_json::{json, Map};
 
     use super::*;
     use crate::svg::{
@@ -812,6 +839,8 @@ mod tests {
             momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
             split_gap: 0.0,
             label: None,
+            source_label: None,
+            sink_label: None,
             details: Details::default(),
         };
         Scene {
@@ -850,7 +879,239 @@ mod tests {
             layout_edges: None,
             label_feedback: false,
             overlays: SceneOverlays::default(),
+            svg_theme: None,
         }
+    }
+
+    /// Live views read the details of half-edges from the metadata, which links
+    /// the present halves with IDs as the static drawing does.
+    #[test]
+    fn metadata_links_half_edges_with_their_own_details() {
+        let mut scene = legged_bubble();
+        for (edge, hedges) in scene.edges.iter_mut().zip([[9, 0], [1, 2], [3, 4], [5, 9]]) {
+            let [source, sink] = hedges.map(Value::from);
+            edge.details = [
+                ("source-hedge", source),
+                ("sink-hedge", sink),
+                ("source-details", json!({"summary": "source"})),
+                ("sink-details", json!({"summary": "sink"})),
+            ]
+            .into_iter()
+            .collect();
+        }
+        let metadata = scene.metadata_svg();
+        let document = Document::parse(&metadata).unwrap();
+        let mut halves = Vec::new();
+        for anchor in document.descendants().filter(|node| node.has_tag_name("a")) {
+            let link = anchor.attribute("href").unwrap();
+            assert!(!link.contains("-details"), "{link}");
+            let (target, details) = link.split_once('?').unwrap();
+            let details: Value = serde_json::from_str(details).unwrap();
+            match target.strip_prefix("#linnet-halfedge-") {
+                Some(id) => {
+                    assert_eq!(details["summary"], details["flow"], "{link}");
+                    halves.push(id.parse::<usize>().unwrap());
+                }
+                None => assert!(details.get("summary").is_none(), "{link}"),
+            }
+        }
+        assert_eq!(halves, [0, 1, 2, 3, 4, 5]);
+    }
+
+    /// The details of every link in `svg` to a half-edge, by its ID.
+    fn half_edge_links(svg: &str) -> BTreeMap<usize, Value> {
+        let document = Document::parse(svg).unwrap();
+        document
+            .descendants()
+            .filter_map(|node| node.attribute("href"))
+            .filter_map(|link| link.strip_prefix("#linnet-halfedge-")?.split_once('?'))
+            .map(|(id, details)| (id.parse().unwrap(), serde_json::from_str(details).unwrap()))
+            .collect()
+    }
+
+    /// A scene that names its half-edges only in the graph, or not at all, keeps
+    /// their links and details in live views, with the IDs of the static drawing.
+    #[test]
+    fn metadata_names_half_edges_without_explicit_details_by_their_graph_ids() {
+        // Half-edges 0 and 5 are left to the endpoints without an ID.
+        let named = [Some(4), None, Some(3), Some(1), Some(2), None];
+        for (ids, detail, expected) in [
+            ([None; 6], None, [0, 1, 2, 3, 4, 5]),
+            (named, None, [4, 0, 3, 1, 2, 5]),
+            // An ID in the details still wins over that of the endpoint.
+            (named, Some(9), [4, 9, 3, 1, 2, 5]),
+        ] {
+            let mut scene = legged_bubble();
+            for edge in &mut scene.edges {
+                edge.details = [
+                    ("source-details", json!({"summary": "source"})),
+                    ("sink-details", json!({"summary": "sink"})),
+                ]
+                .into_iter()
+                .collect();
+            }
+            if let Some(id) = detail {
+                scene.edges[1].details.insert("source-hedge", id);
+            }
+            let ends = (scene.graph.edges.iter_mut())
+                .flat_map(|edge| [&mut edge.source, &mut edge.sink])
+                .flatten();
+            for (end, id) in ends.zip(ids) {
+                end.id = id;
+            }
+            let [leg, a, b, c, d, out] = expected;
+            let links = half_edge_links(&scene.metadata_svg());
+            for (hedge, edge, flow, node, pair) in [
+                (leg, 0, "sink", 0, None),
+                (a, 1, "source", 0, Some(b)),
+                (b, 1, "sink", 1, Some(a)),
+                (c, 2, "source", 0, Some(d)),
+                (d, 2, "sink", 1, Some(c)),
+                (out, 3, "source", 1, None),
+            ] {
+                let details = &links[&hedge];
+                assert_eq!(details["edge"], edge, "h{hedge}: {details}");
+                assert_eq!(details["half-edge"], hedge, "h{hedge}: {details}");
+                assert_eq!(details["flow"], flow, "h{hedge}: {details}");
+                assert_eq!(details["node"], node, "h{hedge}: {details}");
+                assert_eq!(details["pair"], json!(pair), "h{hedge}: {details}");
+                assert_eq!(details["summary"], flow, "h{hedge}: {details}");
+            }
+            assert_eq!(links.len(), 6);
+            // The static drawing and the live trace name the same half-edges.
+            let svg = scene.render(&scene.typeset(&[]).unwrap()).unwrap();
+            assert_eq!(links, half_edge_links(&svg));
+            let trace = scene.live_layout_trace(false).unwrap();
+            let traced = (trace.edges.iter())
+                .flat_map(|edge| [edge.source_half_edge, edge.sink_half_edge])
+                .flatten();
+            assert_eq!(traced.collect::<Vec<_>>(), expected);
+        }
+    }
+
+    /// Edges supplied with permuted explicit IDs (`[1, 0]`) still match static
+    /// rendering and live traces when completing implicit half-edge IDs.
+    #[test]
+    fn metadata_matches_static_half_edges_for_permuted_edge_ids() {
+        let end = |node| {
+            Some(TypstEndpointSpec {
+                node,
+                statement: None,
+                id: None,
+                data: None,
+                port_label: None,
+                compass: None,
+                in_subgraph: false,
+                route_points: Vec::new(),
+            })
+        };
+        let node = |index: usize| TypstNodeSpec {
+            name: Some(format!("v{index}")),
+            index: Some(index),
+            data: None,
+            pos: None,
+            statements: BTreeMap::new(),
+        };
+        let edge_drawing = |label: &str| EdgeDrawing {
+            stroke: ink(1.0),
+            pattern: None,
+            flow: None,
+            momentum: false,
+            momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
+            split_gap: 0.0,
+            label: None,
+            source_label: None,
+            sink_label: None,
+            details: [
+                ("source-details", json!({"summary": format!("{label}-src")})),
+                ("sink-details", json!({"summary": format!("{label}-snk")})),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let scene = Scene {
+            graph: TypstGraphSpec {
+                name: None,
+                data: None,
+                statements: BTreeMap::new(),
+                default_edge_statements: BTreeMap::new(),
+                default_node_statements: BTreeMap::new(),
+                nodes: vec![node(0), node(1)],
+                edges: vec![
+                    TypstEdgeSpec {
+                        name: None,
+                        source: end(0),
+                        sink: end(1),
+                        data: None,
+                        orientation: Some("default".to_owned()),
+                        flow: None,
+                        id: Some(1),
+                        pos: None,
+                        statements: BTreeMap::new(),
+                    },
+                    TypstEdgeSpec {
+                        name: None,
+                        source: end(1),
+                        sink: end(0),
+                        data: None,
+                        orientation: Some("default".to_owned()),
+                        flow: None,
+                        id: Some(0),
+                        pos: None,
+                        statements: BTreeMap::new(),
+                    },
+                ],
+            },
+            nodes: (0..2)
+                .map(|_| NodeDrawing {
+                    radius: NODE_RADIUS,
+                    label_padding: None,
+                    label: None,
+                    rectangular: false,
+                    fill: "#3d2645".to_owned(),
+                    literal_fill: false,
+                    stroke: ink(0.4),
+                    details: Details::default(),
+                })
+                .collect(),
+            // Indexed by resolved edge ID: edge 0 ("e0"), edge 1 ("e1").
+            edges: vec![edge_drawing("e0"), edge_drawing("e1")],
+            preamble: String::new(),
+            title: None,
+            pages: Vec::new(),
+            layout: Map::new(),
+            layout_passes: Vec::new(),
+            layout_edges: None,
+            label_feedback: false,
+            overlays: SceneOverlays::default(),
+            svg_theme: None,
+        };
+        let links = half_edge_links(&scene.metadata_svg());
+        let svg = scene.render(&scene.typeset(&[]).unwrap()).unwrap();
+        assert_eq!(links, half_edge_links(&svg));
+        assert_eq!(links[&2]["edge"], 0);
+        assert_eq!(links[&2]["summary"], "e0-src");
+        assert_eq!(links[&3]["edge"], 0);
+        assert_eq!(links[&3]["summary"], "e0-snk");
+        assert_eq!(links[&0]["edge"], 1);
+        assert_eq!(links[&0]["summary"], "e1-src");
+        assert_eq!(links[&1]["edge"], 1);
+        assert_eq!(links[&1]["summary"], "e1-snk");
+        let trace = scene.live_layout_trace(false).unwrap();
+        assert_eq!(
+            (
+                trace.edges[0].source_half_edge,
+                trace.edges[0].sink_half_edge
+            ),
+            (Some(2), Some(3))
+        );
+        assert_eq!(
+            (
+                trace.edges[1].source_half_edge,
+                trace.edges[1].sink_half_edge
+            ),
+            (Some(0), Some(1))
+        );
     }
 
     #[test]

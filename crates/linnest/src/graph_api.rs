@@ -15,10 +15,12 @@ use linnet::parser::{
     ArchivedDotEdgeView, ArchivedDotEndpointView, ArchivedDotGraphView, ArchivedDotVertexView,
     CompassPt, DotEdgeData, DotGraph, DotHedgeData, DotVertexData, GlobalData,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::geom::GeomError;
 use crate::{
-    parse_compass, LayoutConfig, PinConstraint, TypstEdge, TypstGraph, TypstHedge, TypstNode,
+    is_edge_placement_key, parse_compass, remove_dot_statement, LayoutConfig, PinConstraint,
+    TypstEdge, TypstGraph, TypstHedge, TypstNode,
 };
 
 type DotBuilder = HedgeGraphBuilder<DotEdgeData, DotVertexData, DotHedgeData>;
@@ -188,6 +190,9 @@ pub struct TypstDotEdge {
     pub pos_y_set: bool,
     pub shift: Option<TypstPoint>,
     pub label_pos: Option<TypstPoint>,
+    /// Whether `label_pos` was authored rather than computed by layout.
+    #[serde(default)]
+    pub label_pos_set: bool,
     pub label_angle: Option<f64>,
     pub bend: Option<f64>,
     pub statements: BTreeMap<String, String>,
@@ -210,6 +215,31 @@ pub struct TypstGraphSpec {
     pub nodes: Vec<TypstNodeSpec>,
     #[serde(default)]
     pub edges: Vec<TypstEdgeSpec>,
+}
+
+impl TypstGraphSpec {
+    /// The half-edges at the source and sink of every edge, as the graph built
+    /// from this specification numbers them: explicit endpoint IDs stay, and the
+    /// other endpoints take the unused IDs in source/sink input order.
+    pub(crate) fn half_edge_ids(&self) -> Vec<[Option<Hedge>; 2]> {
+        // The same ID completion as DotGraph.
+        let mut ids: HedgeVec<Option<Hedge>> = self
+            .edges
+            .iter()
+            .flat_map(|edge| edge.source.iter().chain(edge.sink.iter()))
+            .map(|endpoint| endpoint.id.map(Hedge))
+            .collect();
+        let used = ids.iter().filter_map(|(_, id)| *id).collect::<HashSet<_>>();
+        ids.fill_in(|id| used.contains(id));
+        let mut ids = ids.into_iter().map(|(_, id)| id);
+        self.edges
+            .iter()
+            .map(|edge| {
+                [&edge.source, &edge.sink]
+                    .map(|end| end.as_ref().and_then(|_| ids.next()).flatten())
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -347,8 +377,9 @@ struct TypstNodeStructuralPatch {
     pub pos: Option<TypstPlacementSpec>,
     #[serde(default)]
     pub shift: Option<TypstPointSpec>,
+    /// Statements to set; a `null` value removes its statement.
     #[serde(default)]
-    pub statements: BTreeMap<String, String>,
+    pub statements: BTreeMap<String, Option<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -359,14 +390,16 @@ struct TypstEdgeStructuralPatch {
     pub pos: Option<TypstPlacementSpec>,
     #[serde(default)]
     pub shift: Option<TypstPointSpec>,
-    #[serde(default)]
-    pub label_pos: Option<TypstPointSpec>,
+    /// An omitted key keeps the label position; `null` clears it.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub label_pos: Option<Option<TypstPointSpec>>,
     #[serde(default, deserialize_with = "deserialize_optional_f64")]
     pub label_angle: Option<f64>,
     #[serde(default, deserialize_with = "deserialize_optional_f64")]
     pub bend: Option<f64>,
+    /// Statements to set; a `null` value removes its statement.
     #[serde(default)]
-    pub statements: BTreeMap<String, String>,
+    pub statements: BTreeMap<String, Option<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -778,21 +811,11 @@ pub fn graph_from_spec_bytes(arg: &[u8]) -> Result<Vec<u8>, String> {
 impl TypstGraph {
     /// Build the graph a spec describes, as `graph.build` does in Typst.
     pub(crate) fn from_spec(spec: TypstGraphSpec) -> Result<Self, String> {
-        // Builder half-edges follow source/sink input order. Reuse the same ID
-        // completion as DotGraph before attaching geometry to the reordered graph.
-        let endpoints = spec
+        let ids = spec.half_edge_ids();
+        let routes = spec
             .edges
             .iter()
             .flat_map(|edge| edge.source.iter().chain(edge.sink.iter()))
-            .collect::<Vec<_>>();
-        let mut ids: HedgeVec<Option<Hedge>> = endpoints
-            .iter()
-            .map(|endpoint| endpoint.id.map(Hedge))
-            .collect();
-        let used = ids.iter().filter_map(|(_, id)| *id).collect::<HashSet<_>>();
-        ids.fill_in(|id| used.contains(id));
-        let routes = endpoints
-            .iter()
             .map(|endpoint| {
                 endpoint
                     .route_points
@@ -807,8 +830,8 @@ impl TypstGraph {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut graph = typst_graph_from_dot(graph_from_spec(spec)?);
-        for ((_, id), route) in ids.into_iter().zip(routes) {
-            graph.graph[id.expect("half-edge IDs completed")].route_points = route;
+        for (id, route) in ids.into_iter().flatten().flatten().zip(routes) {
+            graph.graph[id].route_points = route;
         }
         Ok(graph)
     }
@@ -978,7 +1001,10 @@ fn apply_typst_graph_structural_patch(
             refresh_positions = true;
             patched_node_positions[node.index] = true;
         }
-        graph.graph[index].statements.extend(node.statements);
+        let removed = patch_statements(&mut graph.graph[index].statements, node.statements);
+        if removed.iter().any(|key| key == "shift") {
+            graph.graph[index].shift = None;
+        }
         if let Some((x, y)) = statement_point(&graph.graph[index].statements, "shift") {
             graph.graph[index].shift = Some(Vector2::new(x, y));
         }
@@ -994,6 +1020,19 @@ fn apply_typst_graph_structural_patch(
         }
 
         let index = EdgeIndex(edge.index);
+        // Only fields this patch supplies are re-read from statements below:
+        // the others keep their current values, which a layout may have
+        // computed since their statements were authored.
+        let patches_statement = |key: &str| {
+            edge.statements
+                .keys()
+                .any(|existing| normalize_statement_key(existing) == key)
+        };
+        let shift_patched = edge.shift.is_some() || patches_statement("shift");
+        let label_pos_patched = edge.label_pos.is_some() || patches_statement("label-pos");
+        let label_pos_set_patched = patches_statement("label-pos-set");
+        let label_angle_patched = edge.label_angle.is_some() || patches_statement("label-angle");
+        let bend_patched = edge.bend.is_some() || patches_statement("bend");
         if let Some(pos) = edge.pos {
             let placement = pos.resolve(&node_positions, "edge structural patch")?;
             if placement.point.is_some() {
@@ -1009,10 +1048,20 @@ fn apply_typst_graph_structural_patch(
                 .statements
                 .insert("shift".to_string(), shift.to_statement()?);
         }
-        if let Some(label_pos) = edge.label_pos {
-            graph.graph[index]
-                .statements
-                .insert("label-pos".to_string(), label_pos.to_statement()?);
+        // A patched label position is authored and a removed one is gone, so a
+        // recorded layout-computed flag no longer applies to either, unless the
+        // patch records one itself.
+        if label_pos_patched {
+            remove_dot_statement(&mut graph.graph[index].statements, "label-pos-set");
+        }
+        match edge.label_pos {
+            Some(Some(label_pos)) => {
+                graph.graph[index]
+                    .statements
+                    .insert("label-pos".to_string(), label_pos.to_statement()?);
+            }
+            Some(None) => graph.graph[index].replace_label_pos(None),
+            None => {}
         }
         if let Some(label_angle) = edge.label_angle {
             graph.graph[index]
@@ -1028,20 +1077,34 @@ fn apply_typst_graph_structural_patch(
             refresh_positions = true;
             patched_edge_positions[edge.index] = true;
         }
-        graph.graph[index].statements.extend(edge.statements);
+        let removed = patch_statements(&mut graph.graph[index].statements, edge.statements);
         let data = &mut graph.graph[index];
-        if let Some((x, y)) = statement_point(&data.statements, "shift") {
-            data.shift = Some(Vector2::new(x, y));
+        for key in &removed {
+            clear_edge_statement_field(data, key);
         }
-        if let Some((x, y)) = statement_point(&data.statements, "label-pos") {
-            data.label_pos = Some(Point2::new(x, y));
+        if shift_patched {
+            if let Some((x, y)) = statement_point(&data.statements, "shift") {
+                data.shift = Some(Vector2::new(x, y));
+            }
         }
-        if let Some(angle) = statement_radians(&data.statements, "label-angle") {
-            data.label_angle = Some(angle);
+        if label_pos_patched {
+            refresh_label_pos_from_statements(data);
+        } else if label_pos_set_patched && data.label_pos.is_some() {
+            // A flag alone re-marks the current label position.
+            if let Some(explicit) = statement_label_pos_set(&data.statements) {
+                data.label_pos_explicit = explicit;
+            }
         }
-        if let Some(bend) = statement_radians(&data.statements, "bend") {
-            data.bend = Ok(Rad(bend));
-            data.bend_explicit = true;
+        if label_angle_patched {
+            if let Some(angle) = statement_radians(&data.statements, "label-angle") {
+                data.label_angle = Some(angle);
+            }
+        }
+        if bend_patched {
+            if let Some(bend) = statement_radians(&data.statements, "bend") {
+                data.bend = Ok(Rad(bend));
+                data.bend_explicit = true;
+            }
         }
     }
 
@@ -1095,7 +1158,59 @@ fn apply_typst_graph_structural_patch(
     Ok(())
 }
 
-fn point_statements_changed(statements: &BTreeMap<String, String>) -> bool {
+/// Sets each patched statement; a `None` value removes it instead. Returns the
+/// normalized keys of the removed statements.
+fn patch_statements(
+    statements: &mut BTreeMap<String, String>,
+    patch: BTreeMap<String, Option<String>>,
+) -> Vec<String> {
+    let mut removed = Vec::new();
+    for (key, value) in patch {
+        match value {
+            Some(value) => {
+                statements.insert(key, value);
+            }
+            None => {
+                let key = normalize_statement_key(&key);
+                remove_dot_statement(statements, &key);
+                removed.push(key);
+            }
+        }
+    }
+    removed
+}
+
+/// Drops the edge geometry cached from a removed structural statement, so it
+/// is not re-emitted by `to_dot` or edge records.
+fn clear_edge_statement_field(edge: &mut TypstEdge, key: &str) {
+    match key {
+        "shift" => edge.shift = None,
+        "label-pos" => edge.replace_label_pos(None),
+        "label-angle" => edge.label_angle = None,
+        "bend" => {
+            edge.bend = Err(GeomError::NotComputed);
+            edge.bend_explicit = false;
+        }
+        _ => {}
+    }
+}
+
+/// Reads an edge's `label-pos-set` statement, if it records a flag.
+fn statement_label_pos_set(statements: &BTreeMap<String, String>) -> Option<bool> {
+    statement_map_value(statements, "label-pos-set")
+        .and_then(|value| value.trim().trim_matches('"').parse::<bool>().ok())
+}
+
+/// Re-reads an edge's label position statement and whether it was authored.
+fn refresh_label_pos_from_statements(edge: &mut TypstEdge) {
+    if let Some((x, y)) = statement_point(&edge.statements, "label-pos") {
+        edge.label_pos = Some(Point2::new(x, y));
+        // Authored unless `to_dot` recorded a layout-computed position.
+        edge.label_pos_explicit = statement_label_pos_set(&edge.statements).unwrap_or(true);
+    }
+}
+
+fn point_statements_changed<V>(statements: &BTreeMap<String, V>) -> bool {
     statements.keys().any(|key| {
         matches!(
             normalize_statement_key(key).as_str(),
@@ -1123,15 +1238,15 @@ fn typst_node_positions(graph: &TypstGraph) -> Vec<ResolvedPoint> {
     positions
 }
 
+/// Re-solves point placements and constraints from statements. Shifts, label
+/// positions, label angles, and bends are re-read only by the patches that
+/// supply them.
 fn refresh_structural_state_from_statements(graph: &mut TypstGraph) {
     let mut group_map = HashMap::new();
     for index in 0..graph.graph.node_bound() {
         let index = NodeIndex(index);
         let node = &mut graph.graph[index];
         let statements = node.statements.clone();
-        if let Some((x, y)) = statement_point(&statements, "shift") {
-            node.shift = Some(Vector2::new(x, y));
-        }
         refresh_point_state(
             LayoutPointIndex::Node(index),
             &statements,
@@ -1147,19 +1262,6 @@ fn refresh_structural_state_from_statements(graph: &mut TypstGraph) {
         let index = EdgeIndex(index);
         let edge = &mut graph.graph[index];
         let statements = edge.statements.clone();
-        if let Some((x, y)) = statement_point(&statements, "shift") {
-            edge.shift = Some(Vector2::new(x, y));
-        }
-        if let Some((x, y)) = statement_point(&statements, "label-pos") {
-            edge.label_pos = Some(Point2::new(x, y));
-        }
-        if let Some(angle) = statement_radians(&statements, "label-angle") {
-            edge.label_angle = Some(angle);
-        }
-        if let Some(bend) = statement_radians(&statements, "bend") {
-            edge.bend = Ok(Rad(bend));
-            edge.bend_explicit = true;
-        }
         refresh_point_state(
             LayoutPointIndex::Edge(index),
             &statements,
@@ -1322,8 +1424,11 @@ pub fn decode_graph_bytes_list(arg: &[u8]) -> Result<Vec<Vec<u8>>, String> {
 pub fn graph_info_bytes(arg: &[u8]) -> Result<Vec<u8>, String> {
     let graph = decode_typst_graph(arg)?;
     let mut info = with_dot_view(&graph, |graph| Ok(graph_info(graph)))?;
-    // DOT export omits layout keys; inspection retains the parsed statements.
+    // DOT export omits layout keys and placement defaults; inspection retains
+    // the parsed statements.
     info.global_statements = graph.global_statements;
+    info.default_edge_statements = graph.default_edge_statements;
+    info.default_node_statements = graph.default_node_statements;
     encode_cbor(&info)
 }
 
@@ -1540,23 +1645,7 @@ impl TypstEdge {
     fn cut_fragment(&self, name: String) -> Result<Self, String> {
         let mut statements = self.statements.clone();
         statements.retain(|key, _| {
-            let key = normalize_statement_key(key);
-            key != "pos"
-                && !key.starts_with("pos-")
-                && !matches!(
-                    key.as_str(),
-                    "pin"
-                        | "z"
-                        | "z-mode"
-                        | "shift"
-                        | "bend"
-                        | "label-pos"
-                        | "label-angle"
-                        | "route-points"
-                        | "group-start-x"
-                        | "group-start-y"
-                        | TYPST_EDGE_NAME_KEY
-                )
+            !is_edge_placement_key(key) && normalize_statement_key(key) != TYPST_EDGE_NAME_KEY
         });
         statements.insert(TYPST_EDGE_NAME_KEY.into(), name.clone());
         // Payloads are otherwise opaque. Only rewrite an existing CBOR name;
@@ -2717,9 +2806,19 @@ impl TypstPlacementGroup {
     }
 }
 
+/// Deserializes a present key, including an explicit `null`, as `Some`, so
+/// `#[serde(default)]` keeps "omitted" distinct from "cleared".
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
 fn deserialize_optional_f64<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
 where
-    D: serde::Deserializer<'de>,
+    D: Deserializer<'de>,
 {
     Option::<TypstNumber>::deserialize(deserializer).map(|value| value.map(TypstNumber::as_f64))
 }
@@ -2855,6 +2954,10 @@ fn edge_view_to_output(
         })
         .collect::<BTreeMap<_, _>>();
     let endpoints = graph.endpoints_of_edge(&edge);
+    let label_pos = parse_point(&raw_statements, "label-pos");
+    // Authored unless `to_dot` recorded a layout-computed position.
+    let label_pos_set = label_pos.is_some()
+        && parse_bool_statement(&raw_statements, "label-pos-set").unwrap_or(true);
 
     TypstDotEdge {
         edge: edge.edge.0,
@@ -2867,7 +2970,8 @@ fn edge_view_to_output(
         pos_x_set: parse_bool_statement(&raw_statements, "pos-x-set").unwrap_or(false),
         pos_y_set: parse_bool_statement(&raw_statements, "pos-y-set").unwrap_or(false),
         shift: parse_point(&raw_statements, "shift"),
-        label_pos: parse_point(&raw_statements, "label-pos"),
+        label_pos,
+        label_pos_set,
         label_angle: parse_rad(&raw_statements, "label-angle"),
         bend: parse_rad(&raw_statements, "bend"),
         statements: public_statements(raw_statements),
@@ -2883,6 +2987,7 @@ fn public_statements(mut statements: BTreeMap<String, String>) -> BTreeMap<Strin
         "group-start-x",
         "group-start-y",
         "pin",
+        "label-pos-set",
         TYPST_EDGE_NAME_KEY,
     ] {
         statements.remove(key);
@@ -3023,6 +3128,7 @@ fn compass_to_string(compass: u8) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api;
     use crate::default_figment;
     use ciborium::Value;
     use serde_json::json;
@@ -3134,6 +3240,7 @@ mod tests {
                     ("group-start-x".into(), "true".into()),
                     ("group-start-y".into(), "true".into()),
                     ("route-points".into(), "stale".into()),
+                    ("\"layout-label-gap\"".into(), "0.7".into()),
                     ("spring-length".into(), "2.5".into()),
                     ("source-color".into(), "red".into()),
                     ("sink-color".into(), "blue".into()),
@@ -3271,6 +3378,12 @@ mod tests {
                                 decode_cbor(data.data.data.as_ref().unwrap(), "payload").unwrap();
                             assert_eq!(actual, expected);
                             assert_eq!(data.data.statements.len(), 5);
+                            // Seam stubs use the default clearance, not the
+                            // parent edge's layout gap.
+                            assert!(
+                                statement_map_value(&data.data.statements, "layout-label-gap")
+                                    .is_none()
+                            );
                             for key in ["spring-length", "source-color", "sink-color", "custom"] {
                                 assert_eq!(
                                     data.data.statements[key],
@@ -4380,5 +4493,270 @@ mod tests {
         assert_eq!(nodes[1].pos, Some(TypstPoint { x: 6.0, y: 5.0 }));
         assert_eq!(nodes[0].statements["pos-z"], "9");
         assert_eq!(nodes[1].statements["pos-z"], "-3");
+    }
+
+    #[test]
+    fn structural_patches_clear_label_positions_and_statements_only_when_null() {
+        let dot = "digraph { a; b; a -> b [\"label-pos\"=\"3,2\" \"label-anchor\"=\"east\"]; }";
+        let graphs = api::parse_dot_graphs_bytes(dot.as_bytes()).unwrap();
+        let graph = decode_graph_bytes_list(&graphs).unwrap().remove(0);
+        let edges = |bytes: &[u8]| -> Vec<TypstDotEdge> {
+            decode_cbor(&graph_edges_bytes(bytes).unwrap(), "edges").unwrap()
+        };
+        let apply = |patch: Value| {
+            let patch = Value::Map(vec![("edges".into(), Value::Array(vec![patch]))]);
+            graph_apply_structural_patches_bytes(&graph, &encode_cbor(&patch).unwrap()).unwrap()
+        };
+        let before = edges(&graph).remove(0);
+        assert_eq!(before.label_pos, Some(TypstPoint { x: 3.0, y: 2.0 }));
+        assert_eq!(before.statements["label-anchor"], "east");
+
+        // Omitted keys leave the label position and statements unchanged.
+        let untouched = edges(&apply(Value::Map(vec![
+            ("index".into(), Value::Integer(0.into())),
+            (
+                "statements".into(),
+                Value::Map(vec![("other".into(), Value::Text("1".into()))]),
+            ),
+        ])))
+        .remove(0);
+        assert_eq!(untouched.label_pos, before.label_pos);
+        assert_eq!(untouched.statements["label-pos"], "3,2");
+        assert_eq!(untouched.statements["label-anchor"], "east");
+        assert_eq!(untouched.statements["other"], "1");
+
+        // Explicit nulls clear them, as `overlays.to-annulus` requests.
+        let cleared = edges(&apply(Value::Map(vec![
+            ("index".into(), Value::Integer(0.into())),
+            ("label-pos".into(), Value::Null),
+            (
+                "statements".into(),
+                Value::Map(vec![("label-anchor".into(), Value::Null)]),
+            ),
+        ])))
+        .remove(0);
+        assert_eq!(cleared.label_pos, None);
+        assert!(!cleared.statements.contains_key("label-pos"));
+        assert!(!cleared.statements.contains_key("label-anchor"));
+    }
+
+    #[test]
+    fn removed_structural_statements_clear_their_cached_geometry() {
+        let dot = "digraph { a [shift=\"1,1\"]; b; a -> b [\"label-pos\"=\"3,2\" \
+                   shift=\"0.5,0\" \"label-angle\"=\"0.3rad\" bend=\"0.4rad\"]; }";
+        let graphs = api::parse_dot_graphs_bytes(dot.as_bytes()).unwrap();
+        let graph = decode_graph_bytes_list(&graphs).unwrap().remove(0);
+        let before = decode_typst_graph(&graph).unwrap();
+        let edge = &before.graph[EdgeIndex(0)];
+        assert!(edge.label_pos.is_some() && edge.label_pos_explicit);
+        assert!(edge.shift.is_some() && edge.label_angle.is_some() && edge.bend_explicit);
+        assert!(before.graph[NodeIndex(0)].shift.is_some());
+
+        let removals = |keys: &[&str]| {
+            Value::Map(
+                keys.iter()
+                    .map(|key| (Value::Text((*key).into()), Value::Null))
+                    .collect(),
+            )
+        };
+        let patch = Value::Map(vec![
+            (
+                "nodes".into(),
+                Value::Array(vec![Value::Map(vec![
+                    ("index".into(), Value::Integer(0.into())),
+                    ("statements".into(), removals(&["shift"])),
+                ])]),
+            ),
+            (
+                "edges".into(),
+                Value::Array(vec![Value::Map(vec![
+                    ("index".into(), Value::Integer(0.into())),
+                    (
+                        "statements".into(),
+                        removals(&["label-pos", "shift", "label-angle", "bend"]),
+                    ),
+                ])]),
+            ),
+        ]);
+        let patched =
+            graph_apply_structural_patches_bytes(&graph, &encode_cbor(&patch).unwrap()).unwrap();
+
+        let after = decode_typst_graph(&patched).unwrap();
+        let edge = &after.graph[EdgeIndex(0)];
+        assert!(edge.label_pos.is_none() && !edge.label_pos_explicit);
+        assert!(edge.shift.is_none() && edge.label_angle.is_none());
+        assert!(edge.bend.is_err() && !edge.bend_explicit);
+        assert!(after.graph[NodeIndex(0)].shift.is_none());
+
+        // Neither the mapped edge record nor its DOT export re-emits them.
+        let record =
+            decode_cbor::<Vec<TypstDotEdge>>(&graph_edges_bytes(&patched).unwrap(), "edges")
+                .unwrap()
+                .remove(0);
+        assert_eq!((record.label_pos, record.shift), (None, None));
+        assert_eq!((record.label_angle, record.bend), (None, None));
+        assert!(!record.label_pos_set);
+        let node = decode_cbor::<Vec<TypstDotNode>>(&graph_nodes_bytes(&patched).unwrap(), "nodes")
+            .unwrap()
+            .remove(0);
+        assert_eq!(node.shift, None);
+        let dot: String = decode_cbor(&graph_dot_bytes(&patched).unwrap(), "dot").unwrap();
+        for key in ["label-pos", "shift", "label-angle", "bend"] {
+            assert!(!dot.contains(key), "{key} in {dot}");
+        }
+    }
+
+    /// Reparses the DOT export of an archived Typst graph.
+    fn dot_round_trip(bytes: &[u8]) -> Vec<u8> {
+        let dot: String = decode_cbor(&graph_dot_bytes(bytes).unwrap(), "dot").unwrap();
+        let graphs = api::parse_dot_graphs_bytes(dot.as_bytes()).unwrap();
+        decode_graph_bytes_list(&graphs).unwrap().remove(0)
+    }
+
+    /// Each edge's label position and whether it was authored.
+    fn label_authorship(bytes: &[u8]) -> Vec<(Option<Point2<f64>>, bool)> {
+        let graph = decode_typst_graph(bytes).unwrap();
+        graph
+            .iter_edges()
+            .map(|(_, _, data)| (data.data.label_pos, data.data.label_pos_explicit))
+            .collect()
+    }
+
+    #[test]
+    fn cleared_default_label_positions_stay_cleared_through_dot() {
+        let dot = "digraph { edge [\"label-pos\"=\"99,98\"]; \
+                   a [pos=\"0,0!\"]; b [pos=\"2,0!\"]; a -> b [id=0]; b -> a [id=1]; }";
+        let graphs = api::parse_dot_graphs_bytes(dot.as_bytes()).unwrap();
+        let graph = decode_graph_bytes_list(&graphs).unwrap().remove(0);
+        let authored = (Some(Point2::new(99.0, 98.0)), true);
+        assert_eq!(label_authorship(&graph), [authored, authored]);
+
+        // Clearing one edge's position leaves its untouched sibling authored.
+        let patch = Value::Map(vec![(
+            "edges".into(),
+            Value::Array(vec![Value::Map(vec![
+                ("index".into(), Value::Integer(0.into())),
+                ("label-pos".into(), Value::Null),
+            ])]),
+        )]);
+        let cleared =
+            graph_apply_structural_patches_bytes(&graph, &encode_cbor(&patch).unwrap()).unwrap();
+        for bytes in [cleared.clone(), dot_round_trip(&cleared)] {
+            assert_eq!(label_authorship(&bytes), [(None, false), authored]);
+        }
+
+        // DOT layout clears every position, and reparsing restores none of them.
+        let options = encode_cbor(&BTreeMap::from([
+            ("layout-algo", "dot"),
+            ("layout-nodes", "fixed"),
+        ]))
+        .unwrap();
+        let relaid = api::layout_parsed_graph_bytes(&graph, &options).unwrap();
+        for bytes in [relaid.clone(), dot_round_trip(&relaid)] {
+            assert_eq!(label_authorship(&bytes), [(None, false), (None, false)]);
+        }
+    }
+
+    #[test]
+    fn cut_fragments_do_not_regain_default_label_placement_through_dot() {
+        let dot = "digraph { edge [\"layout-label-gap\"=\"0.7\", \"label-pos\"=\"99,98\", \
+                   color=blue]; a; b; a -> b [id=0]; b -> a [id=1]; }";
+        let graphs = api::parse_dot_graphs_bytes(dot.as_bytes()).unwrap();
+        let graph =
+            decode_typst_graph(&decode_graph_bytes_list(&graphs).unwrap().remove(0)).unwrap();
+        let (Some((_, left)), Some((_, right))) =
+            (graph.graph[EdgeIndex(0)].from, graph.graph[EdgeIndex(0)].to)
+        else {
+            panic!("edge 0 is paired");
+        };
+        let entry = TypstCutEntry {
+            left: left.0,
+            right: right.0,
+            winding: 1,
+        };
+        let result = cut_result(&graph, &[entry]).unwrap();
+        let placement = |bytes: &[u8]| -> Vec<(bool, Option<Point2<f64>>, bool)> {
+            decode_typst_graph(bytes)
+                .unwrap()
+                .iter_edges()
+                .map(|(_, _, data)| {
+                    let statements = &data.data.statements;
+                    assert_eq!(statement_map_value(statements, "color").unwrap(), "blue");
+                    (
+                        statement_map_value(statements, "layout-label-gap").is_some(),
+                        data.data.label_pos,
+                        data.data.label_pos_explicit,
+                    )
+                })
+                .collect()
+        };
+        let cut = placement(&result.graph);
+        let uncut = (true, Some(Point2::new(99.0, 98.0)), true);
+        let fragment = (false, None, false);
+        assert_eq!(cut.iter().filter(|edge| **edge == uncut).count(), 1);
+        assert_eq!(cut.iter().filter(|edge| **edge == fragment).count(), 2);
+        assert_eq!(placement(&dot_round_trip(&result.graph)), cut);
+    }
+
+    #[test]
+    fn cut_fragments_do_not_regain_default_pins_through_dot() {
+        let dot = "digraph { edge [pin=\"7,8\", \"group-start-x\"=true, color=blue]; \
+                   a; b; a -> b [id=0]; b -> a [id=1]; }";
+        let graphs = api::parse_dot_graphs_bytes(dot.as_bytes()).unwrap();
+        let graph =
+            decode_typst_graph(&decode_graph_bytes_list(&graphs).unwrap().remove(0)).unwrap();
+        let (Some((_, left)), Some((_, right))) =
+            (graph.graph[EdgeIndex(0)].from, graph.graph[EdgeIndex(0)].to)
+        else {
+            panic!("edge 0 is paired");
+        };
+        let entry = TypstCutEntry {
+            left: left.0,
+            right: right.0,
+            winding: 1,
+        };
+        let result = cut_result(&graph, &[entry]).unwrap();
+        let placement = |bytes: &[u8]| -> Vec<(bool, bool, Point2<f64>)> {
+            decode_typst_graph(bytes)
+                .unwrap()
+                .iter_edges()
+                .map(|(_, _, data)| {
+                    let statements = &data.data.statements;
+                    assert_eq!(statement_map_value(statements, "color").unwrap(), "blue");
+                    (
+                        statement_map_value(statements, "pin").is_some(),
+                        statement_map_value(statements, "group-start-x").is_some(),
+                        data.data.pos,
+                    )
+                })
+                .collect()
+        };
+        let cut = placement(&result.graph);
+        let uncut = (true, true, Point2::new(7.0, 8.0));
+        let fragment = (false, false, Point2::new(0.0, 0.0));
+        assert_eq!(cut.iter().filter(|edge| **edge == uncut).count(), 1);
+        assert_eq!(cut.iter().filter(|edge| **edge == fragment).count(), 2);
+        assert_eq!(placement(&dot_round_trip(&result.graph)), cut);
+    }
+
+    #[test]
+    fn dot_export_omits_every_placement_default() {
+        let dot = "digraph { \
+                   edge [pin=\"7,8\", z=1, \"z-mode\"=pin, \"pos-z\"=2, \"route-points\"=stale, \
+                         \"group-start-y\"=true, \"label-angle\"=0.3, color=blue]; \
+                   node [pin=\"1,2\", z=1, \"z-mode\"=pin, \"pos-z\"=2, \
+                         \"group-start-x\"=true, color=red]; \
+                   a -> b; }";
+        let graphs = api::parse_dot_graphs_bytes(dot.as_bytes()).unwrap();
+        let graph = decode_graph_bytes_list(&graphs).unwrap().remove(0);
+        let exported = decode_typst_graph(&dot_round_trip(&graph)).unwrap();
+        let keys = |statements: &BTreeMap<String, String>| -> Vec<String> {
+            statements
+                .keys()
+                .map(|key| normalize_statement_key(key))
+                .collect()
+        };
+        assert_eq!(keys(&exported.default_edge_statements), ["color"]);
+        assert_eq!(keys(&exported.default_node_statements), ["color"]);
     }
 }
