@@ -196,8 +196,11 @@ impl AmplitudeGraphTerm {
         if crate::is_interrupted() {
             return Err(eyre!("Generation interrupted by user"));
         }
-        // A program can change the graph after it is preprocessed.
-        (graph.graph).validate_counterterms(settings.generation.uv.subtract_uv)?;
+        // A program can change the graph after it is preprocessed, and its copies for the
+        // thresholds and the sampling channels.
+        for copy in graph.graphs() {
+            copy.validate_counterterms(settings.generation.uv.subtract_uv)?;
+        }
         let mut stats = GraphGenerationStats::default();
         for &representation in &settings.generation.three_dimensional_representations {
             stats.representation_mut(representation);

@@ -76,8 +76,8 @@ impl Graph {
     /// Refuse a graph with a power of the regulator other than 0. Such a coupling has no number, and
     /// the pole part of a loop is taken before the couplings are put in: of (a/ε + b)(c/ε), the
     /// product b c/ε would be lost. A graph is checked when it is read, and again at both steps of a
-    /// generation and where it is renormalized, evaluated as a vacuum graph or exported as UV forests,
-    /// because a program can change it in between.
+    /// generation, at the second one with its copies, and where it is renormalized, evaluated as a
+    /// vacuum graph or exported as UV forests, because a program can change it in between.
     pub(crate) fn validate_regulator(&self) -> Result<()> {
         let Some(stated) = self.model.regularization() else {
             return Ok(());
@@ -482,6 +482,21 @@ mod tests {
         }
     }
 
+    /// The copy of this graph for the sampling channels.
+    fn sampled(process: &mut Process) -> &mut Graph {
+        let setup = match &mut process.collection {
+            ProcessCollection::Amplitudes(it) => {
+                let graph = &mut it.get_mut("counterterms").unwrap().graphs[0];
+                &mut graph.derived_data.multi_channeling_setup
+            }
+            ProcessCollection::CrossSections(it) => {
+                let graph = &mut it.get_mut("counterterms").unwrap().supergraphs[0];
+                &mut graph.derived_data.multi_channeling_setup
+            }
+        };
+        &mut setup.as_mut().unwrap().graph
+    }
+
     /// The error of an export of the UV forests, if there is one.
     fn export(process: &Process, model: &Model) -> Option<String> {
         let settings = UVForestExportSettings { computed: false };
@@ -519,9 +534,11 @@ mod tests {
                 let (mut process, error) = prepare(clean, kind, &model, subtract_uv);
                 assert_eq!(error, None);
                 for change in [&factor as &dyn Fn(&mut Graph), &mass] {
-                    let mut process = process.clone();
-                    change(prepared(&mut process));
-                    refused(finish(&mut process, &model, subtract_uv));
+                    for graph in [prepared as fn(&mut Process) -> &mut Graph, sampled] {
+                        let mut process = process.clone();
+                        change(graph(&mut process));
+                        refused(finish(&mut process, &model, subtract_uv));
+                    }
                 }
                 assert_eq!(finish(&mut process, &model, subtract_uv), None);
                 assert_eq!(export(&process, &model), None);
