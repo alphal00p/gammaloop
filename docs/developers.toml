@@ -1806,7 +1806,10 @@ anchor = "pub struct CookSettings {"
 # notes describe native dimensions and index-only cooking.
 # No-impact attestation 2026-12-30: a test-local Symbolica parse import moves to the test
 # module scope; cooking semantics are unchanged.
-digest = "8730b53ffb5e66b9cc01b8b12ab8b3881a30e9b4"
+# Reviewed 2027-01-02: index cooking, of a slot or of an index alone, leaves a fixed component
+# (`cind` or `find`) as written in both modes, so that tensor admission refuses it;
+# idenso-architecture documents it.
+digest = "38b28d220825100cbb273e51b15b4a2ea02e5c5f"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/mod.rs"
@@ -2412,7 +2415,9 @@ anchor = "pub struct Vakint {"
 # Reviewed 2026-12-31: the native tensor bridge keeps slice dimensions of source slots, so the
 # reducer refuses vectors in them and leaves metrics in them fixed; vakint-architecture documents
 # it. Other dimensions are still replaced by the integration dimension.
-digest = "a4312c965e5e9a0e38d4d9c877d75a71e4514bcb"
+# Reviewed 2027-01-02: the native tensor bridge encodes a fixed component itself, because idenso's
+# index cooking leaves it as written; the reduction and its results are unchanged.
+digest = "e247ad4645c273f21c187f0db925ff9c02ddee8d"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"

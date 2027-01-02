@@ -7121,11 +7121,13 @@ impl InterfaceInference {
 
     fn validate_tensor_syntax_after_scopes(&mut self, atom: AtomView<'_>) -> InferenceResult<()> {
         let mut syntax_error = None;
+        let mut last = None;
         let mut checked_functions = AHashSet::new();
         atom.visitor(&mut |value| {
         if syntax_error.is_some() {
             return false;
         }
+        last = Some(value);
 
         match value {
             AtomView::Var(variable) if variable.get_symbol().has_tag(&SPENSO_TAG.tensor) => {
@@ -7334,10 +7336,33 @@ impl InterfaceInference {
         true
     });
         if let Some(error) = syntax_error {
-            return Err(error);
+            return Err(
+                match last.and_then(|value| self.fixed_component_advice(value)) {
+                    Some(advice) => TensorInferenceError::invalid(format!("{error}; {advice}")),
+                    None => error,
+                },
+            );
         }
 
         Ok(())
+    }
+
+    /// The notations that work, if the syntax checks failed at a slot `value` with a fixed component
+    /// or at a tensor `value` that has such a slot as a direct argument.
+    fn fixed_component_advice(&mut self, value: AtomView<'_>) -> Option<String> {
+        let AtomView::Fun(function) = value else {
+            return None;
+        };
+        let arguments = function
+            .get_symbol()
+            .has_tag(&SPENSO_TAG.tensor)
+            .then(|| function.iter());
+        let slot = iter::once(value).chain(arguments.into_iter().flatten()).find(|argument| {
+            matches!(self.slots.classify(*argument), SlotMatch::Explicit(slot) if slot.is_concrete_index())
+        })?;
+        Some(format!(
+            "`{slot}` is a fixed component, not an index: use `p(cind(i))` for the upper component of a vector, or contract with a basis vector of the same space; `δ(cind(i),mink(4,mu))` gives the lower Minkowski component"
+        ))
     }
 }
 
