@@ -6,6 +6,7 @@ use idenso::tensor::{AlgebraSettings, ContractSettings};
 use idenso::{bis, gamma5};
 use linnet::half_edge::involution::EdgeIndex;
 use linnet::half_edge::subgraph::SubSetOps;
+use serde_json::{Value, json};
 use spenso::network::library::symbolic::ETS;
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::representation::RepName;
@@ -346,6 +347,129 @@ fn bmhv_projects_indexed_and_compacted_barred_ports() -> Result<()> {
     Ok(())
 }
 
+/// The particles of a vertex rule with their spins, and its Lorentz structure.
+type Contact<'a> = (&'a [&'a str], &'a [i64], &'a str);
+
+/// The graph `edges` in the model `sm` with the vertex rules `contacts` added.
+fn contact_graph(contacts: &[Contact], edges: &str) -> Graph {
+    let mut model: Value =
+        serde_json::from_str(&utils::load_generic_model("sm").to_json().unwrap()).unwrap();
+    for (index, (particles, spins, structure)) in contacts.iter().enumerate() {
+        let name = format!("CONTACT_{index}");
+        (model["lorentz_structures"].as_array_mut().unwrap())
+            .push(json!({"name": name, "spins": spins, "structure": structure}));
+        (model["vertex_rules"].as_array_mut().unwrap()).push(json!({
+            "name": name, "particles": particles, "color_structures": ["1"],
+            "lorentz_structures": [name], "couplings": [["GC_3"]]
+        }));
+    }
+    let model = Model::from_json(&model.to_string()).unwrap();
+    let source = format!("digraph contact {{ ext [style=invis]\n {edges} }}");
+    Graph::from_dot(&source, &model).unwrap().remove(0)
+}
+
+/// An electron and a muon line that exchange a photon and meet at `c`, where a `Z` couples to an
+/// axial current.
+#[test]
+fn every_scheme_refuses_a_chiral_subgraph_with_a_contact_of_two_fermion_lines() {
+    test_initialise().unwrap();
+    // The lines pass through `c`, or they end there.
+    let mut through = contact_graph(
+        &[(
+            &["e+", "e-", "mu+", "mu-", "Z"],
+            &[2, 2, 2, 2, 3],
+            "Gamma(5,1,-1)*Gamma5(-1,2)*Identity(3,4)",
+        )],
+        r#"ext -> c [id=0 particle="Z"]
+        ext -> a [id=1 particle="e-"]
+        ext -> b [id=2 particle="mu-"]
+        c -> ext [id=3 particle="e-"]
+        c -> ext [id=4 particle="mu-"]
+        a -> c [id=5 particle="e-"]
+        b -> c [id=6 particle="mu-"]
+        a -> b [id=7 particle="a"]"#,
+    );
+    let head_on = contact_graph(
+        &[(
+            &["e-", "mu-", "Z"],
+            &[2, 2, 3],
+            "Gamma(3,1,-1)*Gamma5(-1,2)",
+        )],
+        r#"ext -> c [id=0 particle="Z"]
+        ext -> a [id=1 particle="e-"]
+        ext -> b [id=2 particle="mu-"]
+        a -> c [id=3 particle="e-"]
+        b -> c [id=4 particle="mu-"]
+        a -> b [id=5 particle="a"]"#,
+    );
+    let refuses = |graph: &Graph, internal: &[usize]| {
+        let contact = vertex(graph, "c");
+        let flow = NdrRefusal::UnsupportedFermionFlow(contact.0);
+        assert_eq!(ndr_refusal(graph, internal), Some(flow));
+        assert_eq!(
+            larin_refusal(graph, internal),
+            Err(LarinRefusal::Line(flow))
+        );
+        assert_eq!(
+            bmhv_refusal(graph, internal),
+            Some(BmhvRefusal::Contact(contact.0))
+        );
+        let conventional = LorentzCtx::resolve(
+            UvLorentzScheme::Conventional,
+            graph,
+            &subgraph(graph, internal),
+        );
+        assert!(matches!(
+            conventional,
+            Err(LorentzError::ConventionalChiral { .. })
+        ));
+    };
+    refuses(&head_on, &[3, 4, 5]);
+    let internal = [5, 6, 7];
+    refuses(&through, &internal);
+    // The chiral factor may also sit at another vertex of the lines.
+    set_vertex(&mut through, "c", Atom::num(1));
+    assert_eq!(
+        LorentzCtx::resolve(
+            UvLorentzScheme::Bmhv,
+            &through,
+            &subgraph(&through, &internal)
+        ),
+        Ok(LorentzCtx::Conventional)
+    );
+    set_vertex(&mut through, "a", open_gamma5());
+    refuses(&through, &internal);
+}
+
+/// The axial current of an electron with a photon exchange. Two external ghosts leave the vertex
+/// of the current, so its operator is not the one whose finite renormalization is known. The
+/// algebra of the other schemes does not see the ghosts.
+#[test]
+fn bmhv_refuses_an_axial_current_with_ghosts() {
+    test_initialise().unwrap();
+    let graph = contact_graph(
+        &[(
+            &["e+", "e-", "ghWp~", "ghWp", "Z"],
+            &[2, 2, -1, -1, 3],
+            "Gamma(5,1,-1)*Gamma5(-1,2)",
+        )],
+        r#"ext -> c [id=0 particle="Z"]
+        ext -> a [id=1 particle="e-"]
+        ext -> c [id=2 particle="ghWp"]
+        b -> ext [id=3 particle="e-"]
+        c -> ext [id=4 particle="ghWp"]
+        a -> c [id=5 particle="e-"]
+        c -> b [id=6 particle="e-"]
+        a -> b [id=7 particle="a"]"#,
+    );
+    let internal = [5, 6, 7];
+    assert_eq!(
+        bmhv_refusal(&graph, &internal),
+        Some(BmhvRefusal::Contact(vertex(&graph, "c").0))
+    );
+    assert_eq!(ndr_refusal(&graph, &internal), None);
+}
+
 fn larin_refusal(graph: &Graph, edges: &[usize]) -> Result<LorentzCtx, LarinRefusal> {
     match LorentzCtx::resolve(UvLorentzScheme::NdrLarin, graph, &subgraph(graph, edges)) {
         Ok(context) => Ok(context),
@@ -520,4 +644,29 @@ fn ndr_larin_refuses_closed_current_corrections_and_three_loops() {
         larin_refusal(&graph, &three),
         Err(LarinRefusal::Multiloop(3))
     );
+}
+
+/// The axial current of an electron between two vertices at which the electron becomes a ghost.
+/// Its line has one end on each side of every vertex, but it is not one spinor line. Each of the two
+/// vertices has one spinor index, so `a` carries the numerator of both.
+#[test]
+fn bmhv_refuses_a_line_of_a_fermion_that_continues_as_a_ghost() {
+    test_initialise().unwrap();
+    let graph = contact_graph(
+        &[
+            (&["e-", "ghWp~", "a"], &[2, -1, 3], "P(3,2)"),
+            (&["e+", "ghWp", "a"], &[2, -1, 3], "P(3,2)"),
+        ],
+        r#"a [num="spenso::g(spenso::bis(4,hedge(4,1)),spenso::bis(4,hedge(5,1)))"]
+        b [num=1]
+        ext -> c:0 [id=0 particle="Z"]
+        ext -> a:1 [id=1 particle="ghWp~"]
+        ext -> b:2 [id=2 particle="ghWp"]
+        c:3 -> a:4 [id=3 particle="e-"]
+        b:5 -> c:6 [id=4 particle="e-"]
+        a:7 -> b:8 [id=5 particle="a" num=1]"#,
+    );
+    let refusal = bmhv_refusal(&graph, &[3, 4, 5]);
+    let vertices = ["a", "b"].map(|name| Some(BmhvRefusal::Contact(vertex(&graph, name).0)));
+    assert!(vertices.contains(&refusal), "{refusal:?}");
 }

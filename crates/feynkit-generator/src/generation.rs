@@ -36,7 +36,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::iter;
 use std::ops::ControlFlow;
-use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
 
 use feynkit_graph::{
     DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge,
@@ -45,9 +45,7 @@ use feynkit_graph::{
     FeynmanDiagram, FeynmanDiagramBuilder, NumeratorInterface, NumeratorSource,
     NumeratorSourceLabels, VertexId, VertexSlot,
 };
-#[cfg(test)]
-use feynkit_model::VertexRule;
-use feynkit_model::{Model, ModelError, Particle, ParticleId, VertexRuleId};
+use feynkit_model::{Model, ModelError, Particle, ParticleId, VertexRule, VertexRuleId};
 use idenso::color::CS;
 use idenso::dirac::AGS;
 use idenso::epsilon::EPSILON_SYMBOL;
@@ -220,9 +218,25 @@ pub enum GenerationError {
     )]
     UnsupportedFermionBranching { vertex: usize, degree: usize },
     #[error(
-        "cannot compute the fermion sign of a graph with vertex rule '{rule}', whose anticommuting legs are {legs:?}: only one antiparticle and one particle are supported, and neither may be self-conjugate"
+        "cannot compute the fermion sign of a graph with vertex rule '{rule}', whose anticommuting legs are {legs:?}: {reason}"
     )]
-    UnsupportedAnticommutingLegs { rule: String, legs: Vec<String> },
+    UnsupportedAnticommutingLegs {
+        rule: String,
+        legs: Vec<String>,
+        reason: &'static str,
+    },
+    #[error(
+        "the sign of a graph with several vertices that have an odd number of anticommuting legs depends on the order of these vertices, which is not defined; the graph has such vertices with the rules {rules:?}, and a cross section always has an even number of them"
+    )]
+    SeveralOddVertices { rules: Vec<String> },
+    #[error(
+        "cannot compute the fermion sign of a graph in which the anticommuting particle '{particle}', its own antiparticle, propagates or is a beam of a cross section"
+    )]
+    UnsupportedSelfConjugateLine { particle: String },
+    #[error(
+        "cannot limit the number of fermion loops: a loop through vertex rule '{rule}', which has more than two fermion legs, is not counted"
+    )]
+    UnsupportedFermionLoopLimit { rule: String },
     #[error("external leg {index} has no resolved particle")]
     MissingExternalParticle { index: usize },
     #[error("projector refers to unknown process external leg {index}")]
@@ -311,7 +325,8 @@ pub struct GroupMember {
     pub diagram: usize,
     /// The numerator of this member divided by the numerator of the master.
     pub ratio: Atom,
-    /// Numerator-independent factor contributed by this source diagram.
+    /// Numerator-independent factor contributed by this source diagram, in the frame of the
+    /// diagram whose numerator gives the ratio.
     pub overall_factor: Atom,
 }
 
@@ -374,14 +389,12 @@ pub struct UnresolvedCutContent {
     pub maximum_multiplicity: usize,
 }
 
-/// Resolve the canonical unresolved-cut policy stored in generation options.
-pub fn unresolved_cut_content(
-    model: &Model,
-    options: &Request,
-) -> Result<Option<UnresolvedCutContent>, GenerationError> {
+/// The massless particles of the rules with one of the perturbative orders, which a cut may have
+/// beyond the final state. `None` without such an order.
+fn unresolved_particles(model: &Model, options: &Request) -> Option<BTreeSet<ParticleId>> {
     let required = &options.orders.perturbative;
     if required.is_empty() {
-        return Ok(None);
+        return None;
     }
     let mut particles = BTreeSet::new();
     for rule in model.vertex_rules() {
@@ -395,6 +408,18 @@ pub fn unresolved_cut_content(
             }
         }
     }
+    Some(particles)
+}
+
+/// Resolve the canonical unresolved-cut policy stored in generation options.
+pub fn unresolved_cut_content(
+    model: &Model,
+    options: &Request,
+) -> Result<Option<UnresolvedCutContent>, GenerationError> {
+    let Some(particles) = unresolved_particles(model, options) else {
+        return Ok(None);
+    };
+    let required = &options.orders.perturbative;
     let maximum_multiplicity = required.values().try_fold(0_usize, |sum, order| {
         sum.checked_add(*order)
             .ok_or(GenerationError::ArithmeticOverflow(
@@ -2616,14 +2641,14 @@ impl Generator {
                 .spectator_only
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        self.check_graph_sign(&topology.graph)?;
+        self.check_graph_sign(resolved, &topology.graph, options)?;
         // Canonicalization fixes the stable vertex/edge-ID frame used by
         // cuts and routing.  The physical representative must still have
         // each fermion chain oriented consistently before its numerator
         // is instantiated.  Reversing an edge keeps its stable ID, so the
         // only cut metadata that needs transport is the source/target
         // endpoint attached to each half-edge.
-        let mut lines = FermionLines::new(&topology.graph, &self.model)?;
+        let mut lines = FermionLines::new(&topology.graph, &self.cache.stars, &self.model)?;
         let normalized = ResolvedProcess::normalize_fermion_flows(&lines, &self.model)?;
         let signs = resolved.fermion_signs(&mut lines)?;
         let representative = ColoredTopology {
@@ -2779,29 +2804,88 @@ impl Generator {
         Ok(!cuts.is_empty())
     }
 
-    /// Refuse a graph of a version 2 model whose fermion sign is not defined here, and name the
-    /// rule. A graph of a version 1 model keeps the checks of the lines through its vertices.
-    fn check_graph_sign(&self, graph: &GeneratedGraph) -> Result<(), GenerationError> {
+    /// Refuse a graph of a version 2 model whose fermion sign is not defined here, or whose fermion
+    /// loops a limit of the request cannot count, and name its rules or particle. A graph of a
+    /// version 1 model keeps the checks of the lines through its vertices.
+    fn check_graph_sign(
+        &self,
+        resolved: &ResolvedProcess,
+        graph: &GeneratedGraph,
+        request: &Request,
+    ) -> Result<(), GenerationError> {
         if self.model.schema_version() == 1 {
             return Ok(());
         }
-        for rule in graph.vertices() {
-            let rule = self.model.vertex_rule_by_id(rule)?;
-            if !rule.has_graph_sign(&self.model)? {
-                let mut legs = Vec::new();
-                for &particle in &rule.particles {
-                    let particle = self.model.particle_by_id(particle)?;
-                    if particle.is_anticommutating() {
-                        legs.push(particle.name.clone());
-                    }
-                }
-                return Err(GenerationError::UnsupportedAnticommutingLegs {
+        // The factors of a graph with symmetrized external fermions do not order them. This holds
+        // for the whole request, so it also refuses graphs in which only bosons are exchanged.
+        let mut unordered = false;
+        if !resolved.orders_external_fermions() {
+            for (_, external, _) in graph.externals() {
+                unordered |= (self.model.particle_by_id(external.particle)?).is_anticommutating();
+            }
+        }
+        for rule_id in graph.vertices() {
+            let rule = self.model.vertex_rule_by_id(rule_id)?;
+            if self.evades_loop_limit(request, rule)? {
+                return Err(GenerationError::UnsupportedFermionLoopLimit {
                     rule: rule.name.clone(),
-                    legs,
+                });
+            }
+            let reason = if !rule.has_graph_sign(&self.model)? {
+                "two equal legs and a fermion that is its own antiparticle are not supported"
+            } else if unordered && self.cache.stars.rule(rule_id).contact().len() > 0 {
+                "the external fermions are symmetrized, and the rule continues no line"
+            } else {
+                continue;
+            };
+            let mut legs = Vec::new();
+            for &particle in &rule.particles {
+                let particle = self.model.particle_by_id(particle)?;
+                if particle.is_anticommutating() {
+                    legs.push(particle.name.clone());
+                }
+            }
+            return Err(GenerationError::UnsupportedAnticommutingLegs {
+                rule: rule.name.clone(),
+                legs,
+                reason,
+            });
+        }
+        (self.cache.stars).check_odd_contacts(graph.vertices(), &self.model)?;
+        let internal = (graph.edges())
+            .filter(|edge| !edge.is_external())
+            .map(|edge| self.model.particle_by_id(edge.particle));
+        let beams = match resolved.generation_type {
+            GenerationType::Amplitude => &[][..],
+            GenerationType::CrossSection => &resolved.incoming,
+        };
+        for particle in internal.chain(beams.iter().map(Ok)) {
+            let particle = particle?;
+            if particle.is_anticommutating() && self.model.antiparticle(particle)? == particle {
+                return Err(GenerationError::UnsupportedSelfConjugateLine {
+                    particle: particle.name.clone(),
                 });
             }
         }
         Ok(())
+    }
+
+    /// Whether the request limits the closed fermion lines and a graph with this rule passes every
+    /// limit: lines that branch at a vertex are not counted.
+    fn evades_loop_limit(
+        &self,
+        request: &Request,
+        rule: &VertexRule,
+    ) -> Result<bool, GenerationError> {
+        if request.topology.fermion_loops.bounds() == (0, None) {
+            return Ok(false);
+        }
+        let mut legs = 0;
+        for &particle in &rule.particles {
+            let particle = self.model.particle_by_id(particle)?;
+            legs += usize::from(particle.is_fermion() && !particle.is_ghost());
+        }
+        Ok(legs > 2)
     }
 
     fn to_diagram(
@@ -4119,11 +4203,12 @@ struct FermionNormalizationState<'a> {
     particles: &'a mut [Option<ParticleId>],
 }
 
-/// The fermion and ghost lines of a graph, in its plain-node numbering.
+/// The fermion and ghost lines of a graph, in its plain-node numbering. A line ends at a contact,
+/// where every anticommuting leg has a node of its own after the plain nodes.
 struct FermionLines<'a> {
     graph: &'a GeneratedGraph,
     nodes: PlainNodes,
-    /// The plain nodes of the ends of every edge.
+    /// The nodes of the ends of every edge.
     ends: Vec<(usize, usize)>,
     /// For every node, the anticommuting edges at it with their other end.
     adjacency: Vec<Vec<(usize, usize)>>,
@@ -4132,17 +4217,36 @@ struct FermionLines<'a> {
 }
 
 impl<'a> FermionLines<'a> {
-    fn new(graph: &'a GeneratedGraph, model: &Model) -> Result<Self, GenerationError> {
+    fn new(
+        graph: &'a GeneratedGraph,
+        stars: &InteractionStars,
+        model: &Model,
+    ) -> Result<Self, GenerationError> {
         let nodes = graph.plain_nodes();
-        let ends: Vec<_> = graph
+        let mut ends: Vec<_> = graph
             .edges()
             .enumerate()
             .map(|(id, edge)| nodes.ends(id, &edge))
             .collect();
-        let mut adjacency = vec![Vec::new(); nodes.len()];
-        let mut degrees = vec![0; nodes.len()];
         let mut field_lines = FieldLines::default();
         field_lines.reset(nodes.len());
+        let mut star = InteractionStar::default();
+        for (vertex, rule_id) in graph.vertices().enumerate() {
+            let ports = stars.rule(rule_id);
+            if ports.contact().len() == 0 {
+                continue;
+            }
+            let first = field_lines.contact(ports.contact());
+            stars.read(graph, vertex, model, &mut star)?;
+            for (stub, leg) in star.legs() {
+                if let Some(index) = ports.contact_leg(stub) {
+                    let (source, sink) = &mut ends[leg.edge];
+                    *(if leg.flow.is_sink() { sink } else { source }) = first + index;
+                }
+            }
+        }
+        let mut adjacency = vec![Vec::new(); field_lines.nodes()];
+        let mut degrees = vec![0; field_lines.nodes()];
         for (edge_id, edge) in graph.edges().enumerate() {
             let particle = model.particle_by_id(edge.particle)?;
             if !particle.is_anticommutating() {
@@ -4171,7 +4275,8 @@ impl<'a> FermionLines<'a> {
             if let Some(external) = nodes.external(node) {
                 let particle = all_incoming_particle(&external, model)?;
                 if particle.is_anticommutating() {
-                    field_lines.external(node, external.index, particle);
+                    let self_conjugate = model.particle_is_self_conjugate(external.particle);
+                    field_lines.external(node, external.index, particle, self_conjugate);
                 }
             }
         }
@@ -4342,6 +4447,10 @@ struct ResolvedProcess {
     symmetrize_external_fermions: bool,
     /// The particle and vertex restrictions of the request.
     restrictions: ResolvedRestrictions,
+    /// The particles that a cut may have beyond the final state.
+    unresolved: BTreeSet<ParticleId>,
+    /// [`Self::admits_mirror_images`], once it is known.
+    admits_mirror_images: OnceLock<bool>,
     /// Prepared graphs that only a spectator cut selects, generated as selection-only diagrams.
     spectator_only: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -4356,6 +4465,13 @@ impl ResolvedProcess {
         let resolve = |selector: &ParticleSelector| -> Result<Particle, GenerationError> {
             Ok(model.particle_by_id(selector.resolve(model)?)?.clone())
         };
+        let restrictions = options.restrictions.resolve(model)?;
+        // No cut has an unresolved particle if every perturbative order is zero, and no graph has
+        // a particle that the request excludes. The orders are not added here, so this changes
+        // nothing about where their overflow is reported.
+        let some_order = options.orders.perturbative.values().any(|&order| order > 0);
+        let mut unresolved = unresolved_particles(model, options).unwrap_or_default();
+        unresolved.retain(|&id| some_order && restrictions.particle(id));
         Ok(Self {
             numerator_colors: NumeratorColors::new(model)?,
             generation_type,
@@ -4374,7 +4490,9 @@ impl ResolvedProcess {
             symmetrize_left_right: options.cuts.symmetrize_left_right,
             symmetrize_across_states: options.symmetrization.left_right,
             symmetrize_external_fermions: options.symmetrization.external_fermions,
-            restrictions: options.restrictions.resolve(model)?,
+            restrictions,
+            unresolved,
+            admits_mirror_images: OnceLock::new(),
             spectator_only: Arc::default(),
         })
     }
@@ -4601,6 +4719,62 @@ impl ResolvedProcess {
         self.generation_type == GenerationType::CrossSection && self.symmetrize_left_right
     }
 
+    /// Whether the request admits the same beams, each at its place, final states and unresolved
+    /// particles in the mirror images of its graphs. Only ghosts change there; see
+    /// [`InteractionStars::mirror_particle`].
+    fn admits_mirror_images(&self, model: &Model, stars: &InteractionStars) -> bool {
+        // What the request admits, with `image` in place of each particle.
+        let admitted = |image: &dyn Fn(ParticleId) -> Option<ParticleId>| {
+            let state = |particles: &[Particle]| {
+                (particles.iter())
+                    .map(|particle| image(model.particle_id(&particle.name).ok()?))
+                    .collect::<Vec<_>>()
+            };
+            let finals = (self.outgoing.iter())
+                .map(|particles| {
+                    let mut state = state(particles);
+                    state.sort_unstable();
+                    state
+                })
+                .collect::<BTreeSet<_>>();
+            let unresolved = self.unresolved.iter().map(|&id| image(id));
+            (
+                state(&self.incoming),
+                finals,
+                unresolved.collect::<BTreeSet<_>>(),
+            )
+        };
+        *(self.admits_mirror_images)
+            .get_or_init(|| admitted(&Some) == admitted(&|id| stars.mirror_particle(id, model)))
+    }
+
+    /// The mirror image of a graph with its own rules, from `image`, which still has those of the
+    /// graph. In a model of version 2, `None` if the model does not have such a rule or if the
+    /// request excludes a rule or a particle of the image: this image is not generated, and the
+    /// graph stands for itself.
+    fn mirror_image(
+        &self,
+        image: GeneratedGraph,
+        model: &Model,
+        stars: &InteractionStars,
+    ) -> Result<Option<GeneratedGraph>, GenerationError> {
+        let image = stars.repair_graph(image, model);
+        if model.schema_version() == 1 {
+            return image.map(Some);
+        }
+        match image {
+            Err(GenerationError::InvalidCpInteractionRule { candidates, .. })
+                if candidates.is_empty() =>
+            {
+                Ok(None)
+            }
+            image => Ok(Some(image?).filter(|image| {
+                (image.vertices()).all(|rule| self.restrictions.vertex(rule))
+                    && (image.edges()).all(|edge| self.restrictions.particle(edge.particle))
+            })),
+        }
+    }
+
     /// Choose the reduced-skeleton representative before any numerator
     /// indices are instantiated.
     ///
@@ -4640,6 +4814,10 @@ impl ResolvedProcess {
             Grouping::None => None,
         };
         let include_left_right = self.identifies_mirror_images();
+        // In a model of version 2 the mirror image is used only if it is a graph of the same
+        // request. Version 1 always uses it.
+        let with_image = include_left_right
+            && (model.schema_version() == 1 || self.admits_mirror_images(model, stars));
         let exact_internal_particles =
             grouping_options.is_some_and(|options| !options.differentiate_particle_masses_only);
         // Grouped numerators compare in the frame of their reduced skeleton, so orbits that
@@ -4657,7 +4835,7 @@ impl ResolvedProcess {
                 model,
                 stars,
                 exact_internal_particles,
-                include_left_right,
+                with_image,
                 include_left_right,
             )?;
             if include_left_right {
@@ -4884,7 +5062,7 @@ impl ResolvedProcess {
                     .map(|(edge_id, &(_, _, _, _, image))| (edge_id, false, image)),
                 partner,
             );
-            Some(stars.repair_graph(candidate, model)?)
+            self.mirror_image(candidate, model, stars)?
         } else {
             None
         };
@@ -4945,7 +5123,7 @@ impl ResolvedProcess {
         };
         let mut candidates = Vec::new();
         for swapped in [false, true] {
-            if swapped && !include_left_right_remapping {
+            if swapped && conjugate.is_none() {
                 continue;
             }
             let labelling = CanonicalForm::label_edges(
@@ -8661,7 +8839,7 @@ mod tests {
         graph.add_edge(right, antiparticle, true, fermion).unwrap();
 
         let built = graph.build();
-        let mut lines = FermionLines::new(&built, &model).unwrap();
+        let mut lines = FermionLines::new(&built, &InteractionStars::new(&model), &model).unwrap();
         let normalized = ResolvedProcess::normalize_fermion_flows(&lines, &model).unwrap();
         assert_eq!(graph.ends(&normalized.graph, 0), (particle_vertex, left));
         assert_eq!(graph.ends(&normalized.graph, 1), (left, right));
@@ -8750,7 +8928,7 @@ mod tests {
         graph.add_edge(right, antighost, true, flow).unwrap();
 
         let built = graph.build();
-        let mut lines = FermionLines::new(&built, &model).unwrap();
+        let mut lines = FermionLines::new(&built, &InteractionStars::new(&model), &model).unwrap();
         let normalized = ResolvedProcess::normalize_fermion_flows(&lines, &model).unwrap();
         assert_eq!(graph.ends(&normalized.graph, 0), (ghost, left));
         assert_eq!(graph.ends(&normalized.graph, 1), (left, right));
@@ -10504,7 +10682,10 @@ mod tests {
         let process = Process::new(Vec::<i64>::new(), Vec::<i64>::new());
         let request = process.clone().amplitude(Loops::total(0..=0));
         ResolvedProcess::new(model, &process, GenerationType::Amplitude, &request)
-            .and_then(|process| process.fermion_signs(&mut FermionLines::new(graph, model)?))
+            .and_then(|process| {
+                let stars = InteractionStars::new(model);
+                process.fermion_signs(&mut FermionLines::new(graph, &stars, model)?)
+            })
             .unwrap()
     }
 
@@ -10599,7 +10780,8 @@ mod tests {
                     .unwrap();
             }
             let graph = graph.build();
-            let mut lines = FermionLines::new(&graph, &model).unwrap();
+            let mut lines =
+                FermionLines::new(&graph, &InteractionStars::new(&model), &model).unwrap();
             let line_signs = process.fermion_signs(&mut lines).unwrap();
             signs.push(line_signs.external_ordering_negative);
         }
@@ -10875,7 +11057,7 @@ mod tests {
         }
 
         assert!(matches!(
-            FermionLines::new(&graph.build(), &generator.model),
+            FermionLines::new(&graph.build(), &generator.cache.stars, &generator.model),
             Err(GenerationError::UnsupportedFermionBranching {
                 vertex,
                 degree: 3
@@ -11019,6 +11201,47 @@ mod tests {
             Err(GenerationError::ArithmeticOverflow(
                 "the unresolved cut multiplicity"
             ))
+        ));
+    }
+
+    /// Without classes, and with a particle in the final state, the unresolved particles are
+    /// needed before any graph, their number only at a cut.
+    #[test]
+    fn an_overflow_of_the_unresolved_multiplicity_is_reported_at_the_cut() {
+        let model = Arc::new(Model::standard_model());
+        let orders = || {
+            Orders::new()
+                .perturbative("QED", usize::MAX)
+                .perturbative("QCD", 1)
+        };
+        let request = |loops: usize| {
+            Process::new(["e-", "e+"], ["mu-", "mu+"])
+                .cross_section(Loops::forward(loops..=loops))
+                .with_topology(TopologyRules::new().with_self_loops(false))
+                .with_orders(orders())
+        };
+        let run = Run::default().threads(1).classes(Classes::None);
+        // No graph reaches a cut: without a muon in the graph, and with a hook that rejects all.
+        for request in [request(0), request(1).select(|_| false)] {
+            let counts = request.count(Arc::clone(&model), &run).unwrap();
+            assert_eq!(counts.diagrams, 0_u32.into());
+            assert_eq!(request.generate(Arc::clone(&model), &run).unwrap().len(), 0);
+        }
+        // A graph with a muon reaches it.
+        assert!(matches!(
+            request(1).count(Arc::clone(&model), &run),
+            Err(GenerationError::ArithmeticOverflow(
+                "the unresolved cut multiplicity"
+            ))
+        ));
+        // The refusal of the beams comes first.
+        let beams = Process::new(["a", "a", "a"], ["e-", "e+"])
+            .cross_section(Loops::forward(1..=1))
+            .with_symmetrize(Symmetrize::INITIAL)
+            .with_orders(orders());
+        assert!(matches!(
+            beams.count(Arc::clone(&model), &Run::default().threads(1)),
+            Err(GenerationError::UnsupportedBeamSymmetrization { incoming: 3 })
         ));
     }
 

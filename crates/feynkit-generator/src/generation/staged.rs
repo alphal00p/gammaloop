@@ -14,8 +14,8 @@ use super::{
     DiagramCut, DiagramGroup, DiagramInput, DiagramPair, DiagramThresholdCandidate, EdgeId,
     EngineRun, ExternalLabel, ExternalNode, FermionSigns, FeynmanDiagram, GeneratedEdge,
     GenerationError, GenerationReport, GenerationType, Generator, Grouping, Hash, HashMap,
-    HedgeGraph, Model, Mutex, Naming, NumeratorOptions, ParticleId, PreparedEdge, PreparedSearch,
-    Request, Run, Selection, SkeletonSnapshot, SourceIdentity, Stage, VertexRuleId,
+    HedgeGraph, Model, Mutex, Naming, NumeratorOptions, ParticleId, ParticleStub, PreparedEdge,
+    PreparedSearch, Request, Run, Selection, SkeletonSnapshot, SourceIdentity, Stage, VertexRuleId,
     unresolved_cut_content,
 };
 use crate::grouping;
@@ -981,9 +981,15 @@ impl Request {
                 );
             }
             if self.cuts.symmetrize_left_right {
+                let mut effective = String::from(
+                    "one global exchange of every sewn initial pair; canonical representatives merge with summed multiplicities",
+                );
+                if model.schema_version() > 1 {
+                    effective += "; an image is used only if it is a graph of the same request";
+                }
                 criterion(
                     "left/right quotient",
-                    "one global exchange of every sewn initial pair; canonical representatives merge with summed multiplicities".into(),
+                    effective,
                     PlanStage::Preparation,
                     false,
                     PlanRole::FinalCheck,
@@ -1153,13 +1159,16 @@ impl Request {
     }
     /// Exact totals of the diagrams that [`Self::generate`] retains, without retaining them.
     ///
-    /// Amplitudes without pruning hooks whose anticommuting lines cannot branch are counted
-    /// from their enumerated assignments; other requests count through physical preparation.
+    /// Amplitudes without pruning hooks whose rules all have a fermion sign
+    /// ([`VertexRule::has_graph_sign`](feynkit_model::VertexRule::has_graph_sign)) are counted
+    /// from their enumerated assignments, if no anticommuting particle is its own antiparticle.
+    /// Other requests, and some with symmetrized external fermions or a limit of fermion loops,
+    /// count through physical preparation.
     /// Both give the same totals and progress.
     pub fn count(&self, model: Arc<Model>, run: &Run) -> Result<Counts, GenerationError> {
         let generator = Generator::new(model);
         let search = generator.search(self, run.classes)?;
-        if let Some(counter) = Counter::new(&search, &generator.model)? {
+        if let Some(counter) = Counter::new(&search, &generator)? {
             return counter.count(self, run);
         }
         self.count_prepared(&generator, &search, run)

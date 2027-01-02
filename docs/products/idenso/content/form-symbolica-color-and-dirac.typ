@@ -1421,9 +1421,11 @@ Focused Rust identities and an independent nonsymmetric complex-matrix check
 cover these transformations. The installed public-host regression
 `installed_charge_conjugation.py` passes its initial symbolic identities in
 the rebuilt host; full installed-host validation awaits fixture setup
-corrections. Supporting this tensor and its algebra does not implement
-general Majorana or fermion-number-violating diagram generation, whose external
-fermion-flow normalization still requires particle/antiparticle pairs.
+corrections. FeynKit generates diagrams with vertex rules of Dirac fermions that
+violate fermion number, written with `C(i,j)`, if the model file has version 2 and the
+anticommuting legs of each rule are all different. Supporting this tensor and its algebra does
+not implement general Majorana diagram generation: a graph of a version 2 model is refused if one
+of its rules has two equal fermions or a fermion that is its own antiparticle.
 
 == Color convention
 

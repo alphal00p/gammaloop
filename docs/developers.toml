@@ -692,7 +692,13 @@ anchor = "impl Request {"
 # the scope combines main's explicit-LMB group application, map_ordered granularity and
 # leg_insertions explain with DiagramSet::feynman_rules and the sharded-cache test reads;
 # stage ownership and canonical order are unchanged.
-digest = "e0d535003bca34b40cb4b6aee0c7a1dfd7070843"
+# Reviewed 2026-12-27: the counter without preparation takes the generator, whose vertex-rule cache
+# holds the contacts, and reads its signs from the same function as preparation. The architecture
+# records the function; stage ownership is unchanged.
+# Reviewed 2026-12-29 (pending owner confirmation): for a version 2 model, Request::explain names
+# the condition for the use of a mirror image, which the architecture records. The plan of a
+# version 1 model and stage ownership are unchanged.
+digest = "03eeaa4d86bea3208c3a1ee4fb52c0c5a226730b"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -764,7 +770,10 @@ anchor = "pub struct Model {"
 # keeps its version; coupling_sign owns the resulting sign and has_graph_sign names the rules whose
 # graphs have a fermion sign, both recorded in the architecture. Bar(...) and Hat(...) are refused.
 # Model ownership is unchanged, and so are the serialization and fingerprints of version 1 models.
-digest = "5f1a80fb6979989cd8b0b632ed33b38263e70ceb"
+# Reviewed 2026-12-27: VertexRule::reference_order is the order of the anticommuting legs that
+# coupling_sign and the sign of a graph share, and has_graph_sign admits more version 2 rules. The
+# architecture records both; ownership, serialization and fingerprints are unchanged.
+digest = "f6208afeb71fb3ada307043c2b3495f530fbe61f"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"

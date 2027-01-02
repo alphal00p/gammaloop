@@ -1972,7 +1972,10 @@ pub(crate) fn group_diagrams_with_beam_images(
             .unwrap_or(false);
         formed.entry(key.clone()).or_default();
         for diagram in indices {
-            let own = (retained[diagram].comparison(), &canonical_frames[diagram]);
+            // The diagram in the frame that is compared, which gives the factor of the member: the
+            // image can have another sign. Every other search compares the diagram itself.
+            let mut compared = retained[diagram].comparison();
+            let own = (compared, &canonical_frames[diagram]);
             let mut matching_group = find(&formed[&key], &native[diagram], diagram, own)?
                 .map(|(group_index, ratio)| (key.clone(), group_index, ratio));
             if matching_group.is_none()
@@ -1990,6 +1993,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                 )?
             {
                 matching_group = Some((image_key.clone(), group_index, ratio));
+                compared = image_pair.comparison();
             }
             if matching_group.is_none()
                 && framed
@@ -2138,7 +2142,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                 source_identity: None,
                 diagram,
                 ratio,
-                overall_factor: retained[diagram].comparison().overall_factor().clone(),
+                overall_factor: compared.overall_factor().clone(),
             };
             if let Some((group_key, group_index, ratio)) = matching_group {
                 formed

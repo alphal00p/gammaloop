@@ -780,6 +780,10 @@ impl TopologyRules {
         self.snails = v;
         self
     }
+    /// Limit the number of closed fermion loops; ghost loops do not count.
+    ///
+    /// A loop through a vertex with more than two fermion legs is not counted. With a limit,
+    /// generation and counting therefore refuse a graph that has such a vertex.
     pub fn with_fermion_loops(mut self, v: impl Into<Range>) -> Self {
         self.fermion_loops = v.into();
         self

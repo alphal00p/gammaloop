@@ -4,6 +4,7 @@
 use eyre::Result;
 use idenso::dirac::{AGS, BmhvSpaces, LorentzSpace};
 use idenso::tensor::SymbolicTensor;
+use linnet::half_edge::involution::Hedge;
 use linnet::half_edge::subgraph::{Inclusion, SuBitGraph};
 use spenso::network::library::symbolic::ETS;
 use spenso::structure::IndexedStructure;
@@ -13,8 +14,10 @@ use spenso::structure::slot::{IsAbstractSlot, ParseableAind, SlotMatch, SlotMatc
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder};
 use symbolica::function;
 
+use super::fermion_lines::outgoing;
 use super::{BmhvRefusal, ChiralSource, LorentzCtx};
 use crate::graph::Graph;
+use crate::model::ParticleIdGammaLoopExt;
 use crate::utils::{GS, W_};
 use crate::uv::UltravioletGraph;
 
@@ -47,6 +50,33 @@ pub(super) fn admit(
         return Err(BmhvRefusal::InternalCurrent);
     }
     let model = &graph.model;
+    // The restoration belongs to one spinor line, so every vertex of the loop may only continue
+    // one fermion or ghost line.
+    for (vertex, hedges, _) in graph.underlying.iter_nodes_of(subgraph) {
+        let particle = |hedge: Hedge| &graph[graph.underlying[&hedge]].particle;
+        let legs = hedges
+            .filter(|&hedge| particle(hedge).is_anticommutating(model))
+            .collect::<Vec<_>>();
+        let continues_line = match legs[..] {
+            [] => true,
+            [first, second] => {
+                let kind = |leg: Hedge| {
+                    let particle = particle(leg).particle().resolve(model);
+                    (particle.is_fermion(), particle.is_ghost())
+                };
+                kind(first) == kind(second)
+                    && match [first, second].map(|leg| outgoing(graph, leg)) {
+                        [Some(first), Some(second)] => first != second,
+                        // A fermion that is its own antiparticle has no direction.
+                        _ => kind(first) == (true, false),
+                    }
+            }
+            _ => false,
+        };
+        if !continues_line {
+            return Err(BmhvRefusal::Contact(vertex.0));
+        }
+    }
     let (fermions, bosons): (Vec<_>, Vec<_>) = graph
         .underlying
         .iter_edges_of(subgraph)

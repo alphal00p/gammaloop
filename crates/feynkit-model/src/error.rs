@@ -119,6 +119,13 @@ pub enum ModelValidationError {
         function: &'static str,
     },
     #[error(
+        "in a model file of version 2, particle '{particle}' and its antiparticle '{antiparticle}' must both anticommute or both commute, must both have a ghost number or both have none, and exactly one of them must have a negative PDG code"
+    )]
+    InvalidAntiparticle {
+        particle: String,
+        antiparticle: String,
+    },
+    #[error(
         "`grassmann_order` of vertex rule '{rule}' must name each of its anticommuting legs once, at the positions {legs:?}, but is {order:?}"
     )]
     InvalidGrassmannOrder {

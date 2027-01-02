@@ -6481,7 +6481,8 @@ class GroupMember:
         """
     def overall_factor_expression(self) -> Expression:
         r"""
-        Parse the source diagram's numerator-independent factor.
+        Parse the numerator-independent factor of the source diagram, in the frame of the diagram
+        whose numerator gives the ratio. Its sign can differ from that of the ungrouped diagram.
 
         Examples
         --------

@@ -227,6 +227,7 @@ fn the_factor_is_the_sign_of_the_permutation_to_the_reference_order() {
 
     // The antiparticles come first, then the self-conjugate legs, then the particles, and
     // legs of one kind in the order of `particles`.
+    let version_2 = read(&version_2()).unwrap();
     for (rule, reference) in [
         ("PAIR", vec![0, 1]),
         ("SWAPPED", vec![2, 1]),
@@ -238,6 +239,8 @@ fn the_factor_is_the_sign_of_the_permutation_to_the_reference_order() {
         ("FOUR", vec![0, 2, 1, 3]),
     ] {
         assert_eq!(sign(rule, &reference), 1, "{rule}");
+        let found = version_2.vertex_rule(rule).unwrap();
+        assert_eq!(found.reference_order(&version_2).unwrap(), reference);
         for first in 0..reference.len() {
             for second in first + 1..reference.len() {
                 let mut order = reference.clone();
@@ -258,14 +261,81 @@ fn the_factor_is_the_sign_of_the_permutation_to_the_reference_order() {
 }
 
 #[test]
-fn a_graph_sign_needs_one_antiparticle_and_one_particle() {
-    for model in [definition(), version_2()].map(|definition| read(&definition).unwrap()) {
+fn a_graph_sign_needs_the_order_of_the_legs_and_different_directed_fermions() {
+    // MIXED, NEUTRAL, THREE and ONE have a leg of the fermion that is its own antiparticle, and
+    // SAME and FOUR have two equal legs.
+    let line = ["PAIR", "SWAPPED", "GHOSTS", "NONE"];
+    let mut version_1 = definition();
+    (version_1["lorentz_structures"].as_array_mut().unwrap())
+        .push(json!({"name": "FUFU", "spins": [2, -1, 2, -1], "structure": "Identity(1,3)"}));
+    (version_1["vertex_rules"].as_array_mut().unwrap()).push(json!({
+        "name": "DIFFERENT", "particles": ["e+", "c~", "e-", "c"], "color_structures": ["1"],
+        "lorentz_structures": ["FUFU"], "couplings": [["GC"]]
+    }));
+    let mut version_2 = self::version_2();
+    for key in ["lorentz_structures", "vertex_rules"] {
+        let added = version_1[key].as_array().unwrap().last().unwrap().clone();
+        version_2[key].as_array_mut().unwrap().push(added);
+    }
+    rule_of(&mut version_2, "DIFFERENT")["grassmann_order"] = json!([0, 1, 2, 3]);
+    // Without an order, only the line of one antiparticle and one particle has a sign.
+    for (definition, expected) in [
+        (version_1, line.to_vec()),
+        (version_2, [&line[..], &["DIFFERENT"]].concat()),
+    ] {
+        let model = read(&definition).unwrap();
         let supported = (model.vertex_rules().iter())
             .filter(|rule| rule.has_graph_sign(&model).unwrap())
             .map(|rule| rule.name.as_str())
             .collect::<Vec<_>>();
-        // MIXED has a self-conjugate leg, which is neither of the two.
-        assert_eq!(supported, ["PAIR", "SWAPPED", "GHOSTS", "NONE"]);
+        assert_eq!(supported, expected);
+    }
+}
+
+/// A field that anticommutes cannot contract with one that commutes, so no graph with a line of
+/// such a pair has a sign. The mirror image of a graph needs a ghost number for both members or
+/// for none, and exactly one of the two ends of a beam or a line has a negative PDG code.
+#[test]
+fn version_2_refuses_a_pair_that_is_not_a_field_and_its_conjugate() {
+    // The positions of a fermion or a boson in `particles`, the PDG codes and the ghost numbers.
+    for (like, codes, ghosts, valid) in [
+        ([0, 6], [9000002, -9000002], [0, 0], false),
+        ([6, 0], [9000002, -9000002], [0, 0], false),
+        ([6, 6], [9000002, -9000002], [0, 1], false),
+        ([6, 6], [9000002, -9000002], [1, 0], false),
+        ([0, 0], [9000002, -9000002], [0, 1], false),
+        ([0, 0], [9000002, -9000002], [1, 0], false),
+        ([6, 6], [9000002, 9000003], [1, -1], false),
+        ([6, 6], [-9000002, -9000003], [1, -1], false),
+        ([0, 0], [9000002, 9000003], [0, 0], false),
+        ([6, 6], [9000002, 9000003], [0, 0], false),
+        ([6, 6], [9000002, -9000003], [1, -1], true),
+        ([6, 6], [0, -9000003], [1, -1], true),
+        ([6, 6], [0, 9000003], [1, -1], false),
+        ([0, 0], [-9000002, 9000002], [1, -1], true),
+        ([6, 6], [9000002, -9000002], [0, 0], true),
+    ] {
+        let mut definition = version_2();
+        for (member, (name, antiname)) in [("v", "a~"), ("a~", "v")].into_iter().enumerate() {
+            let mut particle = definition["particles"][like[member]].clone();
+            particle["pdg_code"] = json!(codes[member]);
+            particle["name"] = json!(name);
+            particle["antiname"] = json!(antiname);
+            particle["ghost_number"] = json!(ghosts[member]);
+            (definition["particles"].as_array_mut().unwrap()).push(particle);
+        }
+        let result = read(&definition);
+        assert_eq!(result.is_ok(), valid, "{like:?}, {codes:?}, {ghosts:?}");
+        if let Err(error) = result {
+            let error = error.to_string();
+            for part in ["'v'", "'a~'", "version 2", "antiparticle"] {
+                assert!(error.contains(part), "{part}: {error}");
+            }
+        }
+        // A file of version 1 keeps its behaviour.
+        let mut version_1 = self::definition();
+        version_1["particles"] = definition["particles"].take();
+        read(&version_1).unwrap();
     }
 }
 

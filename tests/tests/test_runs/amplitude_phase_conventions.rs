@@ -6,7 +6,7 @@ use gammaloop_api::commands::integrate::RendererOption;
 use gammalooprs::graph::FeynmanGraph;
 use gammalooprs::processes::ProcessCollection;
 use gammalooprs::settings::global::OrientationPattern;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::f64::consts::PI;
 use std::fs;
 use symbolica::atom::Atom;
@@ -88,6 +88,79 @@ helicities = [0,0,0,0]
     Ok(())
 }
 
+/// The value of the only graph of `process` with massless leptons of energy 1/2 and the given
+/// helicities, at a point of the loop momentum. `name` names the state on disk.
+fn lepton_amplitude(
+    name: String,
+    model: &Value,
+    process: &str,
+    helicities: [i8; 4],
+    point: &[f64],
+) -> Result<Complex<f64>> {
+    let root = get_tests_workspace_path().join(&name);
+    clean_test(&root);
+    fs::create_dir_all(&root)?;
+    let file = root.join("leptons.json");
+    fs::write(&file, model.to_string())?;
+    let mut cli = get_test_cli(None, root.join("state"), Some(name), true)?;
+    let runtime = format!(
+        r#"set default-runtime string '
+[general]
+evaluator_method = "SingleParametric"
+integral_unit = "none"
+disable_flux_factor = true
+[subtraction]
+disable_threshold_subtraction = true
+[sampling]
+graphs = "summed"
+orientations = "summed"
+lmb_multichanneling = false
+lmb_channels = "summed"
+[kinematics]
+e_cm = 1.0
+[kinematics.externals]
+type = "constant"
+[kinematics.externals.data]
+momenta = [[0.5,0.0,0.0,0.5],[0.5,0.0,0.0,-0.5],[0.5,0.3,0.0,0.4],"dependent"]
+helicities = {helicities:?}
+'"#
+    );
+    run_commands(
+        &mut cli,
+        &[
+            &format!("import model '{}'", file.display()),
+            "set global kv global.generation.evaluator.compile=false global.generation.evaluator.summed=false global.generation.evaluator.iterative_orientation_optimization=false global.generation.uv.subtract_uv=false global.generation.uv.generate_integrated=false global.generation.threshold_subtraction.enable_thresholds=false",
+            &runtime,
+            &format!("generate amp {process} -p process -i leptons"),
+        ],
+    )?;
+    let version = model["schema_version"].as_u64().unwrap_or(1);
+    assert_eq!(u64::from(cli.state.model.schema_version()), version);
+    let ProcessCollection::Amplitudes(amplitudes) = &cli.state.process_list.processes[0].collection
+    else {
+        panic!("expected an amplitude")
+    };
+    assert_eq!(amplitudes["leptons"].graphs.len(), 1);
+    let (_, value) = Inspect {
+        process: Some(ProcessRef::Unqualified("process".to_string())),
+        integrand_name: Some("leptons".to_string()),
+        point: point.to_vec(),
+        momentum_space: true,
+        graph_id: Some(0),
+        ..Default::default()
+    }
+    .run(&mut cli.state)?;
+    clean_test(&root);
+    Ok(value)
+}
+
+fn assert_same_amplitude(expected: Complex<f64>, found: Complex<f64>) {
+    assert!(
+        (found - expected).norm_squared() < 1.0e-24 * expected.norm_squared(),
+        "{found:e} and {expected:e}"
+    );
+}
+
 #[test]
 fn a_vertex_rule_gives_one_amplitude_for_both_orders_of_its_fermions() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
@@ -120,64 +193,108 @@ fn a_vertex_rule_gives_one_amplitude_for_both_orders_of_its_fermions() -> Result
         .unwrap()
         .push(opposite);
 
-    let mut values = Vec::new();
-    for (version, model) in [(1, version_1.to_json()?), (2, version_2.to_string())] {
-        let test_name = format!("fermion_order_version_{version}");
-        let root = get_tests_workspace_path().join(&test_name);
-        clean_test(&root);
-        fs::create_dir_all(&root)?;
-        let file = root.join("leptons.json");
-        fs::write(&file, model)?;
-        let mut cli = get_test_cli(None, root.join("state"), Some(test_name), true)?;
-        run_commands(
-            &mut cli,
-            &[
-                &format!("import model '{}'", file.display()),
-                "set global kv global.generation.evaluator.compile=false global.generation.evaluator.summed=false global.generation.evaluator.iterative_orientation_optimization=false global.generation.uv.subtract_uv=false global.generation.uv.generate_integrated=false global.generation.threshold_subtraction.enable_thresholds=false",
-                r#"set default-runtime string '
-[general]
-evaluator_method = "SingleParametric"
-integral_unit = "none"
-disable_flux_factor = true
-[subtraction]
-disable_threshold_subtraction = true
-[sampling]
-graphs = "summed"
-orientations = "summed"
-lmb_multichanneling = false
-lmb_channels = "summed"
-[kinematics]
-e_cm = 1.0
-[kinematics.externals]
-type = "constant"
-[kinematics.externals.data]
-momenta = [[0.5,0.0,0.0,0.5],[0.5,0.0,0.0,-0.5],[0.5,0.3,0.0,0.4],"dependent"]
-helicities = [1,-1,1,-1]
-'"#,
-                "generate amp e- e+ > mu- mu+ [{0}] -p tree -i leptons",
-            ],
-        )?;
-        assert_eq!(cli.state.model.schema_version(), version);
-        let (_, value) = Inspect {
-            process: Some(ProcessRef::Unqualified("tree".to_string())),
-            integrand_name: Some("leptons".to_string()),
-            point: vec![],
-            momentum_space: true,
-            graph_id: Some(0),
-            ..Default::default()
-        }
-        .run(&mut cli.state)?;
-        clean_test(&root);
-        values.push(value);
-    }
-    let [expected, found] = values.as_slice() else {
-        panic!("two versions were evaluated")
+    let value = |version: u32, model: &Value| {
+        lepton_amplitude(
+            format!("fermion_order_version_{version}"),
+            model,
+            "e- e+ > mu- mu+ [{0}]",
+            [1, -1, 1, -1],
+            &[],
+        )
     };
+    let expected = value(1, &serde_json::to_value(&version_1)?)?;
     assert!(expected.norm_squared() > 1.0e-6, "{expected:e}");
-    assert!(
-        (*found - *expected).norm_squared() < 1.0e-24 * expected.norm_squared(),
-        "{found:e} and {expected:e}"
-    );
+    assert_same_amplitude(expected, value(2, &version_2)?);
+    Ok(())
+}
+
+/// A vertex with four fermions is the exchange of a massless scalar at the scale s = 1, where
+/// its propagator is i. The one-loop graph closes the line of the muon between two vertices, and
+/// its value at a point of the loop momentum is also calculated by hand.
+#[test]
+fn a_contact_vertex_gives_the_amplitude_of_a_scalar_exchange() -> Result<()> {
+    let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
+    let sm = Model::standard_model();
+    let ids = |model: &Model| ["e-", "mu-", "ta-"].map(|name| model.particle_id(name).unwrap());
+    let qed = sm.qed_sector(ids(&sm))?;
+    let mut leptons = serde_json::to_value(&qed.with_massless_particles(ids(&qed))?)?;
+    for coupling in ["-1𝑖*ee*ee", "1𝑖*ee"] {
+        let couplings = leptons["couplings"].as_array_mut().unwrap();
+        couplings.push(json!({
+            "name": format!("GC_{}", couplings.len() + 1000), "expression": coupling,
+            "orders": [["QED", 1]], "value": null
+        }));
+    }
+    let couplings = leptons["couplings"].as_array().unwrap();
+    let [.., contact, yukawa] = couplings.as_slice() else {
+        panic!("two couplings were added")
+    };
+    let [contact, yukawa] = [contact, yukawa].map(|coupling| coupling["name"].clone());
+    for (name, spins, structure) in [
+        ("YUKAWA", vec![2, 2, 1], "Identity(1,2)"),
+        ("CONTACT", vec![2, 2, 2, 2], "Identity(1,2)*Identity(3,4)"),
+    ] {
+        (leptons["lorentz_structures"].as_array_mut().unwrap())
+            .push(json!({"name": name, "spins": spins, "structure": structure}));
+    }
+    let rule = |particles: &[&str], structure: &str, coupling: &Value| {
+        json!({
+            "name": particles.concat(), "particles": particles, "color_structures": ["1"],
+            "lorentz_structures": [structure], "couplings": [[coupling]]
+        })
+    };
+
+    let mut exchange = leptons.clone();
+    for (name, pdg_code) in [("S1", 9000001), ("S2", 9000002)] {
+        (exchange["particles"].as_array_mut().unwrap()).push(json!({
+            "pdg_code": pdg_code, "name": name, "antiname": name, "spin": 1, "color": 1,
+            "mass": "ZERO", "width": "ZERO", "texname": name, "antitexname": name,
+            "charge": 0.0, "ghost_number": 0, "lepton_number": 0, "y_charge": 0
+        }));
+        (exchange["propagators"].as_array_mut().unwrap()).push(json!({
+            "name": format!("{name}_propagator"), "particle": name, "numerator": "1𝑖",
+            "denominator": "P(1)**2"
+        }));
+    }
+    exchange["vertex_rules"] = json!([
+        rule(&["e+", "e-", "S1"], "YUKAWA", &yukawa),
+        rule(&["mu+", "mu-", "S1"], "YUKAWA", &yukawa),
+        rule(&["mu+", "mu-", "S2"], "YUKAWA", &yukawa),
+        rule(&["ta+", "ta-", "S2"], "YUKAWA", &yukawa),
+    ]);
+    let mut contacts = leptons;
+    contacts["schema_version"] = json!(2);
+    contacts["vertex_rules"] = json!([
+        rule(&["e+", "e-", "mu+", "mu-"], "CONTACT", &contact),
+        rule(&["mu+", "mu-", "ta+", "ta-"], "CONTACT", &contact),
+    ]);
+    for rule in contacts["vertex_rules"].as_array_mut().unwrap() {
+        rule["grassmann_order"] = json!([0, 1, 2, 3]);
+    }
+
+    let values = |name: &str, process: &str, point: &[f64]| -> Result<_> {
+        let value = |what: &str, model: &Value| {
+            let name = format!("contact_{name}_{what}");
+            lepton_amplitude(name, model, process, [1, 1, 1, 1], point)
+        };
+        Ok((value("exchange", &exchange)?, value("contact", &contacts)?))
+    };
+    let (tree, contact) = values("tree", "e- e+ > mu- mu+ [{0}]", &[])?;
+    assert!(tree.norm_squared() > 1.0e-6, "{tree:e}");
+    assert_same_amplitude(tree, contact);
+
+    // The loop has one more contact, -i ee², and the closed line of the muon with the momenta k
+    // and k + q. The spinors of both lines give s = 1, so the tree is i ee². For the energy
+    // E = |k| of the muon and q = (1, 0, 0, 0), the integral over the energy of the loop is
+    // ∫ dk₀/2π tr(k̸ (k̸ + q̸)) / (k² (k + q)²) = -8i E / (4 E² - 1).
+    // The closed line has the sign -1, its propagators give i², and the momentum gives 1/(2π)³.
+    let point = [0.2, 0.3, 0.6];
+    let energy = 0.7;
+    let line = 8.0 * energy / (4.0 * energy * energy - 1.0) / (2.0 * PI).powi(3);
+    let expected = Complex::new(0.0, -tree.im * tree.im * line);
+    let (exchange, contact) = values("loop", "e- e+ > ta- ta+ [{1}]", &point)?;
+    assert_same_amplitude(expected, exchange);
+    assert_same_amplitude(expected, contact);
     Ok(())
 }
 

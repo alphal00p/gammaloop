@@ -358,15 +358,67 @@ The factor of a group contains the ratios of the numerators of its members to th
 master, which can contain couplings and their signs. The group keeps the numerator of its
 master.
 
-`VertexRule::has_graph_sign` is a separate question: whether the fermion sign of a graph
-with this rule is defined. It is for a rule without anticommuting legs, and for a rule
-with exactly one antiparticle and one particle. The counter without preparation uses it to
-choose its requests. For a version 2 model, the preparation of a graph refuses any other
-rule by its name before it computes the sign, which covers counting, generation without
-numerators and routing. A hand-written graph states its own overall factor, or has the
-factor 1, and is not refused for its fermion sign. The fermion sign in this factor is the one
-for the reference order of its rules. In a vertex numerator you supply yourself, multiply each
-coupling taken from a rule by that rule's `coupling_sign` once.
+The fermion sign of a graph also has one owner, `generation/fermion_sign.rs`, used by the
+preparation of a graph and by the counter without preparation. It is the parity of the
+permutation that takes the anticommuting fields of the vertices to the pairs that the
+propagators contract, a field before its conjugate, followed by the external legs. The fields
+of a vertex stand in the reference order, `VertexRule::reference_order`. The external legs
+stand in the order of the process; in a cross section the two legs of a beam stand together,
+the conjugate field first. A vertex with one antiparticle and one particle only continues a
+line. At every other vertex with anticommuting legs, a contact, each of these legs ends a
+line. For a rule with two legs of one kind, the printed sign of a graph depends on the order
+of `particles`, and only its product with the coupling and `coupling_sign` does not. A version
+2 model refuses a particle and an antiparticle that are not a field and its conjugate: only
+one of them anticommutes, only one has a ghost number, or they are different and both or none
+of them have a negative PDG code.
+
+`InternalFermionLoopSign` holds the closed lines and `ExternalFermionOrderingSign` the rest.
+A graph with a contact and at most two external anticommuting legs is the exception: there
+`ExternalFermionOrderingSign` holds only the exchange of two legs of different kinds that
+stand against the reference order. So without it the kernel for this order remains, as in a
+graph without contacts. Two legs of one kind have no order but that of the process, and their
+exchange stays in the `InternalFermionLoopSign` of such a graph.
+
+`VertexRule::has_graph_sign` says for one rule whether this sign is defined. In version 1,
+which states no order, the rule must have no anticommuting leg, or one antiparticle and one
+particle. In version 2 all its anticommuting legs must be different, and none may be a fermion
+that is its own antiparticle. The counter without preparation uses it to choose its requests.
+For a version 2 model, the preparation of a graph refuses rules without a sign and also, by
+the names of the rules or of the particle:
+- several vertices with an odd number of anticommuting legs, whose order would change the
+  sign. A cross section always has an even number of them;
+- a ghost that is its own antiparticle as an internal line or as a beam;
+- a contact in a graph with symmetrized external fermions. This is wider than necessary: the
+  request decides it, also where only bosons are exchanged;
+- a rule with more than two fermion legs if the request limits `fermion_loops`. Loops through
+  it are not counted, so such a graph passes every limit.
+The first refusal ends the preparation, so an error does not name every reason. This covers
+counting, generation without numerators and routing. `Request::explain` prepares no graph and
+reports none of them. A hand-written graph states its own overall factor, or has the factor 1,
+and is not refused for its fermion sign. The fermion sign in this factor is the one for the
+reference order of its rules. In a vertex numerator you supply yourself, multiply each coupling
+taken from a rule by that rule's `coupling_sign` once.
+
+A sign belongs to a frame of the graph, its order of beams, edges and vertices. Without equal
+legs at a vertex it is the same for exchanged beams and for every order of edges and vertices,
+so counting, generation, routing and grouping agree. The mirror image of a cross section has
+the conjugate rules, and its sign refers to their order of the legs. A member of a group
+therefore has the overall factor of the frame in which its numerator is compared, which can
+be that of its image.
+
+In the mirror image, a ghost of a beam or a cut is in general another particle, of opposite
+ghost number, so the image may belong to another request. In a version 2 model the image is
+used only if it is a graph of the same request; otherwise the graph stands for itself. For the
+whole request, the beams, the set of the final states and the set of the unresolved particles
+must stay the same if each ghost is replaced by the one of the image. If one of them changes,
+no image is used, even for a graph whose own image the request admits. No particle is
+unresolved if all perturbative orders are zero, and an excluded particle is never unresolved.
+For each graph, the image must not need a rule that the model does not have, or a rule or a
+particle that the request excludes. If the request admits the images, two cases can still end
+in an error: a ghost in the graph whose CP partner the model does not declare, and a vertex
+that needs another rule in the image, if several rules of the model have the legs and coupling
+orders for it, also if the request excludes them. A version 1 model always uses the image, so
+for such a request the same model can give another count in version 1.
 
 A model of either version refuses `Bar(...)` and `Hat(...)` in Lorentz structures, propagators
 and colour structures, unless it declares a function or form factor of that name. This is not

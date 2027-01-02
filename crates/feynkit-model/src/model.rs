@@ -854,7 +854,7 @@ impl Parameter {
 }
 
 /// The kinds of anticommuting legs, in the order in which the coefficient of a vertex rule is
-/// used. See [`VertexRule::coupling_sign`].
+/// used. See [`VertexRule::reference_order`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum AnticommutingLeg {
     Antiparticle,
@@ -876,21 +876,51 @@ pub struct VertexRule {
 }
 
 impl VertexRule {
-    /// The factor, 1 or -1, that belongs to every coupling of this rule.
+    /// The positions in [`Self::particles`], counted from 0, of the anticommuting legs in the one
+    /// order for which the coefficient of a rule is used.
     ///
-    /// The coefficient of a rule is used for one fixed order of its anticommuting legs: the
-    /// antiparticles first, then the self-conjugate legs, then the particles, and legs of one kind
-    /// in the order of [`Self::particles`]. The labels in [`Self::particles`] say what a leg is.
-    /// First the self-conjugate legs are set apart. Of the others, those with a negative PDG code
-    /// are antiparticles, and the rest are particles. For a fermion, the fixed order is ψ̄ψ. For
-    /// ghosts whose propagator is the contraction of the ghost with the antighost, as
+    /// The antiparticles come first, then the self-conjugate legs, then the particles, and legs of
+    /// one kind keep the order of [`Self::particles`]. The labels in [`Self::particles`] say what
+    /// a leg is. First the self-conjugate legs are set apart. Of the others, those with a negative
+    /// PDG code are antiparticles, and the rest are particles. For a fermion, this order is ψ̄ψ.
+    /// For ghosts whose propagator is the contraction of the ghost with the antighost, as
     /// `i/(p^2-M^2)` is for the quadratic term `c̄(p^2-M^2)c`, this order goes with the coefficient
     /// of the monomial "antighost, ghost", whichever of the two has the negative code.
     ///
-    /// A rule may state its coefficient for another order, [`Self::grassmann_order`]. These fields
-    /// anticommute, ψψ̄ = -ψ̄ψ, so this factor is the sign of the permutation between the two
-    /// orders. It is defined for every rule, and it is 1 for a rule that states no order, as in
-    /// every model file of version 1.
+    /// [`Self::coupling_sign`] takes the coefficient that the rule states to this order, and the
+    /// fermion sign of a graph permutes the legs of its vertices from it. For a rule with two legs
+    /// of one kind, that sign alone therefore depends on the order of [`Self::particles`], and
+    /// only its product with the coupling and [`Self::coupling_sign`] does not.
+    ///
+    /// ```
+    /// use feynkit_model::{Model, ModelError};
+    /// let sm = Model::standard_model();
+    /// let model = sm.qed_sector([sm.particle_id("e-")?])?;
+    /// let [rule] = model.vertex_rules() else { panic!("one rule: e+ e- a") };
+    /// assert_eq!(rule.reference_order(&model)?, [0, 1]);
+    /// # Ok::<(), ModelError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `model` must be the model of this rule. A rule knows its particles only by their numbers:
+    /// returns [`ModelError::NotFound`] if `model` has no particle with one of these numbers.
+    /// Another model is not noticed otherwise.
+    pub fn reference_order(&self, model: &Model) -> Result<Vec<usize>, ModelError> {
+        let mut legs = (self.anticommuting_legs(model)?.into_iter())
+            .map(|(position, leg)| (leg, position))
+            .collect::<Vec<_>>();
+        legs.sort_unstable();
+        Ok(legs.into_iter().map(|(_, position)| position).collect())
+    }
+
+    /// The factor, 1 or -1, that belongs to every coupling of this rule.
+    ///
+    /// The coefficient of a rule is used for the [reference order](Self::reference_order) of its
+    /// anticommuting legs, ψ̄ψ for a fermion. A rule may state its coefficient for another order,
+    /// [`Self::grassmann_order`]. These fields anticommute, ψψ̄ = -ψ̄ψ, so this factor is the sign
+    /// of the permutation between the two orders. It is defined for every rule, and it is 1 for a
+    /// rule that states no order, as in every model file of version 1.
     ///
     /// The generator puts the factor beside the coupling in the numerator of a vertex.
     /// [`Self::couplings`], the fermion sign of a graph, its overall factor and the weight of a
@@ -929,28 +959,31 @@ impl VertexRule {
         let Some(order) = &self.grassmann_order else {
             return Ok(1);
         };
-        let legs = self.anticommuting_legs(model)?;
+        let reference = self.reference_order(model)?;
         let stated = (order.iter())
-            .map(|position| (legs.get(position), position))
+            .map(|leg| reference.iter().position(|position| position == leg))
             .collect::<Vec<_>>();
         Ok(Permutation::sort(stated).sign().into())
     }
 
     /// Whether the fermion sign of a graph with this rule is defined.
     ///
-    /// That sign counts closed lines and orders open ones, so the rule must continue at most one
-    /// line of anticommuting fields and direct it: it has no anticommuting leg, or exactly one
-    /// antiparticle and one particle, neither of them self-conjugate. In a model of version 2 the
-    /// generator refuses a graph with any other rule. In a model of version 1 it does not refuse
-    /// a graph for this reason.
+    /// A rule of a model file of version 2 states the order of its anticommuting legs, so they
+    /// may be any different fields except a fermion that is its own antiparticle. Two equal legs
+    /// have two assignments to the edges of a graph with opposite signs, and which end of the
+    /// line of a self-conjugate fermion is the conjugate one is not decided by the rule. A rule of
+    /// version 1 does not state the order. It has a sign if it continues at most one line and
+    /// directs it: it has no anticommuting leg, or exactly one antiparticle and one particle,
+    /// neither of them self-conjugate.
     ///
-    /// The sign is computed along lines that run from an antiparticle leg to a particle leg. For
-    /// two self-conjugate legs, nothing here fixes the direction of the line and the matching form
-    /// of the spinor structure.
+    /// This is a statement about one rule. In a model of version 2 the generator refuses a graph
+    /// with a rule for which it is false, and also a graph with several vertices that have an odd
+    /// number of anticommuting legs. In a model of version 1 it does not refuse a graph for one of
+    /// these reasons.
     ///
     /// A graph that is written by hand is not refused for its fermion sign: it states its own
     /// overall factor, or has the factor 1. The fermion sign in this factor is the one for the
-    /// fixed order of every rule, see [`Self::coupling_sign`], and not for the order that a rule
+    /// [reference order](Self::reference_order) of every rule, and not for the order that a rule
     /// states. FeynKit puts [`Self::coupling_sign`] into each vertex that it builds. In a vertex
     /// numerator you supply yourself, multiply each coupling taken from a rule by that rule's
     /// [`Self::coupling_sign`] once.
@@ -971,6 +1004,17 @@ impl VertexRule {
     /// Another model is not noticed otherwise.
     pub fn has_graph_sign(&self, model: &Model) -> Result<bool, ModelError> {
         let legs = self.anticommuting_legs(model)?;
+        if model.schema_version() > 1 {
+            let mut different = BTreeSet::new();
+            for (position, leg) in legs {
+                let id = self.particles[position];
+                let own = leg == AnticommutingLeg::SelfConjugate;
+                if own && model.particle_by_id(id)?.is_fermion() || !different.insert(id) {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
         Ok(legs.is_empty()
             || legs.len() == 2
                 && legs.values().any(|leg| *leg == AnticommutingLeg::Particle)
@@ -1500,10 +1544,25 @@ impl Model {
         Ok(model)
     }
 
-    /// Check the orders of the anticommuting legs, which a file of version 2 has to state.
+    /// Check the orders of the anticommuting legs, which a file of version 2 has to state, and that
+    /// every pair of a particle and its antiparticle is a field and its conjugate.
     fn validate_grassmann_orders(&self) -> Result<(), ModelError> {
         if self.schema_version == FIRST_VERSION {
             return Ok(());
+        }
+        for particle in &self.particles {
+            let antiparticle = self.particle_by_id(particle.antiparticle)?;
+            if particle.is_anticommutating() != antiparticle.is_anticommutating()
+                || particle.is_ghost() != antiparticle.is_ghost()
+                || particle.pdg_code != antiparticle.pdg_code
+                    && particle.is_antiparticle() == antiparticle.is_antiparticle()
+            {
+                return Err(ModelValidationError::InvalidAntiparticle {
+                    particle: particle.name.clone(),
+                    antiparticle: antiparticle.name.clone(),
+                }
+                .into());
+            }
         }
         let mut missing = Vec::new();
         for rule in &self.vertex_rules {
