@@ -1404,9 +1404,20 @@ impl AmplitudeGraph {
             )?;
         }
 
-        let mut num = self
-            .graph
-            .numerator(component, &self.graph.empty_subgraph())?;
+        // Only these lines are integrated. The numerators of the dummy lines, and of the vertices that
+        // no other line touches, belong to no component: they come once, with the global numerator.
+        let lines = self.graph.no_dummy();
+        let component = &component.included().intersection(&lines);
+        let elsewhere = (self.graph.full_filter())
+            .subtract(component)
+            .subtract(&self.graph.full_crown(component));
+        let mut num = if config.include_global_numerator {
+            let dummies = self.graph.full_filter().subtract(&lines);
+            self.graph
+                .numerator(&component.union(&dummies), &elsewhere.intersection(&lines))?
+        } else {
+            self.graph.numerator(component, &elsewhere)?
+        };
         if config.include_global_numerator {
             num.state.expr = num
                 .state
@@ -1454,12 +1465,65 @@ impl AmplitudeGraph {
 
         // println!("Four-dimensional integrand: {}", four_dimensional_integrand);
 
-        let component_lmb = self.graph.lmb_of(component);
-        let mom_reps = self.graph.uv_wrapped_replacement(
+        // `K(k, ...)` is the momentum of the line with `lmb_id=k`. Below, `K` stands for the loop
+        // momenta of this component, in an order of its own.
+        let loop_edges = &self.graph.loop_momentum_basis.loop_edges;
+        let loop_momenta = loop_edges.iter().enumerate().map(|(k, line)| {
+            Replacement::new(
+                function!(GS.loop_mom, k, W_.x___).to_pattern(),
+                function!(GS.emr_mom, line.0, W_.x___).to_pattern(),
+            )
+        });
+        let integrand = four_dimensional_integrand
+            .expression()
+            .replace_multiple(loop_momenta.collect_vec());
+        if integrand.contains_symbol(GS.loop_mom) {
+            return Err(eyre!(
+                "Graph named: {}: a numerator contains a loop momentum `K` other than the {} of the graph, which are counted from 0.",
+                self.graph.name,
+                loop_edges.len()
+            ));
+        }
+        four_dimensional_integrand =
+            four_dimensional_integrand.with_produced_expression(integrand)?;
+
+        let externals = self.graph.dummy_stripped_external_flows_of(component);
+        let component_lmb = self.graph.lmb_impl(component, component, externals)?;
+        let mom_reps = self.graph.normal_emr_replacement(
             &self.graph.full_filter(),
             &component_lmb,
             &[W_.x___],
+            |_| true,
         );
+        // This sets the momentum of every other line to zero, which is right for a dummy line only.
+        let integrand = four_dimensional_integrand.expression();
+        let others = lines.subtract(component);
+        let foreign = self.graph.iter_edges_of(&others).find(|(_, line, _)| {
+            [GS.emr_mom, GS.emr_vec].iter().any(|&head| {
+                let q = function!(head, line.0, W_.x___).to_pattern();
+                integrand.pattern_match(&q, None, None).next().is_some()
+            })
+        });
+        if let Some((_, line, _)) = foreign {
+            return Err(eyre!(
+                "Graph named: {}: the numerator of one connected component contains the momentum of line {}, which belongs to another one. Move separable factors to their own components, or split the expression into separate graphs.",
+                self.graph.name,
+                line.0
+            ));
+        }
+        // A vertex without any line is in the numerator of every component.
+        if *component != lines
+            && !self
+                .graph
+                .numerator(&self.graph.empty_subgraph(), &self.graph.full_filter())?
+                .get_single_atom()?
+                .is_one()
+        {
+            return Err(eyre!(
+                "Graph named: {}: a vertex without any line has a numerator, which would count once for each connected component. Write it into the `num` of the graph.",
+                self.graph.name
+            ));
+        }
 
         // println!("Reps:");
         // for r in &mom_reps {
@@ -1497,11 +1561,7 @@ impl AmplitudeGraph {
             &self.graph,
             &self.graph.full_filter(),
             &self.graph.empty_subgraph::<SuBitGraph>(),
-            &[(
-                component.included().clone(),
-                component.included().clone(),
-                component_lmb,
-            )],
+            &[(component.clone(), component.clone(), component_lmb)],
             config.settings,
             false,
         )?;
@@ -1547,7 +1607,7 @@ impl AmplitudeGraph {
         };
         let empty = self.graph.empty_subgraph();
         PrivateIndexOwner::Integration {
-            current: component.included(),
+            current: component,
             given: &empty,
         }
         .own(&result)
