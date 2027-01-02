@@ -66,6 +66,10 @@ pub enum AmplitudeError {
         "covariant polarization sums on colored massless vector legs {0:?} keep unphysical states that cancel only against ghosts; give all but one of them a reference"
     )]
     CovariantColoredVectors(Vec<usize>),
+    #[error(
+        "external leg {index} is the ghost '{particle}': an amplitude with external ghosts is neither conjugated nor squared, because the square would lack the minus sign of a ghost pair in a sum over states and, in general, the exchange of ghost and antighost in the conjugate"
+    )]
+    ExternalGhost { index: usize, particle: String },
     #[error("invalid tensor expression: {0}")]
     Tensor(String),
     #[error("invalid squared-amplitude pairing: {0}")]
@@ -673,9 +677,20 @@ impl Amplitude {
     ///
     /// The adjoint of a deferred amplitude is itself deferred: it constructs no terms, and
     /// reading its terms reports any failure.
+    ///
+    /// An external ghost is refused, here and in [`Self::squared`]: the square would lack the minus
+    /// sign of a ghost pair in a sum over states and, in general, the exchange of ghost and
+    /// antighost in the conjugate.
     pub fn conjugate(&self) -> Result<Self, AmplitudeError> {
         let mut result = self.clone();
         for leg in &mut result.legs {
+            let particle = self.model().particle_by_id(leg.particle)?;
+            if particle.is_ghost() {
+                return Err(AmplitudeError::ExternalGhost {
+                    index: leg.index,
+                    particle: particle.name.to_string(),
+                });
+            }
             leg.slots = leg.slots.iter().map(|slot| slot.dual()).collect();
             leg.slots.sort();
         }
@@ -940,7 +955,9 @@ impl Amplitude {
             }
             leg.slots.sort();
             let particle = diagram.model().particle_by_id(leg.particle)?;
-            let expected = usize::from(particle.spin != 1) + usize::from(particle.color != 1);
+            // Like a scalar, a ghost with spin code -1 has no spin index.
+            let spinless = particle.is_scalar() || (particle.is_ghost() && particle.spin == -1);
+            let expected = usize::from(!spinless) + usize::from(particle.color != 1);
             if leg.slots.len() != expected || legs.insert(leg.index, leg).is_some() {
                 return Err(AmplitudeError::ExternalPorts(
                     diagram.name().unwrap_or("<unnamed>").to_owned(),

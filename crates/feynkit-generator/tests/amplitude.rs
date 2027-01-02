@@ -758,3 +758,122 @@ fn massless_and_massive_external_overrides_reach_vector_and_fermion_spin_sums() 
             .expand()
     );
 }
+
+/// A ghost leg has a color port but, like a scalar leg, no spin port, unless the ghost is a
+/// vector. The amplitude can be neither conjugated nor squared.
+#[test]
+fn external_ghosts_have_no_spin_port() {
+    let ghosts =
+        Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
+    // The same interactions with commuting scalars in place of the ghosts.
+    let mut definition = serde_json::to_value(&ghosts).unwrap();
+    for particle in definition["particles"].as_array_mut().unwrap() {
+        if particle["spin"] == json!(-1) {
+            particle["spin"] = json!(1);
+            particle["ghost_number"] = json!(0);
+        }
+    }
+    for structure in definition["lorentz_structures"].as_array_mut().unwrap() {
+        for spin in structure["spins"].as_array_mut().unwrap() {
+            if *spin == json!(-1) {
+                *spin = json!(1);
+            }
+        }
+    }
+    definition["covariant_cut_multiplets"] = json!({});
+    let scalars: Model = serde_json::from_value(definition).unwrap();
+
+    let run = Run::default().threads(1);
+    let amplitude = |model: &Model, incoming: &[&str], outgoing: [&str; 2], vertices: &[&str]| {
+        Process::new(incoming.to_vec(), outgoing)
+            .amplitude(Loops::total(0..=0))
+            .with_restrict(Restrict::new().only_vertices(vertices.to_vec()))
+            .generate(model.clone().into(), &run)
+            .unwrap()
+            .build(
+                &NumeratorOptions::default().with_naming(Naming::prefix("D")),
+                &run,
+            )
+            .unwrap()
+            .into_amplitude(AmplitudeOptions::default())
+            .unwrap()
+    };
+    // Relative to commuting scalars with the same leg assignment, the ordering sign changes from
+    // +1 to -1.
+    for (outgoing, sign) in [(["ghG", "ghG~"], 1), (["ghG~", "ghG"], -1)] {
+        let quarks = |model| amplitude(model, &["d", "d~"], outgoing, &["V_74", "V_35"]);
+        let ghost = quarks(&ghosts);
+        assert_eq!(ghost.diagrams().len(), 1);
+        for leg in &ghost.legs()[2..] {
+            assert_eq!(leg.slots.len(), 1, "a color port only");
+        }
+        let expression = ghost.expression().unwrap();
+        let scalar = quarks(&scalars).expression().unwrap();
+        assert!(
+            (expression.expression() - scalar.expression() * Atom::num(sign))
+                .expand()
+                .is_zero()
+        );
+        for refused in [ghost.conjugate().err(), ghost.squared().err()] {
+            let refused = refused.expect("a refusal").to_string();
+            let leg = format!("external leg 2 is the ghost '{}'", outgoing[0]);
+            assert!(refused.starts_with(&leg), "{refused}");
+        }
+    }
+
+    // A vector ghost (spin code -3) has a Lorentz port: the W bosons as ghosts, at the vertex
+    // with the photon.
+    let mut definition = serde_json::to_value(&ghosts).unwrap();
+    let vertices = definition["vertex_rules"].as_array_mut().unwrap();
+    vertices.retain(|vertex| vertex["name"] == "V_43");
+    for structure in definition["lorentz_structures"].as_array_mut().unwrap() {
+        if structure["name"] == "VVV1" {
+            structure["spins"] = json!([3, -3, -3]);
+        }
+    }
+    for particle in definition["particles"].as_array_mut().unwrap() {
+        if let Some(number) = [("W+", 1), ("W-", -1)]
+            .iter()
+            .find_map(|(name, number)| (particle["name"] == *name).then_some(*number))
+        {
+            particle["spin"] = json!(-3);
+            particle["ghost_number"] = json!(number);
+        }
+    }
+    definition["covariant_cut_multiplets"] = json!({});
+    let vectors: Model = serde_json::from_value(definition).unwrap();
+    let ghost = amplitude(&vectors, &["a"], ["W+", "W-"], &["V_43"]);
+    assert!(ghost.legs().iter().all(|leg| leg.slots.len() == 1));
+    let refused = ghost.conjugate().unwrap_err().to_string();
+    assert!(
+        refused.starts_with("external leg 1 is the ghost 'W+'"),
+        "{refused}"
+    );
+
+    // Without a ghost number, a leg with one of these spin codes needs a spin port.
+    for spin in [-1, i64::MIN] {
+        let mut definition = serde_json::to_value(Model::phi3()).unwrap();
+        for particle in definition["particles"].as_array_mut().unwrap() {
+            particle["spin"] = json!(spin);
+        }
+        for structure in definition["lorentz_structures"].as_array_mut().unwrap() {
+            for leg in structure["spins"].as_array_mut().unwrap() {
+                *leg = json!(spin);
+            }
+        }
+        let model: Model = serde_json::from_value(definition).unwrap();
+        let diagram = FeynmanDiagram::from_dot(
+            Arc::new(model),
+            r#"digraph {
+                ext [style=invis];
+                ext -> a [particle="phi"];
+                a -> ext [particle="phi"];
+                a -> ext [particle="phi"];
+            }"#,
+        );
+        assert!(matches!(
+            Amplitude::from_diagram(diagram.unwrap()),
+            Err(AmplitudeError::ExternalPorts(..))
+        ));
+    }
+}
