@@ -1190,6 +1190,21 @@ impl Integrated<'_> {
                     "Start scalar vacuum integral evaluation"
                 );
                 integrand_vakint.evaluate_integral(self.vakint, self.vakint_settings)?;
+                // A master is a function of ε: neither its pole nor its finite part can be
+                // read off its name.
+                let masters = integrand_vakint
+                    .0
+                    .iter()
+                    .flat_map(|term| Vakint::unexpanded_masters(term.numerator.as_view()))
+                    .map(|master| master.get_stripped_name().to_owned())
+                    .collect::<BTreeSet<_>>();
+                if !masters.is_empty() {
+                    return Err(eyre!(
+                        "the vacuum integrals keep {} unexpanded, so their poles and finite parts are unknown; \
+                         turn expand_masters on for the evaluation method that is used",
+                        masters.into_iter().collect::<Vec<_>>().join(", "),
+                    ));
+                }
                 debug_tags!(#uv, #integrated, #diagnostic_stage;
                     stage = 2u8, finished = true,
                     elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,

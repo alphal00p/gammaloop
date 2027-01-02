@@ -194,6 +194,22 @@ fn evaluate_1l_scalar_vacuum() -> Result<()> {
     let (matches, message) =
         expected_numerical.does_approx_match(&numerical_result, None, tolerance, 1.0);
     assert!(matches, "symbolic MATAD coefficients differ: {message}");
+
+    // A master that is left by name has no numerical value. AlphaLoop has no five terms in ε, so
+    // MATAD evaluates the integral.
+    cli.run_command("set global kv global.generation.uv.vakint.matad.expand_masters=false")?;
+    let Commands::Evaluate(evaluate) =
+        Commands::from_str("evaluate --numerical --n-epsilon-terms 5")?
+    else {
+        unreachable!();
+    };
+    let numerical = evaluate.run(
+        &mut cli.state,
+        &cli.cli_settings,
+        &cli.default_runtime_settings,
+    );
+    let error = format!("{:#}", numerical.unwrap_err());
+    assert!(error.contains("epsilon"), "{error}");
     clean_test(&cli.cli_settings.state.folder);
     Ok(())
 }

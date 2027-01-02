@@ -1520,16 +1520,13 @@ impl AmplitudeGraph {
         let evaluation = if !config.evaluate_numerically {
             analytical_evaluation
         } else {
-            let (numerical_evaluation, _error) = config
-                .vakint
-                .numerical_evaluation(
-                    &true_settings,
-                    analytical_evaluation.as_view(),
-                    &HashMap::default(),
-                    &complex_params_vakint,
-                    None,
-                )
-                .unwrap();
+            let (numerical_evaluation, _error) = config.vakint.numerical_evaluation(
+                &true_settings,
+                analytical_evaluation.as_view(),
+                &HashMap::default(),
+                &complex_params_vakint,
+                None,
+            )?;
 
             // println!("\nVakint numerical evaluation:\n{:#}", numerical_evaluation);
 

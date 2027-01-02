@@ -1209,7 +1209,9 @@ end_anchor = "                coefficient = Atom::from(integrand_vakint).replace
 # source, without a topology order; the phase ordering is unchanged.
 # No-impact attestation 2026-12-29: representation-dimension cooking is retired; index cooking
 # keeps its reversible settings and composite dimensions stay native. Phase ordering is unchanged.
-digest = "9e55af8088b46e36844d9c066ffc86f2a5d0288c"
+# Reviewed 2026-12-30 (pending owner confirmation): a result that keeps master integrals
+# by name is refused after the scalar evaluation; the phase ordering is unchanged.
+digest = "34db7e9979aac0a17993ac000d9043718bb8fc40"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -2435,7 +2437,10 @@ anchor = "pub struct Vakint {"
 # Reviewed 2026-12-31: the native tensor bridge keeps slice dimensions of source slots, so the
 # reducer refuses vectors in them and leaves metrics in them fixed; vakint-architecture documents
 # it. Other dimensions are still replaced by the integration dimension.
-digest = "a4312c965e5e9a0e38d4d9c877d75a71e4514bcb"
+# Reviewed 2026-12-30 (pending owner confirmation): Vakint::unexpanded_masters lists the
+# master integrals that a result keeps by name, and VakintTerm::evaluate_integral no longer
+# cuts their coefficients; topologies, backend dispatch and expanded results are unchanged.
+digest = "711184e1a1a53b1d02a01495d9d2859446cd0a54"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"

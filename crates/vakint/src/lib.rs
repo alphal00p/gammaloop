@@ -2589,12 +2589,18 @@ impl VakintTerm {
                 })
                 .collect::<Vec<_>>(),
         ) / normalization_power;
-        self.numerator = projection::ScalarTerms::epsilon_series(
-            restored.as_view(),
-            settings,
-            symbolica::poly::series::SeriesDepth::absolute(target_order),
-        )?
-        .to_atom();
+        self.numerator = if Vakint::unexpanded_masters(restored.as_view()).is_empty() {
+            projection::ScalarTerms::epsilon_series(
+                restored.as_view(),
+                settings,
+                symbolica::poly::series::SeriesDepth::absolute(target_order),
+            )?
+            .to_atom()
+        } else {
+            // A master that is left by name can have poles of its own, so orders of its
+            // coefficient above the target order can still count.
+            restored
+        };
         // Coefficients are restored after the backend's notation conversion,
         // so apply the requested output notation to those coefficients too.
         if !settings.use_dot_product_notation {
@@ -6747,6 +6753,30 @@ Evaluated (n_loops=1, mu_r=1) :
         vakint_expr.evaluate_integral(self, settings)?;
         Ok(vakint_expr.into())
     }
+
+    /// The master integrals and normalized Gamma functions of MATAD and FMFT that
+    /// `result` contains by name, in alphabetical order.
+    ///
+    /// These backends leave them there if `expand_masters` is off. Each one is a
+    /// function of ε, so the powers of ε that `result` shows need not be those of the
+    /// integral, and its poles cannot be read off. The names are reserved: a variable
+    /// called `Gam` is listed too.
+    pub fn unexpanded_masters(result: AtomView) -> Vec<Symbol> {
+        let symbols = result.get_all_symbols(true);
+        let mut masters = matad::MASTERS_EXPANSION
+            .keys()
+            .chain(fmft_numerics::MASTERS_EXPANSION.keys())
+            // The other keys are patterns for Gamma functions.
+            .filter_map(|key| match key.as_view() {
+                AtomView::Var(master) => Some(master.get_symbol()),
+                _ => None,
+            })
+            .chain([vk_symbol!("Gam"), vk_symbol!("iGam")])
+            .filter(|master| symbols.contains(master))
+            .collect::<Vec<_>>();
+        masters.sort_unstable_by(|a, b| a.get_name().cmp(b.get_name()));
+        masters
+    }
 }
 
 #[cfg(test)]
@@ -7162,6 +7192,49 @@ mod tests {
                 term.evaluate_integral(&vakint, &settings),
                 Err(VakintError::InvalidNumerator(message)) if message == "epsilon order overflow"
             ));
+        }
+    }
+
+    // The two-loop sunrise has the pole 1/ε^2, so ε times it is of the order 1/ε and not ε.
+    #[test]
+    fn unexpanded_masters_are_listed_and_keep_their_coefficient() {
+        let vakint = Vakint::new().unwrap();
+        let matad = EvaluationOrder::matad_only(Some(MATADOptions {
+            expand_masters: false,
+            ..MATADOptions::default()
+        }));
+        let fmft = EvaluationOrder::fmft_only(Some(FMFTOptions {
+            expand_masters: false,
+            ..FMFTOptions::default()
+        }));
+        for (integral, evaluation_order, master) in [
+            ("topo(I2L(muvsq,1,1,1))", matad, "miT111"),
+            ("topo(I4L_H(muvsq,1,1,1,1,1,1,1,1,1))", fmft, "PR12"),
+        ] {
+            let settings = VakintSettings {
+                number_of_terms_in_epsilon_expansion: 3,
+                evaluation_order,
+                ..VakintSettings::default()
+            };
+            let evaluate = |numerator: &str| {
+                let mut term = VakintTerm {
+                    integral: vk_parse!(integral).unwrap(),
+                    numerator: vk_parse!(numerator).unwrap(),
+                    vectors: vec![],
+                };
+                term.evaluate_integral(&vakint, &settings).unwrap();
+                term.numerator
+            };
+            let plain = evaluate("1");
+            let masters = Vakint::unexpanded_masters(plain.as_view());
+            assert!(
+                masters
+                    .iter()
+                    .any(|name| name.get_stripped_name() == master),
+                "{plain}"
+            );
+            let difference = evaluate("ε") - vk_parse!("ε").unwrap() * &plain;
+            assert!(difference.expand().is_zero(), "{difference}");
         }
     }
 
