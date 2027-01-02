@@ -263,7 +263,11 @@ impl<T: AsRef<str>> From<T> for UFOSymbol {
 
 /// GammaLoop operations over the canonical FeynKit model.
 pub trait ModelGammaLoopExt {
+    /// Apply a card and compute everything that depends on it. A card that contradicts a computed
+    /// parameter is refused, and the model stays as it was.
     fn apply_param_card(&mut self, card: &InputParamCard<F<f64>>) -> Result<(), Report>;
+    /// Whether the model computes this parameter from its expression, so that a card cannot set it.
+    fn computes(&self, parameter: &str) -> bool;
     fn recompute_dependents(&mut self) -> Result<(), Report>;
     fn simplify(&mut self, card: &mut InputParamCard<F<f64>>) -> Result<(), Report>;
     fn default_param_card(&self) -> InputParamCard<F<f64>>;
@@ -297,8 +301,30 @@ pub trait ModelGammaLoopExt {
 
 impl ModelGammaLoopExt for Model {
     fn apply_param_card(&mut self, card: &InputParamCard<F<f64>>) -> Result<(), Report> {
-        self.apply_parameter_card(&card.into())?;
-        self.recompute_dependents()
+        let card = feynkit_model::ParameterCard::from(card);
+        let mut updated = self.clone();
+        updated.apply_parameter_card(&card)?;
+        updated.recompute_dependents()?;
+        for (name, stated) in card.iter().filter(|(name, _)| updated.computes(name)) {
+            let computed = updated.get_parameter(name).value.expect("just computed");
+            // A card may round to six digits. For a computed zero the limit is zero, so only a zero
+            // agrees: a parameter can be tiny in its units.
+            let distance = (stated.re - computed.re).hypot(stated.im - computed.im);
+            let limit = 1.0e-5 * computed.re.hypot(computed.im);
+            if !distance.is_finite() || distance > limit {
+                return Err(eyre!(
+                    "The card gives parameter '{name}' the value {stated}, but the model computes {computed} for it. Change the parameters it depends on, or remove this entry from the card"
+                ));
+            }
+        }
+        *self = updated;
+        Ok(())
+    }
+
+    fn computes(&self, parameter: &str) -> bool {
+        self.get_parameter_opt(parameter).is_some_and(|parameter| {
+            parameter.nature == ParameterNature::Internal && parameter.expression.is_some()
+        })
     }
 
     fn recompute_dependents(&mut self) -> Result<(), Report> {
@@ -1104,6 +1130,85 @@ mod tests {
             let mut model = Model::from_json(&split).unwrap();
             assert!(model.recompute_dependents().is_err(), "{dimension}");
         }
+    }
+
+    #[test]
+    fn cards_cannot_contradict_computed_parameters() {
+        let json = include_str!("../../../feynkit-model/tests/fixtures/sm.json");
+        let mut definition: serde_json::Value = serde_json::from_str(json).unwrap();
+        for parameter in definition["parameters"].as_array_mut().unwrap() {
+            if parameter["name"] == "Gf" {
+                parameter["expression"] = serde_json::json!("1/100000");
+            }
+        }
+        let model = Model::from_json(&definition.to_string()).unwrap();
+        let before = model.to_json().unwrap();
+        let apply = |entries: &[(&str, f64, f64)]| {
+            let mut card = InputParamCard::new();
+            for (name, re, im) in entries {
+                card.insert(UFOSymbol::from(name), Complex::new(F(*re), F(*im)));
+            }
+            let mut updated = model.clone();
+            let result = updated.apply_param_card(&card);
+            (updated, result)
+        };
+        let wolfenstein = [
+            ("AWS", 2.0, 0.0),
+            ("lamWS", 0.5, 0.0),
+            ("rhoWS", 0.25, 0.0),
+            ("etaWS", 0.5, 0.0),
+        ];
+        let with = |last| [wolfenstein.as_slice(), &[last]].concat();
+
+        // The value that the model computes, also in six digits and when it is zero. `CKM3x3`
+        // and `ZERO` have no expression and `Gf` is external: the card's value is their value.
+        let rounded = ("G", 1.21772, 0.0);
+        for entries in [
+            vec![rounded],
+            vec![("aEW", 0.007546771, 0.0)],
+            vec![("aEWM1", 128.0, 0.0), ("aEW", 0.0078125, 0.0)],
+            vec![("CKM1x2", 0.0, 0.0)],
+            with(("CKM1x3", 0.0625, -0.125)),
+            vec![("CKM3x3", 0.9, 0.0)],
+            vec![("ZERO", 0.0, 0.0)],
+            vec![("Gf", 0.0625, 0.0)],
+        ] {
+            let (updated, result) = apply(&entries);
+            result.unwrap();
+            let (name, re, im) = *entries.last().unwrap();
+            let value = updated.parameter(name).unwrap().value.unwrap();
+            assert!(
+                (value.re - re).hypot(value.im - im) <= 1.0e-5 * re.hypot(im),
+                "{name}"
+            );
+        }
+        let [given, none] =
+            [&[rounded][..], &[]].map(|entries| apply(entries).0.to_json().unwrap());
+        assert_eq!(given, none, "the model keeps its own value");
+
+        for entries in [
+            vec![("G", 1.2178, 0.0)],
+            vec![("aEW", 0.0, 0.0)],
+            vec![("aEW", f64::NAN, 0.0)],
+            vec![("aEWM1", 128.0, 0.0), ("aEW", 0.007546771, 0.0)],
+            vec![("CKM1x2", 1.0e-19, 0.0)],
+            with(("CKM1x3", 0.0625, 0.125)),
+        ] {
+            let (updated, result) = apply(&entries);
+            let (name, ..) = entries.last().unwrap();
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains(&format!("'{name}'")), "{error}");
+            assert_eq!(updated.to_json().unwrap(), before, "{entries:?}");
+        }
+        let (_, result) = apply(&[("aEWM1", 128.0, 0.0), ("aEW", 0.25, 0.0)]);
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("0.25") && error.contains("0.0078125"),
+            "{error}"
+        );
+
+        let computed = ["aEW", "CKM3x3", "ZERO", "Gf"].map(|name| model.computes(name));
+        assert_eq!(computed, [true, false, false, false]);
     }
 
     #[test]

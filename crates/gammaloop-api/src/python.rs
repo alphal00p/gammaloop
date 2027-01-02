@@ -4176,7 +4176,7 @@ impl GammaLoopAPI {
         .load()
         .map_err(|e| {
             exceptions::PyException::new_err(format!(
-                "Could not load or create GammaLoop state: {}",
+                "Could not load or create GammaLoop state: {:#}",
                 e
             ))
         })?;

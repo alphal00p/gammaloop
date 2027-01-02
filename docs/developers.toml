@@ -157,7 +157,7 @@ anchor = "fn load_selected_at_revision("
 # amplitude threshold overlap groups no longer persist evaluators of their multichannel weights;
 # version 34 keeps version 32's `integrand/format.toml` LU threshold helper layout tag, and
 # architecture-current documents rejecting states through version 33. Load order is unchanged.
-digest = "366caaf912597a436051cfb369db4e6adf76fd0f"
+digest = "744595beeab4ea0aa0d440e844e0ccc5232c2edf"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -578,7 +578,7 @@ anchor = "struct GammaLoopAPI {"
 # Reviewed 2026-12-16: add_sample and prepare_sample use the native events of the evaluation; signatures are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renders dotted Python names through RenderOptions::file().hide_namespace; the Python bindings are otherwise unchanged.
 # Reviewed 2026-12-28: docstring section order only (moved Examples sections before Parameters); Python bindings and runtime behavior are unchanged.
-digest = "db2f720a67b4444cd948cc0294f121469f41a82a"
+digest = "2a905c9ca7f98bf943e415097bb4ec101ffbc291"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/evaluate_samples.rs"
