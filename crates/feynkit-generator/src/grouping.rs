@@ -250,11 +250,6 @@ fn ufo_momentum_symbol() -> Symbol {
     *SymbolicaInitLazy::new(&SYMBOL)
 }
 
-fn ufo_idx_symbol() -> Symbol {
-    static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| symbol!("UFO::idx"));
-    *SymbolicaInitLazy::new(&SYMBOL)
-}
-
 fn propagator_args_wildcard() -> Symbol {
     static SYMBOL: LazyLock<Symbol> =
         LazyLock::new(|| symbol!("feynkit_generator::propagator_args___"));
@@ -508,35 +503,19 @@ impl PropagatorClass {
         let Some((propagator, _)) = model.particle_propagator(data)? else {
             return Ok(pole);
         };
-        let denominator = &model.propagator_by_id(propagator)?.denominator;
-        let momentum = Atom::var(ufo_momentum_symbol());
-        let difference = denominator
-            .replace(function!(
-                ufo_momentum_symbol(),
-                function!(ufo_idx_symbol(), 1, 1)
-            ))
-            .with(momentum.clone())
-            - (momentum.pow(2) - data.symbolic_mass(model).pow(2));
-        Ok(
-            if difference
-                .expand()
-                .replace(Atom::var(ufo_zero_symbol()))
-                .with(Atom::Zero)
-                .expand()
-                .is_zero()
-            {
-                pole
-            } else {
-                // A denominator that is odd somewhere in its momentum, such as an eikonal or a
-                // linear term, is a different propagator for the opposite momentum.
-                let args = propagator_args_wildcard();
-                let reversed = denominator
-                    .replace(function!(ufo_momentum_symbol(), args))
-                    .with(-function!(ufo_momentum_symbol(), args));
-                let even = (denominator - &reversed).expand().is_zero();
-                Self::Denominator(denominator.to_canonical_string(), even)
-            },
-        )
+        let propagator = model.propagator_by_id(propagator)?;
+        if propagator.has_squared_mass(&data.symbolic_mass(model).pow(2)) {
+            return Ok(pole);
+        }
+        // A denominator that is odd somewhere in its momentum, such as an eikonal or a
+        // linear term, is a different propagator for the opposite momentum.
+        let denominator = &propagator.denominator;
+        let args = propagator_args_wildcard();
+        let reversed = denominator
+            .replace(function!(ufo_momentum_symbol(), args))
+            .with(-function!(ufo_momentum_symbol(), args));
+        let even = (denominator - &reversed).expand().is_zero();
+        Ok(Self::Denominator(denominator.to_canonical_string(), even))
     }
 
     /// Whether a denominator of this class is invariant under reversing its momentum.
@@ -11366,6 +11345,64 @@ mod tests {
             assert_eq!(grouped.groups.len(), 1);
             assert_eq!(grouped.groups[0].members.len(), 2);
             assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
+        }
+    }
+
+    #[test]
+    fn every_spelling_of_the_standard_denominator_is_the_mass_class() {
+        for momentum in ["P", "P(1)", "P(idx(1,1))"] {
+            let phi = |mass: &str| {
+                let model = model_with_propagators(&format!(
+                    r#"{{"name":"phi_prop","particle":"phi","numerator":"1","denominator":"{momentum}^2-{mass}^2"}}"#
+                ));
+                let id = particle(&model, 25);
+                let mass = model.particle_by_id(id).unwrap().mass;
+                (PropagatorClass::of(&model, id).unwrap(), mass)
+            };
+            let (class, mass) = phi("M");
+            assert_eq!(class, PropagatorClass::Pole(Some(mass)), "{momentum}");
+            let (other, _) = phi("N");
+            assert!(
+                matches!(other, PropagatorClass::Denominator(..)),
+                "{momentum}"
+            );
+        }
+    }
+
+    /// Two squared masses of equal value are two masses: one of them can change alone.
+    #[test]
+    fn lines_with_different_squared_masses_of_equal_value_are_not_grouped() {
+        let mut definition: serde_json::Value = serde_json::from_str(GROUPING_MODEL).unwrap();
+        definition["schema_version"] = json!(2);
+        let parameters = definition["parameters"].as_array_mut().unwrap();
+        parameters.extend(["m2", "n2"].map(|name| {
+            json!({
+                "name": name, "lhablock": null, "lhacode": null, "nature": "external",
+                "parameter_type": "real", "value": [4.0, 0.0], "expression": null
+            })
+        }));
+        for (index, squared) in [(0, "m2"), (1, "m2"), (2, "n2")] {
+            let particle = &mut definition["particles"][index];
+            particle["mass"] = json!("ZERO");
+            particle["mass_squared"] = json!(squared);
+        }
+        let model = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+        let class = |pdg| PropagatorClass::of(&model, particle(&model, pdg)).unwrap();
+        assert_eq!(class(25), class(35));
+        assert_ne!(class(25), class(45));
+        for (lines, groups) in [([25, 35], 1), ([25, 45], 2)] {
+            let diagrams = lines.map(|pdg| diagram(&model, &format!("line_{pdg}"), "1", pdg, 21));
+            let grouped = group_diagrams(
+                diagrams.map(DiagramPair::Shared).into(),
+                &model,
+                &Grouping::UpToScalar(GraphGroupingOptions::default()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.groups.len(), groups, "{lines:?}");
         }
     }
 

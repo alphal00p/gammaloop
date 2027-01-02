@@ -564,6 +564,9 @@ impl Amplitude {
                 self.name
             ));
         }
+        // Every generation reads the masses of the external lines, for the default momenta.
+        let first = &self.graphs[0].graph;
+        first.validate_squared_masses(model, &first.param_builder, HedgePair::is_unpaired)?;
         let integrand_name = self.name.clone();
         generation_progress::begin_phase(
             GenerationProgressPhase::GraphGeneration,
@@ -1350,6 +1353,10 @@ impl AmplitudeGraph {
                     .run_time_settings
                     .general
                     .inverse_temperature)));
+                if config.evaluate_numerically {
+                    self.graph
+                        .validate_squared_masses(config.model, &param_builder, |_| true)?;
+                }
 
                 // println!("\nParamBuilder parameters:\n{}", param_builder);
 
@@ -2015,10 +2022,12 @@ impl AmplitudeGraph {
                 _ => unreachable!("the external filter must contain only unpaired edges"),
             }
         }
-        let masses = settings
-            .threshold_subtraction
-            .check_esurface_at_generation
-            .then(|| self.graph.get_real_mass_vector(model));
+        let check_esurfaces = settings.threshold_subtraction.check_esurface_at_generation;
+        if check_esurfaces {
+            self.graph
+                .validate_squared_masses(model, &self.graph.param_builder, |_| true)?;
+        }
+        let masses = check_esurfaces.then(|| self.graph.get_real_mass_vector(model));
         // The complete CFF is retained for 3D UV construction; threshold activity
         // follows the requested orientation selection independently.
         let selected_esurface_ids = global_cff

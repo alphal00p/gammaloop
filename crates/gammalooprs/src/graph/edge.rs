@@ -232,6 +232,19 @@ impl EdgeMass {
         }
         .map(|a| a.map_ref(|a| F::from_ff64(*a)))
     }
+
+    /// A copy whose values leave the stored graph unchanged.
+    ///
+    /// Clones of an expression share its evaluator, and the work space of an evaluator is
+    /// saved with the graph.
+    pub(crate) fn detached(&self) -> Self {
+        match self {
+            EdgeMass::Evaluator(shared) => {
+                EdgeMass::Evaluator(Arc::new(Mutex::new(shared.lock().unwrap().clone())))
+            }
+            other => other.clone(),
+        }
+    }
 }
 
 impl UVE for Edge {

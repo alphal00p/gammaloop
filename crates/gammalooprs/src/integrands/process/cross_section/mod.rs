@@ -2848,25 +2848,7 @@ impl GraphTerm for CrossSectionGraphTerm {
             }
         }
 
-        self.graph
-            .param_builder
-            .m_uv_value(Complex::new_re(F(settings.general.m_uv)));
-        self.graph
-            .param_builder
-            .renormalization_localization_scale_value(Complex::new_re(F(settings
-                .general
-                .renormalization_localization_scale)));
-        self.graph
-            .param_builder
-            .mu_r_sq_value(Complex::new_re(F(settings.general.mu_r_sq())));
-        self.graph
-            .param_builder
-            .inverse_temperature_value(Complex::new_re(F(settings.general.inverse_temperature)));
-        self.graph
-            .param_builder
-            .numerator_sampling_scale_value(Complex::new_re(F(settings
-                .general
-                .numerator_sampling_scale)));
+        self.graph.param_builder.scale_values(&settings.general);
         self.graph.param_builder.update_model_values(model)?;
         self.graph
             .validate_medium_parameters(model, settings.general.inverse_temperature)?;

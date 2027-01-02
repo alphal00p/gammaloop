@@ -30,6 +30,7 @@ mod half_edge_index;
 mod parameter_print;
 pub(crate) mod quantum_number;
 mod quantum_number_token;
+mod squared_mass;
 mod tex_label;
 
 use format::{FIRST_VERSION, Written};
@@ -95,6 +96,28 @@ fn is_even_in_momentum(denominator: &Atom) -> bool {
     (reversed - denominator).expand().is_zero()
 }
 
+/// The denominator `P^2 - squared_mass`.
+fn standard_denominator(squared_mass: &Atom) -> Atom {
+    function!(symbol!("UFO::P"), 1).pow(2) - squared_mass
+}
+
+/// Whether two denominators are equal, with the momentum written as `P`, `P(1)` or `P(idx(1, 1))`
+/// and the parameter `ZERO` as zero.
+fn same_denominator(left: &Atom, right: &Atom) -> bool {
+    let momentum = symbol!("UFO::P");
+    let line = function!(momentum, 1);
+    let indexed = function!(momentum, function!(symbol!("UFO::idx"), 1, 1));
+    let literal = |from: Atom, to: &Atom| Replacement::new(Pattern::Literal(from), to.clone());
+    (left - right)
+        .replace_multiple(&[
+            literal(Atom::var(momentum), &line),
+            literal(indexed, &line),
+            literal(Atom::var(symbol!("UFO::ZERO")), &Atom::Zero),
+        ])
+        .expand()
+        .is_zero()
+}
+
 /// The UFO convention stores twice the spin plus one (scalar = 1, spinor = 2,
 /// vector = 3, and tensor = 5).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -137,6 +160,13 @@ pub(crate) struct ParticleDefinition {
     pub goldstone: bool,
     #[serde(default)]
     pub propagator: Option<String>,
+    /// The parameter `X` of the denominator `P^2 - X`. See [`squared_mass`].
+    #[serde(
+        default,
+        deserialize_with = "format::key_of_version_2",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mass_squared: Option<Option<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -466,6 +496,12 @@ impl Particle {
         Self::symbolic_parameter(model, self.width)
     }
 
+    /// The denominator `P^2 - m^2` with the declared mass of this particle, which a line has
+    /// when its energy is reconstructed from the mass. See [`Propagator::has_squared_mass`].
+    pub fn standard_denominator(&self, model: &Model) -> Atom {
+        standard_denominator(&self.symbolic_mass(model).pow(2))
+    }
+
     /// The parameter's symbol, with the zero parameter represented as zero.
     fn symbolic_parameter(model: &Model, id: ParameterId) -> Atom {
         let parameter = model
@@ -624,6 +660,29 @@ pub struct Propagator {
     pub particle: ParticleId,
     pub numerator: Atom,
     pub denominator: Atom,
+}
+
+impl Propagator {
+    /// Whether the denominator is `P^2 - squared_mass`. All spellings of the momentum are the
+    /// same: `P`, `P(1)` and `P(idx(1, 1))`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// use symbolica::atom::AtomCore;
+    /// let model = Model::standard_model();
+    /// let z = model.particle("Z").expect("a Z boson");
+    /// let photon = model.particle("a").expect("a photon");
+    /// let (line, _) = model.particle_propagator(z).unwrap().expect("a propagator");
+    /// let line = model.propagator_by_id(line).unwrap();
+    /// assert!(line.has_squared_mass(&z.symbolic_mass(&model).pow(2)));
+    /// assert!(!line.has_squared_mass(&photon.symbolic_mass(&model).pow(2)));
+    /// ```
+    #[must_use]
+    pub fn has_squared_mass(&self, squared_mass: &Atom) -> bool {
+        same_denominator(&self.denominator, &standard_denominator(squared_mass))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1122,7 +1181,8 @@ impl Model {
         Self::with_parameter_display_transaction(|| Self::build(definition))
     }
 
-    fn build(definition: ModelDefinition) -> Result<Self, ModelError> {
+    fn build(mut definition: ModelDefinition) -> Result<Self, ModelError> {
+        let squared_masses = squared_mass::define_masses(&mut definition)?;
         let indexes = ModelIndexes::build(&definition)?;
         // Declare every parameter before parsing any expression: a parameter
         // can reference a later entry, and Symbolica fixes printers at creation.
@@ -1154,6 +1214,16 @@ impl Model {
                 }
             })?;
         }
+        // The masses made from `mass_squared` are not in the definition, so it cannot use them.
+        let undefined = squared_mass::symbols(&squared_masses);
+        let parse_expression = |kind, name: &str, field: &'static str, source: &str| {
+            let expression = parse_expression(kind, name, field, source)?;
+            let used = (undefined.iter()).find(|(_, mass)| expression.contains_symbol(**mass));
+            match used {
+                Some((squared, _)) => Err(squared_mass::undefined(kind, name, squared)),
+                None => Ok(expression),
+            }
+        };
         // Match the UFO importer's standard helper lowering for scalar data.
         // Explicit model functions and customized symbol definitions keep their
         // own semantics; tensor/form-factor expressions are outside this boundary.
@@ -1270,10 +1340,20 @@ impl Model {
             {
                 parameter.expression = Some(Atom::Zero);
             }
-            if parameter.is_zero() {
+            // The value of a mass from `mass_squared` is the root of the value that the file states
+            // for its square, which can contradict the proof.
+            let is_made = || {
+                (squared_masses.values())
+                    .any(|squared| squared_mass::root(squared) == parameter.name)
+            };
+            if parameter.is_zero() || (zero_parameters.contains(&parameter.name) && is_made()) {
                 parameter.value = Some(ComplexValue::new(0.0, 0.0));
             }
         }
+        // For the check of the numerators.
+        let zero_replacements = (zero_parameters.iter())
+            .map(|name| zero_replacement(name))
+            .collect::<Vec<_>>();
         let zero_mass_replacements = definition
             .particles
             .iter()
@@ -1334,7 +1414,7 @@ impl Model {
             .propagators
             .iter()
             .map(|propagator| {
-                Ok(Propagator {
+                let mut parsed = Propagator {
                     name: propagator.name.clone(),
                     particle: indexes.particles[&propagator.particle],
                     numerator: parse_expression(
@@ -1342,16 +1422,29 @@ impl Model {
                         &propagator.name,
                         "numerator",
                         &propagator.numerator,
-                    )?
-                    .replace_multiple(&zero_mass_replacements),
+                    )?,
                     denominator: parse_expression(
                         EntityKind::Propagator,
                         &propagator.name,
                         "denominator",
                         &propagator.denominator,
-                    )?
-                    .replace_multiple(&zero_mass_replacements),
-                })
+                    )?,
+                };
+                if let Some(squared) = squared_masses.get(&propagator.particle) {
+                    squared_mass::write_with_mass(&mut parsed, &propagator.particle, squared)?;
+                }
+                let numerator = parsed.numerator.replace_multiple(&zero_replacements);
+                if !numerator.is_finite() {
+                    return Err(ModelValidationError::SingularPropagator {
+                        propagator: parsed.name,
+                        particle: propagator.particle.clone(),
+                        numerator: numerator.to_string(),
+                    }
+                    .into());
+                }
+                parsed.numerator = parsed.numerator.replace_multiple(&zero_mass_replacements);
+                parsed.denominator = parsed.denominator.replace_multiple(&zero_mass_replacements);
+                Ok(parsed)
             })
             .collect::<Result<Vec<_>, ModelError>>()?;
         let lorentz_structures = definition
@@ -1658,7 +1751,8 @@ impl Model {
                 return Err(invalid("must contain one massive vector, its Goldstone, ghost and antighost with the same symbolic pole mass, charge and color").into());
             }
             for particle in &particles {
-                if denominator(particle)? != pole {
+                let other = denominator(particle)?;
+                if other != pole && !same_denominator(other, pole) {
                     return Err(invalid("members must have the same propagator denominator").into());
                 }
             }
@@ -1732,11 +1826,20 @@ impl Model {
     /// `raw_ufo_error`, which the Python package `ufo_model_loader` may add, are accepted and
     /// not kept.
     ///
-    /// Version 2 has one more key, `grassmann_order` of a vertex rule: the order of the
-    /// anticommuting legs for which the rule states its coefficient. See
-    /// [`VertexRule::grassmann_order`] and [`VertexRule::coupling_sign`]. It is
-    /// compulsory for every rule with two or more anticommuting legs, because a missing order
-    /// would be a silent sign. A file of version 1 cannot have it.
+    /// Version 2 has two more keys, which a file of version 1 cannot have.
+    ///
+    /// `grassmann_order` of a vertex rule is the order of the anticommuting legs for which the
+    /// rule states its coefficient. See [`VertexRule::grassmann_order`] and
+    /// [`VertexRule::coupling_sign`]. It is compulsory for every rule with two or more
+    /// anticommuting legs, because a missing order would be a silent sign.
+    ///
+    /// `mass_squared` of a particle that is not a fermion is the parameter `X`, declared real, of
+    /// the denominator `P^2 - X`, stated with `"mass": "ZERO"`. The model gets the internal
+    /// parameter `sqrt_X = X^(1/2)`, declared real, which is the mass of all particles with this
+    /// `X`, and their propagators contain `sqrt_X^2` in place of `X`. [`Self::to_json`] writes the
+    /// model in this form, with `sqrt_X` after the other parameters and without the key. A file
+    /// with the key cannot use the name `sqrt_X` itself. If `X` is exactly zero, the particle is
+    /// massless and its mass is `ZERO`, see [`Self::with_massless_particles`].
     ///
     /// ```
     /// use feynkit_model::{Model, ModelError};
@@ -1759,8 +1862,11 @@ impl Model {
     /// [`ModelError::Json`] for text that is not JSON, for a value of another type, for a
     /// missing, unknown or repeated key on the model object or on one of its entries, and for a
     /// key of version 2 in a file of version 1. Returns [`ModelError::Validation`] for a missing
-    /// or wrong `grassmann_order`. Other errors report inconsistent definitions and expressions
-    /// that cannot be parsed.
+    /// or wrong `grassmann_order`, for a parameter, coupling, function or form factor with the name
+    /// `P` or `UFO::P`, for a `mass_squared` that cannot be an ordinary mass, for a use of the name
+    /// `sqrt_X` that it defines, and for a propagator whose numerator is not finite once every
+    /// parameter that is exactly zero is replaced by zero. Other errors report inconsistent
+    /// definitions and expressions that cannot be parsed.
     ///
     /// In a model that is a JSON object, the version is checked first, then the keys, then the
     /// values. A missing key is found with the values, and so is a key of version 2 in an entry
@@ -1906,6 +2012,7 @@ impl Model {
                     propagator: particle
                         .propagator
                         .map(|id| self.propagators[id.index()].name.clone()),
+                    mass_squared: None,
                 })
                 .collect(),
             propagators: self
@@ -2181,7 +2288,10 @@ impl Model {
     /// This zeroes each particle's mass parameter with
     /// [`Self::with_zero_parameters`], so the antiparticle and every other
     /// particle sharing that parameter, such as a Goldstone boson sharing its
-    /// gauge boson's mass, become massless too. Independent widths and Yukawa
+    /// gauge boson's mass, become massless too. If the mass is defined as
+    /// `X^(1/2)` with a parameter `X`, as for a particle that is given by its
+    /// squared mass, `X` is zeroed instead, so that it is zero in the couplings
+    /// and in other masses too. Independent widths and Yukawa
     /// couplings keep their values, while parameters and couplings whose
     /// expressions depend on a zeroed mass have their stored values cleared.
     /// Models with covariant massive cut multiplets (such as the Standard Model
@@ -2193,9 +2303,30 @@ impl Model {
     ) -> Result<Self, ModelError> {
         let masses = particles
             .into_iter()
-            .map(|id| Ok(self.particle_by_id(id)?.mass))
+            .map(|id| {
+                let mass = self.particle_by_id(id)?.mass;
+                Ok(self.squared_parameter(mass).unwrap_or(mass))
+            })
             .collect::<Result<Vec<_>, ModelError>>()?;
         self.with_zero_parameters(masses)
+    }
+
+    /// The parameter `X` of a parameter that is defined as exactly `X^(1/2)`.
+    fn squared_parameter(&self, root: ParameterId) -> Option<ParameterId> {
+        let root = &self.parameters[root.index()];
+        let expression = root.expression.as_ref().filter(|_| root.is_dependent())?;
+        let AtomView::Pow(power) = expression.as_view() else {
+            return None;
+        };
+        let (AtomView::Var(square), exponent) = power.get_base_exp() else {
+            return None;
+        };
+        if exponent != Atom::num((1, 2)).as_view() {
+            return None;
+        }
+        let square = square.get_symbol();
+        let name = square.get_name().strip_prefix("UFO::")?;
+        self.indexes.parameters.get(name).copied()
     }
 
     pub fn orders(&self) -> &[Order] {
@@ -3086,6 +3217,12 @@ fn typed_index<T, I: Copy>(
         let name = name(value);
         if kind.is_symbolic_name() && name.ends_with('_') {
             return Err(ModelValidationError::TrailingUnderscoreName {
+                kind,
+                name: name.to_owned(),
+            });
+        }
+        if kind.is_symbolic_name() && matches!(name, "P" | "UFO::P") {
+            return Err(ModelValidationError::MomentumName {
                 kind,
                 name: name.to_owned(),
             });
@@ -4529,6 +4666,57 @@ mod tests {
                 }
             )) if name == "FF1"
         ));
+    }
+
+    #[test]
+    fn rejects_the_name_of_the_momentum() {
+        for (name, kind) in [
+            ("double_mass", "parameter"),
+            ("GC1", "coupling"),
+            ("twice", "model function"),
+            ("FF1", "form factor"),
+        ] {
+            for momentum in ["P", "UFO::P"] {
+                // The name is refused also if no momentum of the file is a bare `P`.
+                for line in ["P^2", "P(1)^2"] {
+                    let json = model_json("GC1")
+                        .replace(name, momentum)
+                        .replace("P^2-mass^2", &format!("{line}-mass^2"));
+                    assert_eq!(
+                        Model::from_json(&json).unwrap_err().to_string(),
+                        format!(
+                            "{kind} name '{momentum}' is not allowed because 'P' is the momentum in propagators and vertices: use another name"
+                        )
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn other_names_may_be_that_of_the_momentum() {
+        for name in ["QED", "s", "s_prop", "L1", "V1"] {
+            let json = model_json("GC1").replace(&format!("\"{name}\""), "\"P\"");
+            Model::from_json(&json).unwrap_or_else(|error| panic!("{name}: {error}"));
+        }
+    }
+
+    #[test]
+    fn expansion_keeps_the_momentum() {
+        let coupling = Atom::var(symbol!("UFO::GC1"));
+        let mass = Atom::var(symbol!("UFO::mass"));
+        for momentum in ["P", "P(1)", "P(idx(1,1))"] {
+            let json = model_json("GC1").replace("P^2-mass^2", &format!("{momentum}^2-mass^2"));
+            let model = Model::from_json(&json).unwrap();
+            let line = &model.propagator("s_prop").unwrap().denominator;
+            assert_eq!(model.expand_couplings(line), *line);
+            // The coupling is `double_mass`, which is `2*mass`.
+            let expanded = model.expand_couplings(&(line.clone() - coupling.clone()));
+            assert_eq!(
+                model.expand_parameters(&expanded).unwrap(),
+                line.clone() - mass.clone() * 2
+            );
+        }
     }
 
     #[test]

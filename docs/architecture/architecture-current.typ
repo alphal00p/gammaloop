@@ -336,8 +336,8 @@ format for every build that does not know it.
 Each key belongs to a version: a list in the reader names those of version 2, and the key
 check refuses them in a version 1 file, also in an object that is written as an array of
 its values, where a key is only a position. A model keeps its version. Above 1 it is
-written, and is therefore part of both fingerprints. The one key of version 2 is
-`grassmann_order` of a vertex rule, the order of the anticommuting legs for which the rule
+written, and is therefore part of both fingerprints. Version 2 has two keys.
+`grassmann_order` of a vertex rule is the order of the anticommuting legs for which the rule
 states its coefficient. The coefficient is used for one reference order: antiparticles,
 then self-conjugate legs, then particles, and legs of one kind as they stand in
 `particles`. The labels in `particles` say what a leg is. First the self-conjugate legs are set
@@ -368,6 +368,27 @@ factor 1, and is not refused for its fermion sign. The fermion sign in this fact
 for the reference order of its rules. In a vertex numerator you supply yourself, multiply each
 coupling taken from a rule by that rule's `coupling_sign` once.
 
+`mass_squared` of a particle is the parameter `X` of the denominator `P^2 - X`. It exists in the
+file only. The first step of the constructor, `model/squared_mass.rs`, defines the internal
+parameter `sqrt_X = X^(1/2)` as the ordinary mass of all particles with this `X`, and the
+propagators of these particles are written with `sqrt_X^2`. There is no second kind of mass
+anywhere after the constructor, and the usual rules for masses apply: if `X` is exactly zero, these
+particles are massless and their mass is written as `ZERO`. If only its value is zero, their mass
+stays `sqrt_X`, unless `Model::simplify_zero_values` makes the zero exact. The definition of the
+parameter is added as text: a symbol of `X` made before the labels of the parameters are registered
+would never get its label. For the same reason the name `sqrt_X` is looked for, and refused, in the
+parsed expressions of the file.
+Because the mass is defined by `X`, `Model::with_massless_particles` zeroes the parameter `X` of
+every mass that is exactly `X^(1/2)`. The value of `sqrt_X` is the root of the value, if any, that
+the file states for `X`, or 0 if `X` is proven to be zero.
+
+`Propagator::has_squared_mass` is the one comparison of a propagator with `P^2 - m^2`, for the
+grouping of diagrams, for the check of cross sections and, with `X`, for this key. The members of
+a covariant-cut multiplet are compared with each other in the same way. A parameter, coupling,
+function or form factor cannot have the name `P` or `UFO::P`, which are reserved for the momentum
+in propagators and vertices. A propagator whose numerator is not finite once every parameter that
+is exactly zero is replaced by zero is refused.
+
 A model of either version refuses `Bar(...)` and `Hat(...)` in Lorentz structures, propagators
 and colour structures, unless it declares a function or form factor of that name. This is not
 the notation for a part of an index here, so the tensor layer would take the call for the name of
@@ -378,6 +399,8 @@ model and survive JSON and binary round trips. Exact internal zero expressions
 are propagated through dependent masses and chemical potentials when the model
 is constructed or restricted. An external parameter whose current numerical
 value is zero remains adjustable; it does not establish a structural zero.
+Neither does an internal `Y - MH` with `Y = MH` and an external `MH`: only known
+zeros are put into a definition.
 `Parameter::is_zero` is the single structural-zero test, covering the UFO `ZERO`
 convention and exact internal zero expressions. `Model::with_zero_parameters` and
 `Model::with_massless_particles` return a new model in which the selected
@@ -991,6 +1014,20 @@ Each generated representation retains its source denominator IDs; only represent
 selected by the runtime stability stack are checked. These comparisons use exact equality;
 the check does not cover UV-counterterm expressions or coincidences introduced only by
 Cutkosky localization, including the existing CFF coincident-cut limitation.
+Amplitude warm-up also calls `Graph::validate_squared_masses`, which refuses a mass whose square
+has a negative real part. It evaluates the masses in double precision with the model, the scales,
+the external momenta and the graph parameters of the run, on copies, so the stored graph does not
+change. It runs for all graphs before the first one stores a value of the run, so its error precedes
+the one of `ParamBuilder::update_model_values`, which refuses a real evaluator input that became
+complex. A mass that depends on a momentum is checked at one point: at zero loop momenta, without the
+stability rotations, and at the external momenta that the settings hold when the warm-up starts. These
+are the momenta as entered, before phase-space improvement; or, if an earlier warm-up stored them, the
+improved ones of that warm-up, even if the entered ones were edited in place since. A square that is
+negative only at another point is not noticed. A generation
+checks only where it takes numbers itself: the external lines of the first graph, and all lines
+if `enable_thresholds` and `check_esurface_at_generation` are both true. The information about an
+amplitude checks all lines. These checks take a mass that is a parameter of the model from the
+current model, and evaluate an expression with the values stored in the graph.
 Ordinary thermal contractions require a connected virtual complement. Sources
 and sinks take priority; a mixed vertex needs at least three virtual boundary
 edges, or one incoming and one outgoing virtual edge with external attachments

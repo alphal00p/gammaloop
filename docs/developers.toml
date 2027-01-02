@@ -764,7 +764,13 @@ anchor = "pub struct Model {"
 # keeps its version; coupling_sign owns the resulting sign and has_graph_sign names the rules whose
 # graphs have a fermion sign, both recorded in the architecture. Bar(...) and Hat(...) are refused.
 # Model ownership is unchanged, and so are the serialization and fingerprints of version 1 models.
-digest = "5f1a80fb6979989cd8b0b632ed33b38263e70ceb"
+# Reviewed 2026-12-27: version 2 adds mass_squared of a particle, which the constructor turns into an
+# internal mass parameter; the model and its serialization do not know the key. The comparison of a
+# denominator with the standard one has one owner. The names P and UFO::P are refused for a
+# parameter, coupling, function or form factor, and so is a numerator that is infinite once every
+# parameter that is exactly zero is replaced by zero. The architecture records these rules; model
+# ownership is unchanged.
+digest = "933f3bd0db3dde7ac17005dc964db1c9200f0b82"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"

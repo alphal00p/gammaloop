@@ -3437,11 +3437,13 @@ impl PyModel {
     ///
     /// Each particle's mass parameter becomes exactly zero, so its antiparticle
     /// and every particle sharing that parameter, such as a Goldstone boson
-    /// sharing its gauge boson's mass, become massless too. Independent widths
-    /// and Yukawa couplings keep their values; values that depend on a zeroed
-    /// mass are cleared and ``recompute_with`` evaluates them again. Models
-    /// with covariant massive cut multiplets (such as the Standard Model ``Z``
-    /// and ``W`` bosons) reject zeroing their masses.
+    /// sharing its gauge boson's mass, become massless too. A mass that is
+    /// defined as the root of a parameter, as for ``mass_squared`` in a model file, is
+    /// zeroed through that parameter, also in the couplings and in other masses.
+    /// Independent widths and Yukawa couplings keep their values; values that depend on
+    /// a zeroed mass are cleared and ``recompute_with`` evaluates them again. Models with
+    /// covariant massive cut multiplets (such as the Standard Model ``Z`` and ``W``
+    /// bosons) reject zeroing their masses.
     ///
     /// Examples
     /// --------
@@ -3660,15 +3662,40 @@ impl PyModel {
         py: Python<'_>,
         expression: &Bound<'_, PyAny>,
     ) -> PyResult<Py<PyAny>> {
-        if let Ok(tensor) = expression.extract::<PyRef<'_, TensorExpression>>() {
-            let result = self
-                .inner
-                .expand_couplings(tensor.structured().expression());
-            return TensorExpression::preserving_interface(&tensor, py, result).map(Py::into_any);
-        }
-        let input = expression.extract::<PyRef<'_, PythonExpression>>()?;
-        let result = self.inner.expand_couplings(&input.expr);
-        Py::new(py, PythonExpression { expr: result }).map(Py::into_any)
+        rewrite_expression(py, expression, |input| {
+            Ok(self.inner.expand_couplings(input))
+        })
+    }
+
+    /// Replace internal parameters by their analytic definitions in external parameters.
+    ///
+    /// Internal parameters without a definition stay symbolic. No numerical value is used, and the
+    /// input and the stored model are unchanged.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Model`` class example:
+    ///
+    /// >>> gauge_coupling = model.expand_parameters(model.parameter("G").symbol)
+    ///
+    /// Parameters
+    /// ----------
+    /// expression : Expression
+    ///     Symbolica expression containing named parameters from this model.
+    ///
+    /// Raises
+    /// ------
+    /// ModelError
+    ///     If the definitions of the internal parameters depend on each other in a cycle.
+    #[gen_stub(skip)]
+    fn expand_parameters(
+        &self,
+        py: Python<'_>,
+        expression: &Bound<'_, PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        rewrite_expression(py, expression, |input| {
+            self.inner.expand_parameters(input).map_err(error::model)
+        })
     }
 
     /// Return exact model scalar bindings with all named dependencies resolved.
@@ -4183,6 +4210,21 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
+/// Rewrite an expression, or the expression of a tensor, which keeps its interface.
+fn rewrite_expression(
+    py: Python<'_>,
+    expression: &Bound<'_, PyAny>,
+    rewrite: impl FnOnce(&Atom) -> PyResult<Atom>,
+) -> PyResult<Py<PyAny>> {
+    if let Ok(tensor) = expression.extract::<PyRef<'_, TensorExpression>>() {
+        let result = rewrite(tensor.structured().expression())?;
+        return TensorExpression::preserving_interface(&tensor, py, result).map(Py::into_any);
+    }
+    let input = expression.extract::<PyRef<'_, PythonExpression>>()?;
+    let expr = rewrite(&input.expr)?;
+    Py::new(py, PythonExpression { expr }).map(Py::into_any)
+}
+
 #[cfg(feature = "python-stubs")]
 submit! {
     gen_methods_from_python! {
@@ -4232,6 +4274,62 @@ submit! {
                 ----------
                 expression : Expression
                     Symbolica expression containing named couplings from this model.
+                """
+
+            @typing.overload
+            def expand_parameters(
+                self,
+                expression: pyo3_stub_gen.RustType["TensorExpression"],
+            ) -> pyo3_stub_gen.RustType["TensorExpression"]:
+                """
+                Replace internal parameters by their analytic definitions in external parameters.
+
+                Internal parameters without a definition stay symbolic. No numerical value is used, and the
+                input and the stored model are unchanged.
+
+                Examples
+                --------
+                Using the setup in the ``Model`` class example:
+
+                >>> gauge_coupling = model.expand_parameters(model.parameter("G").symbol)
+
+                Parameters
+                ----------
+                expression : Expression
+                    Symbolica expression containing named parameters from this model.
+
+                Raises
+                ------
+                ModelError
+                    If the definitions of the internal parameters depend on each other in a cycle.
+                """
+
+            @typing.overload
+            def expand_parameters(
+                self,
+                expression: pyo3_stub_gen.RustType["PythonExpression"],
+            ) -> pyo3_stub_gen.RustType["PythonExpression"]:
+                """
+                Replace internal parameters by their analytic definitions in external parameters.
+
+                Internal parameters without a definition stay symbolic. No numerical value is used, and the
+                input and the stored model are unchanged.
+
+                Examples
+                --------
+                Using the setup in the ``Model`` class example:
+
+                >>> gauge_coupling = model.expand_parameters(model.parameter("G").symbol)
+
+                Parameters
+                ----------
+                expression : Expression
+                    Symbolica expression containing named parameters from this model.
+
+                Raises
+                ------
+                ModelError
+                    If the definitions of the internal parameters depend on each other in a cycle.
                 """
         "#
     }
@@ -4583,6 +4681,9 @@ assert all(isinstance(value, fk.model.LorentzStructure) for value in model.loren
 assert all(isinstance(value, fk.model.Propagator) for value in model.propagators)
 assert all(isinstance(value, fk.model.ModelFunction) for value in model.functions)
 assert all(isinstance(value, fk.model.FormFactor) for value in model.form_factors)
+
+mass = model.parameter("mass").symbol
+assert model.expand_parameters(model.parameter("double_mass").symbol / mass) == 2
 
 requests = []
 def evaluate(request):

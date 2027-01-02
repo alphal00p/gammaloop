@@ -350,6 +350,7 @@ impl Model {
                 propagating: true,
                 goldstone: false,
                 propagator: Some("phi_prop".to_owned()),
+                mass_squared: None,
             }],
             propagators: vec![Propagator {
                 name: "phi_prop".to_owned(),

@@ -870,11 +870,13 @@ class Model:
 
         Each particle's mass parameter becomes exactly zero, so its antiparticle
         and every particle sharing that parameter, such as a Goldstone boson
-        sharing its gauge boson's mass, become massless too. Independent widths
-        and Yukawa couplings keep their values; values that depend on a zeroed
-        mass are cleared and ``recompute_with`` evaluates them again. Models
-        with covariant massive cut multiplets (such as the Standard Model ``Z``
-        and ``W`` bosons) reject zeroing their masses.
+        sharing its gauge boson's mass, become massless too. A mass that is
+        defined as the root of a parameter, as for ``mass_squared`` in a model file, is
+        zeroed through that parameter, also in the couplings and in other masses.
+        Independent widths and Yukawa couplings keep their values; values that depend on
+        a zeroed mass are cleared and ``recompute_with`` evaluates them again. Models with
+        covariant massive cut multiplets (such as the Standard Model ``Z`` and ``W``
+        bosons) reject zeroing their masses.
 
         Examples
         --------
@@ -1258,6 +1260,54 @@ class Model:
         ----------
         expression : Expression
             Symbolica expression containing named couplings from this model.
+        """
+    @overload
+    def expand_parameters(self, expression: TensorExpression) -> TensorExpression:
+        r"""
+        Replace internal parameters by their analytic definitions in external parameters.
+
+        Internal parameters without a definition stay symbolic. No numerical value is used, and the
+        input and the stored model are unchanged.
+
+        Examples
+        --------
+        Using the setup in the ``Model`` class example:
+
+        >>> gauge_coupling = model.expand_parameters(model.parameter("G").symbol)
+
+        Parameters
+        ----------
+        expression : Expression
+            Symbolica expression containing named parameters from this model.
+
+        Raises
+        ------
+        ModelError
+            If the definitions of the internal parameters depend on each other in a cycle.
+        """
+    @overload
+    def expand_parameters(self, expression: Expression) -> Expression:
+        r"""
+        Replace internal parameters by their analytic definitions in external parameters.
+
+        Internal parameters without a definition stay symbolic. No numerical value is used, and the
+        input and the stored model are unchanged.
+
+        Examples
+        --------
+        Using the setup in the ``Model`` class example:
+
+        >>> gauge_coupling = model.expand_parameters(model.parameter("G").symbol)
+
+        Parameters
+        ----------
+        expression : Expression
+            Symbolica expression containing named parameters from this model.
+
+        Raises
+        ------
+        ModelError
+            If the definitions of the internal parameters depend on each other in a cycle.
         """
 
 class ModelError(FeynkitError):

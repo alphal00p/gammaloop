@@ -450,6 +450,9 @@ contain `Bar(...)` or `Hat(...)`, which other programs write for a part of an in
 the notation for a part of an index here, so `Metric(Bar(-1), 3)` would be read as a metric with an
 index named `Bar(-1)`. A function or form factor of that name in the file is not affected.
 
+The names `P` and `UFO::P` are reserved for the momentum in propagators and vertices. A
+parameter, coupling, function or form factor of the file cannot have either of them.
+
 `UfoLoader.load` checks a JSON file before the Python loader rewrites it, and leaves
 its values to that loader. The loader does not keep every accepted key of such a file: it
 drops `covariant_cut_multiplets`, a Goldstone flag spelled `goldstone` or `GoldstoneBoson`
@@ -562,6 +565,61 @@ need `coupling_sign`.
   `coupling_sign`.
 - A model keeps the version of its file, `Model.schema_version`, and `to_json` writes
   version 2 as the first key.
+
+=== Version 2: a particle given by its squared mass
+
+A Lagrangian often contains the square $X$ of a mass as its parameter, and its sign may be
+open. The key `mass_squared` of a particle names this parameter, beside `"mass": "ZERO"`. It
+says that the denominator of the particle is $P^2 - X$.
+
+// docs-example: compile
+```python
+import json
+from symbolica import E
+import symbolica.community.hepkit as hep
+
+file = json.loads(hep.Model.phi4().to_json())
+file["schema_version"] = 2
+squared = next(p for p in file["parameters"] if p["name"] == "mass")
+squared["name"] = "m2"
+phi = file["particles"][0]
+phi["mass"], phi["mass_squared"] = "ZERO", "m2"
+file["propagators"][0]["denominator"] = "P^2 - m2"
+
+model = hep.Model.from_json(json.dumps(file))
+assert model.particle("phi").mass == model.parameter("sqrt_m2").symbol
+assert model.parameter("sqrt_m2").expression == model.parameter("m2").symbol ** E("1/2")
+difference = model.particle("phi").mass**2 - model.parameter("m2").symbol
+assert model.expand_parameters(difference) == 0
+```
+
+The model gets an internal parameter `sqrt_X`, defined as $X^(1\/2)$, and this is the mass of
+all particles with the same `X`. In their propagators `X` becomes `sqrt_X^2`. The usual rules for
+masses apply. If `X` is exactly zero, the particle is massless and its mass is written as `ZERO`.
+If only its value is zero, the mass stays `sqrt_X`. `to_json` writes the model in this form, with
+`sqrt_X` after the other parameters and without the key. `Model.expand_parameters` writes a result
+in terms of `X` again, or of what defines `X`.
+
+- `X` has to be declared real, and a value that the file states for it has to be real. It cannot
+  be `ZERO`, for which `"mass": "ZERO"` is enough. Keep `X` real: a parameter card and
+  `recompute_with` do not check this.
+- `mass_squared` is refused for a fermion, whose numerator contains the mass itself, and for a
+  particle whose antiparticle does not state the same. The denominator has to be $P^2 - X$, and
+  the numerator can contain `X` in integer powers only.
+- The name `sqrt_X` has to be free, and the file cannot use it: write $X^(1\/2)$, for example in
+  a coupling.
+- Change only external parameters, and compute the others with `recompute_with`. Its callback is
+  asked for the value of `sqrt_X` too. If you state another value for `sqrt_X` yourself, nothing
+  compares it with `X`: the denominators then have one mass and the couplings another.
+- `with_massless` sets `X` itself to zero, so that it is zero in the couplings and in other
+  masses too. A propagator with $1\/X$ in its numerator has no such limit and is refused. A
+  coupling with $1\/X$ is not checked.
+- `X` may be negative in symbolic results. GammaLoop refuses it by name where it puts numbers
+  into an amplitude, a vacuum integral or a cross section.
+- `sqrt_X` is declared real, so the adjoint of an `Amplitude` does not conjugate it. The
+  propagators contain only even powers of it, and these are real for every sign of `X`. If you
+  multiply an amplitude by the mass itself, or write $X^(1\/2)$ in a coupling, then for $X < 0$
+  every odd power has the wrong sign in the adjoint, and the square inherits it.
 
 Try the #link("guides/showcases/first-diagram/")[interactive first-diagram showcase] or choose
 a component from the #link("guides/showcases/")[notebook gallery].

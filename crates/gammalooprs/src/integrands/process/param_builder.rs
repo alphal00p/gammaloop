@@ -41,6 +41,7 @@ use crate::momentum::sample::{ExternalFourMomenta, MomentumSample};
 use crate::momentum::{Helicity, PolType};
 use crate::momentum::{PolDef, Polarization, RotationMethod, SignOrZero};
 use crate::numerator::ParsingNet;
+use crate::settings::runtime::GeneralSettings;
 use crate::utils::hyperdual_utils::DualOrNot;
 use crate::utils::symbolica_ext::LOGPRINTOPTS;
 use crate::utils::tracing::StatusRenderable;
@@ -1607,6 +1608,18 @@ impl<T: FloatLike> ParamBuilder<T> {
         Ok(new)
     }
 
+    /// Set the scales of a run.
+    pub(crate) fn scale_values(&mut self, general: &GeneralSettings) {
+        let real = |value| Complex::new_re(F(T::from_f64(value)));
+        self.m_uv_value(real(general.m_uv));
+        self.renormalization_localization_scale_value(real(
+            general.renormalization_localization_scale,
+        ));
+        self.mu_r_sq_value(real(general.mu_r_sq()));
+        self.inverse_temperature_value(real(general.inverse_temperature));
+        self.numerator_sampling_scale_value(real(general.numerator_sampling_scale));
+    }
+
     #[inline]
     pub(crate) fn m_uv_value(&mut self, m_uv: Complex<F<T>>) {
         debug_assert!(self.pairs.m_uv.value_range.len() == 2);
@@ -1675,6 +1688,25 @@ impl<T: FloatLike> ParamBuilder<T> {
             values[self.pairs.inverse_temperature.value_range.start * multiplicative_offset] =
                 inverse_temperature.clone();
         }
+    }
+
+    /// Set the parameters that the graph declares, in its order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the number of `values` is not the number of these parameters.
+    pub(crate) fn additional_params_value(&mut self, values: &[F<T>]) -> Result<()> {
+        let expected = self.pairs.additional_params.params.len();
+        if values.len() != expected {
+            return Err(eyre!(
+                "`general.additional_param_values` needs one value for each of the {expected} `params` of the graph, but has {}",
+                values.len()
+            ));
+        }
+        for (index, row) in self.values.iter_mut().enumerate() {
+            self.pairs.add_additional_params(values, row, index + 1);
+        }
+        Ok(())
     }
 
     /// Check that `model` has a value for every model parameter this builder reads

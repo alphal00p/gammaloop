@@ -17,22 +17,21 @@ use spenso::structure::concrete_index::ExpandedIndex;
 use symbolica::atom::{Atom, AtomCore, AtomView, Indeterminate};
 use symbolica::evaluate::{FunctionMap, InliningPolicy};
 use symbolica::id::Replacement;
+use symbolica::symbol;
 use symbolica::transcendental::{coth, csch, sech, tanh};
-use symbolica::{function, symbol};
 use three_dimensional_reps::{MediumMode, ThermalDistributionCall, ThermalDistributionFactor};
 use typed_index_collections::TiVec;
 
 use crate::cff::generation::ShiftRewrite;
 use crate::cff::surface::HsurfaceID;
 use crate::integrands::process::param_builder::{
-    FnMapEntry, ParamBuilderGraph, SplitPolarizations,
+    FnMapEntry, ParamBuilder, ParamBuilderGraph, SplitPolarizations,
 };
-use crate::model::{Model, ParticleId, UFOSymbol, VertexRuleIdGammaLoopExt};
+use crate::model::{Model, ParticleId, VertexRuleIdGammaLoopExt};
 use crate::momentum::sample::{ExternalFourMomenta, ExternalIndex, LoopMomenta};
 use crate::momentum::signature::{ExternalSignature, SignatureLike};
 use crate::momentum::{PolDef, SignOrZero};
 use crate::numerator::graph::ReversibleEdge;
-use crate::numerator::ufo::UFO;
 use crate::utils::{F, FloatLike, GS, external_energy_atom_from_index, ose_atom_from_index};
 use crate::uv::uv_graph::UVE;
 
@@ -350,6 +349,47 @@ impl Graph {
         Ok(())
     }
 
+    /// Refuse a line whose squared mass has a negative real part, before an amplitude or a
+    /// vacuum integral takes numbers.
+    ///
+    /// Energies `(q² + m²)^(1/2)` and logarithms of `m²` are evaluated on the principal branch,
+    /// which for `m² < 0` can be the side of `m² + i0`.
+    ///
+    /// The lines that pass `is_checked` are checked. A mass that is an expression is evaluated
+    /// with `parameters`: pass those of the numbers that follow. The graph stays as it is.
+    /// The check reads the masses in double precision: a cancellation in an expression can hide
+    /// a negative square that a run in higher precision sees.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error that names the graph, the edge and the value of its mass, for the first
+    /// such line.
+    pub fn validate_squared_masses(
+        &self,
+        model: &Model,
+        parameters: &ParamBuilder,
+        is_checked: impl Fn(&HedgePair) -> bool,
+    ) -> eyre::Result<()> {
+        for (pair, edge_id, edge) in self.iter_edges() {
+            if !is_checked(&pair) {
+                continue;
+            }
+            let Some(mass) = edge.data.mass.detached().value::<f64>(model, parameters) else {
+                continue;
+            };
+            // `|Im m| > |Re m|` is `Re m² < 0`. The root of -1 is evaluated as `6e-17 + i`.
+            if mass.im.0.abs() > mass.re.0.abs() {
+                return Err(eyre!(
+                    "Graph '{}' has mass '{}' = {mass} on edge {edge_id}, with the square {}. A squared mass with negative real part is unsupported here. For negative real m², the principal logarithm and, when |q|² + m² < 0, the principal energy can select the opposite boundary value from the Feynman prescription. Purely symbolic operations skip this check.",
+                    self.name,
+                    edge.data.mass_atom(model),
+                    mass * mass
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// LU uses real on-shell energies and stable-particle cuts; width metadata alone
     /// does not turn a real mass into a complex-mass-scheme propagator.
     /// Used UFO denominators must agree with the standard pole reconstructed from the mass.
@@ -381,25 +421,16 @@ impl Graph {
                     ));
                 };
                 let propagator = propagator.resolve(model);
-                let momentum = function!(UFO.momentum, 1);
-                let expected = momentum.pow(2) - particle.symbolic_mass(model).pow(2);
-                // Normalize only the model denominator, never the graph numerator.
                 // DOT mass overrides replace the declared pole after this compatibility check.
-                let difference = (propagator
-                    .denominator
-                    .replace(function!(UFO.momentum, function!(UFO.idx, 1, 1)))
-                    .with(momentum)
-                    - &expected)
-                    .replace(UFOSymbol::zero().0)
-                    .with(Atom::Zero);
-                if !difference.expand().is_zero() {
+                let mass = particle.symbolic_mass(model);
+                if !propagator.has_squared_mass(&mass.pow(2)) {
                     return Err(eyre::eyre!(
                         "Cross-section graph '{}' has unsupported propagator denominator '{}' for particle '{}' on edge {}. LU reconstructs the standard real pole '{}'; custom denominators, including explicit finite-width terms, are not supported.",
                         self.name,
                         propagator.denominator,
                         particle.name,
                         edge_id,
-                        expected
+                        particle.standard_denominator(model)
                     ));
                 }
             }
@@ -1201,11 +1232,12 @@ impl FeynmanGraph for Graph {
 mod tests {
     use super::*;
     use crate::initialisation::test_initialise;
-    use crate::model::ModelGammaLoopExt;
+    use crate::model::{ModelGammaLoopExt, UFOSymbol};
+    use crate::numerator::ufo::UFO;
     use crate::utils::test_utils::ModelFixtureExt;
     use crate::utils::{ArbPrec, load_generic_model};
     use symbolica::evaluate::{CompileOptions, ExportSettings, FunctionMap, OptimizationSettings};
-    use symbolica::symbol;
+    use symbolica::{function, symbol};
 
     #[test]
     fn thermal_parameter_validation_tracks_modes_and_runtime_values() -> eyre::Result<()> {
@@ -1667,6 +1699,7 @@ mod tests {
         for name in ["g", "t"] {
             let mass = model.particle(name)?.symbolic_mass(&model);
             for momentum in [
+                Atom::var(UFO.momentum),
                 function!(UFO.momentum, 1),
                 function!(UFO.momentum, function!(UFO.idx, 1, 1)),
             ] {
@@ -1712,9 +1745,8 @@ mod tests {
             .iter_mut()
             .find(|propagator| propagator["particle"] == "H")
             .unwrap();
-        let width_term = Atom::i()
-            * Atom::from(crate::model::UFOSymbol::from("MH"))
-            * Atom::from(crate::model::UFOSymbol::from("WH"));
+        let width_term =
+            Atom::i() * Atom::from(UFOSymbol::from("MH")) * Atom::from(UFOSymbol::from("WH"));
         propagator["denominator"] = serde_json::to_value(
             (model
                 .propagator(propagator["name"].as_str().unwrap())?
@@ -1771,7 +1803,7 @@ mod tests {
     fn cross_section_denominator_validation_uses_the_current_model() -> eyre::Result<()> {
         test_initialise()?;
         let mut model = load_generic_model("sm");
-        let mass = Atom::from(crate::model::UFOSymbol::from("MT")).to_canonical_string();
+        let mass = Atom::from(UFOSymbol::from("MT")).to_canonical_string();
         let graph: Graph = Graph::unit_numerator_fixtures(
             &(format!(
                 r#"digraph updated_denominator {{
@@ -1828,8 +1860,8 @@ mod tests {
                     .find(|propagator| propagator["particle"] == particle)
                     .unwrap();
                 let width_term = Atom::i()
-                    * Atom::from(crate::model::UFOSymbol::from("MT"))
-                    * Atom::from(crate::model::UFOSymbol::from("WT"));
+                    * Atom::from(UFOSymbol::from("MT"))
+                    * Atom::from(UFOSymbol::from("WT"));
                 let denominator = sm
                     .propagator(propagator["name"].as_str().unwrap())?
                     .denominator
@@ -1911,11 +1943,66 @@ mod tests {
     }
 
     #[test]
+    fn amplitudes_refuse_a_squared_mass_with_a_negative_real_part() -> eyre::Result<()> {
+        test_initialise()?;
+        let model = load_generic_model("sm");
+        for (external, internal, refused) in [
+            ("0", "2", None),
+            ("0", "-2", None),
+            ("0", "2-𝑖/10", None),
+            ("2+𝑖/10", "2", None),
+            ("0", "𝑖", Some("e1")),
+            ("0", "1/10-2𝑖", Some("e1")),
+            ("𝑖", "2", Some("e0")),
+            // A scale and a parameter of the graph have the values of the run.
+            ("0", "1+𝑖*(gammalooprs::mUV-3)", None),
+            ("0", "1+𝑖*gammalooprs::mUV", Some("e1")),
+            ("0", "1+𝑖*(m1-5)", None),
+            ("0", "𝑖*m1", Some("e1")),
+        ] {
+            let mut graphs: Vec<Graph> = Graph::unit_numerator_fixtures(
+                &(format!(
+                    r#"digraph negative_square {{
+                    params="m1";
+                    ext [style=invis]; A [num=1]; B [num=1]; edge [num=1 particle="H"];
+                    ext -> A [id=0 mass="{external}"];
+                    A -> B [id=1 mass="{internal}"];
+                    A -> B [id=2 mass=0];
+                }}"#
+                )),
+                &model,
+            )?;
+            assert_eq!(graphs.len(), 1);
+            let graph = graphs.remove(0);
+            let mut parameters = graph.param_builder.clone();
+            parameters.m_uv_value(Complex::new_re(F(3.0)));
+            parameters.additional_params_value(&[F(5.0)])?;
+            // The graph is saved as before, also after a refusal.
+            let encoded = || bincode::encode_to_vec(&graph, bincode::config::standard());
+            let before = encoded()?;
+            for (is_paired, edge) in [(false, "e0"), (true, "e1")] {
+                let is_checked = |pair: &HedgePair| pair.is_paired() == is_paired;
+                let result = graph.validate_squared_masses(&model, &parameters, is_checked);
+                assert_eq!(encoded()?, before, "{external}, {internal}");
+                if refused != Some(edge) {
+                    result?;
+                    continue;
+                }
+                let error = result.unwrap_err().to_string();
+                for part in ["'negative_square'", &format!("on edge {edge}"), "real part"] {
+                    assert!(error.contains(part), "{external}, {internal}: {error}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn cross_section_mass_validation_refreshes_runtime_model_values() -> eyre::Result<()> {
         test_initialise()?;
         for offset in ["", "+1"] {
             let mut model = load_generic_model("sm");
-            let mass = Atom::from(crate::model::UFOSymbol::from("MT")).to_canonical_string();
+            let mass = Atom::from(UFOSymbol::from("MT")).to_canonical_string();
             let graph: Graph = Graph::unit_numerator_fixtures(
                 &(format!(
                     r#"digraph runtime_mass {{
