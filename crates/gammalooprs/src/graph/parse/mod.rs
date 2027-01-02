@@ -377,16 +377,12 @@ impl Graph {
             )
         })?;
 
-        let mut full_without_initials = underlying.full_filter();
-        full_without_initials.subtract_with(&initial_state_cut.left);
-        let mut tree_edges = underlying.bridges_of(&full_without_initials);
-        tree_edges.union_with(&initial_state_cut.left);
         let mut result = Graph {
             model: diagram.model_arc(),
             overall_factor: initial_data.overall_factor,
             polarizations,
             global_prefactor,
-            tree_edges,
+            tree_edges: initial_state_cut.left.clone(),
             name: initial_data.name,
             loop_momentum_basis,
             initial_state_cut,
@@ -400,6 +396,8 @@ impl Graph {
             finalized_spectator_cuts,
             threshold_counterterms: initial_data.threshold_counterterms,
         };
+        let bridges = result.bridges_of(&result.integrated_lines());
+        result.tree_edges.union_with(&bridges);
         // FeynKit orders a basis's externals by edge id; GammaLoop indexes
         // external momenta, helicities and polarizations by external half-edge
         // order. Reorder the basis (columns and signatures together) before any

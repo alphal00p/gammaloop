@@ -26,7 +26,7 @@ use crate::momentum::sample::{ExternalIndex, LoopIndex};
 use crate::momentum::signature::LoopExtSignature;
 use crate::utils::{GS, W_};
 
-use super::Graph;
+use super::{FeynmanGraph, Graph};
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq, Serialize, Deserialize, Encode, Decode)]
 pub struct LoopMomentumBasis {
@@ -700,11 +700,11 @@ pub trait LMBwithEdges<E: ?Sized> {
 
 impl LMBwithEdges<SuBitGraph> for Graph {
     fn lmb_with_loop_edges(&self, lmb_edges: &SuBitGraph) -> LmbResult<LoopMomentumBasis> {
-        let full_filter = self.full_filter();
-        let externals = self.internal_crown(&full_filter);
-        let cut_graph = full_filter.subtract(lmb_edges);
+        let lines = self.no_dummy();
+        let externals = self.internal_crown(&lines);
+        let cut_graph = lines.subtract(lmb_edges);
 
-        self.lmb_impl(&full_filter, &cut_graph, externals)
+        self.lmb_impl(&lines, &cut_graph, externals)
     }
 }
 impl LMBwithEdges<[EdgeIndex]> for Graph {

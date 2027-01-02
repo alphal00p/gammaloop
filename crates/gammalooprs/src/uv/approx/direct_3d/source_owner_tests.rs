@@ -7,7 +7,7 @@ use crate::graph::parse::NumeratorInterface;
 use crate::initialisation::test_initialise;
 use crate::settings::global::OrientationPattern;
 use crate::uv::approx::local_4d::on_shell_forest_tests::{
-    disjoint_quark_fixture, nested_quark_fixture,
+    disjoint_quark_fixture, nested_quark_fixture, three_loop_quark_fixture_with, three_loop_whole,
 };
 use crate::uv::approx::local_4d::{Full4dCts, Local4dCts, uv_limit};
 use crate::uv::approx::{OrientationProjection, Rooted};
@@ -286,5 +286,114 @@ fn disjoint_os_components_own_their_private_contractions() -> Result<()> {
         Full4dCts::from_factorized_local(&left_local),
         Full4dCts::from_factorized_local(&right_local),
     ])?;
+    Ok(())
+}
+
+/// The result of `operation` on the integrand of `graph` after its energy integrations.
+fn in_direct_3d(
+    graph: &mut Graph,
+    operation: impl FnOnce(
+        &mut Direct3dApproximation<'_>,
+        &Direct3dCts,
+    ) -> Result<DirectResidueBranches>,
+) -> Result<Integrands> {
+    let settings = UVgenerationSettings {
+        generate_integrated: false,
+        add_marker: false,
+        ..Default::default()
+    };
+    let numerator = graph
+        .numerator(&graph.full_filter(), &graph.empty_subgraph())?
+        .state
+        .expr;
+    let options = graph.denominator_only_cff_3d_expression_options();
+    let surfaces = graph.get_esurface_canonization(&graph.loop_momentum_basis);
+    let production = graph.generate_3d_expression_for_integrand(
+        &[],
+        &surfaces,
+        &options,
+        Some(numerator.expression()),
+    )?;
+    let pattern = OrientationPattern::default();
+    let cut = CutSet::empty(graph.n_hedges());
+    let orientation =
+        OrientationProjection::exact_expression(&production, &options, &pattern, true);
+    let localizer = Localizer::new(&cut, orientation);
+    let source = Direct3dCts::root(graph, localizer)?;
+    let mut direct = Direct3dApproximation::new(localizer, graph, &settings);
+    operation(&mut direct, &source)?
+        .materialize(false)?
+        .resolved()
+}
+
+/// The numerator of a vertex without any line is a factor of the graph, not of an on-shell component.
+#[test]
+fn on_shell_components_leave_out_a_vertex_without_lines() -> Result<()> {
+    test_initialise()?;
+    let loose = symbolica::symbol!("loose");
+    let (mut graph, parent, child, root) = three_loop_quark_fixture_with("e [num=\"loose\"];")?;
+    let numerator = graph.numerator(&graph.full_filter(), root.subgraph())?;
+    assert!(numerator.state.expr.expression().contains_symbol(loose));
+    let velocity = UVgenerationSettings::default().on_shell_velocity()?;
+    let prepared = DirectOnShellPreparation::new(&graph, &child, &root, child.lmb(), velocity)?;
+    for branch in &prepared.branches {
+        assert!(!branch.expression().contains_symbol(loose));
+    }
+    // A component of two loops inside the third one.
+    let counterterm = in_direct_3d(&mut graph, |direct, source| {
+        (direct.run_local(source, &parent, &root, &parent, &root)?).branches()
+    })?;
+    for (cut, counterterm) in counterterm.iter() {
+        assert!(!counterterm.is_zero());
+        assert!(!counterterm.contains_symbol(loose), "{cut:?}");
+    }
+    Ok(())
+}
+
+/// `atom` with its summed indices numbered in the order of their names.
+fn with_numbered_dummies(atom: &Atom) -> Atom {
+    let mut names = BTreeSet::new();
+    atom.visitor(&mut |view| {
+        let dummy = matches!(view, AtomView::Fun(f) if f.get_symbol() == GS.dummyaind);
+        if dummy {
+            names.insert(view.to_owned());
+        }
+        !dummy
+    });
+    let number = |(number, name): (usize, &Atom)| {
+        Replacement::new(name.to_pattern(), function!(GS.dummyaind, number))
+    };
+    atom.replace_multiple(names.iter().enumerate().map(number))
+}
+
+/// Beside a dummy line, the two-loop component uses its own contour. The three-loop component with a
+/// two-loop prefix must still be recognized as the full domain by `on_shell_source`.
+#[test]
+fn a_dummy_line_is_no_part_of_the_graph_outside_an_on_shell_component() -> Result<()> {
+    test_initialise()?;
+    let counterterm = |extra: &str, all_loops: bool| {
+        let (mut graph, parent, _, root) = three_loop_quark_fixture_with(extra)?;
+        let whole = three_loop_whole(&graph)?;
+        in_direct_3d(&mut graph, |direct, source| {
+            if all_loops {
+                let source = source.branches()?;
+                direct.on_shell_source(&whole, &parent, whole.lmb(), &source, whole.subgraph())
+            } else {
+                (direct.run_local(source, &parent, &root, &parent, &root)?).branches()
+            }
+        })
+    };
+    for all_loops in [false, true] {
+        let without = counterterm("", all_loops)?;
+        let with = counterterm("v_mu -> v_nu [id=10 particle=H is_dummy=true];", all_loops)?;
+        assert!(without.iter().count() > 0);
+        assert_eq!(without.iter().count(), with.iter().count());
+        for ((cut, without), (other_cut, with)) in without.iter().zip(with.iter()) {
+            assert!(!without.is_zero());
+            assert_eq!(cut, other_cut);
+            let equal = with_numbered_dummies(without) == with_numbered_dummies(with);
+            assert!(equal, "all loops: {all_loops}");
+        }
+    }
     Ok(())
 }

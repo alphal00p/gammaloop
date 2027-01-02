@@ -17,7 +17,7 @@ use three_dimensional_reps::MediumMode;
 
 use crate::{
     debug_tags,
-    graph::{LMBext, LmbError, LoopMomentumBasis},
+    graph::{FeynmanGraph, LMBext, LmbError, LoopMomentumBasis},
     integrands::process::param_builder::ParamBuilderGraph,
     numerator::symbolica_ext::NumeratorAtomExt,
     utils::{GS, W_},
@@ -81,7 +81,7 @@ pub(super) fn coordinate_lmb<S: ForestNodeLike>(
     retained_loop_edges.sort();
     retained_loop_edges.dedup();
     let external: SuBitGraph = graph.external_filter();
-    let full_internal = graph.full_filter().subtract(&external);
+    let full_internal = graph.no_dummy().subtract(&external);
     let inactive_subgraph = current.subgraph().subtract(&active_subgraph);
     // Integrated lines no longer carry momentum in the active sector. A
     // retained quotient loop must therefore be checked in that same quotient,
@@ -394,7 +394,11 @@ pub(super) fn apply_taylor<S: ForestNodeLike>(
         .as_ref()
         .map(|active| active.intersection(current.subgraph()));
     let reduced = current.reduced_subgraph(given);
-    let numerator = ctx.graph.numerator(&reduced, given.subgraph())?.state.expr;
+    let numerator = ctx
+        .graph
+        .region_numerator(&reduced, given.subgraph())?
+        .state
+        .expr;
     let numerator = numerator.simplify_algebra(&AlgebraSettings {
         color: Some(ColorSimplifySettings::default()),
         // Match numerator and cograph preparation: color prerequisites only.

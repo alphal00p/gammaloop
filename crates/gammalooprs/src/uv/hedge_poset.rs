@@ -18,7 +18,7 @@ use eyre::{WrapErr, eyre};
 use gammaloop_tracing_filter::LogMessage;
 use idenso::color::ColorSimplifySettings;
 use idenso::representations::{ColorAdjoint, ColorFundamental, ColorSextet};
-use idenso::tensor::SymbolicTensor;
+use idenso::tensor::{ContractSettings, SymbolicTensor};
 use idenso::{CookMode, CookSettings};
 use itertools::Itertools;
 use linnet::half_edge::algorithms::DirectionBasis;
@@ -32,16 +32,20 @@ use linnet::half_edge::subgraph::{
 };
 use linnet::half_edge::{HedgeGraph, NoData, NodeIndex};
 use spenso::shadowing::TensorCollectFilter;
-use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure};
+use spenso::structure::dimension::Dimension;
+use spenso::structure::representation::{Minkowski, RepName};
+use spenso::structure::slot::IsAbstractSlot;
+use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure, TensorStructure};
 use symbolica::atom::{Atom, AtomCore, FunctionBuilder};
 use symbolica::function;
+use symbolica::id::Replacement;
 use tracing::debug;
 use vakint::Vakint;
 
 use crate::debug_tags;
 use crate::graph::cuts::CutSet;
 use crate::graph::parse::string_utils::{ToOrderedSimple, dot_attr_value};
-use crate::graph::{Graph, LMBext, LoopMomentumBasis};
+use crate::graph::{FeynmanGraph, Graph, LMBext, LoopMomentumBasis};
 use crate::model::Model;
 use crate::settings::global::GenerationSettings;
 use crate::utils::{GS, W_};
@@ -177,8 +181,15 @@ impl Wood {
         model: &Model,
         settings: &GenerationSettings,
     ) -> Result<Self> {
-        let mut subgraph = graph.full_filter();
-        subgraph.subtract_with(&graph.initial_state_cut.left);
+        let subgraph = graph.integrated_lines();
+        if settings.uv.subtract_uv {
+            let mut loops: SuBitGraph = graph.empty_subgraph();
+            for cut in &cuts.cuts {
+                let lines = subgraph.subtract(&cut.union);
+                loops.union_with(&graph.underlying.non_bridges_of(&lines));
+            }
+            graph.ensure_loop_momenta_inside_regions(&loops)?;
+        }
         let mut spinneys = Vec::new();
 
         for (cut_index, cut) in cuts.cuts.iter().enumerate() {
@@ -1365,7 +1376,7 @@ impl Forests {
                             cached.clone()
                         } else {
                             let carrier = graph
-                                .numerator(&cover, &graph.empty_subgraph())?
+                                .region_numerator(&cover, &graph.empty_subgraph())?
                                 .to_d_dim(GS.dim)?
                                 .state
                                 .expr;
@@ -1606,9 +1617,28 @@ impl Forests {
 
         let wild = Atom::var(W_.x___);
 
-        let replacements =
-            graph.integrand_replacement(&graph.full_filter(), &graph.loop_momentum_basis, &[wild]);
+        let mut replacements = graph.integrand_replacement(
+            &graph.full_filter(),
+            &graph.loop_momentum_basis,
+            std::slice::from_ref(&wild),
+        );
+        // The momentum of a dummy line is zero, its spatial part too.
+        replacements.extend(graph.dummy_list().into_iter().map(|line| {
+            let vector = function!(GS.emr_vec, line.0, wild.clone());
+            Replacement::new(vector.to_pattern(), Atom::Zero)
+        }));
         let mut retained_prefactor = None;
+        let contraction = ContractSettings {
+            collect_chains: false,
+            collect_traces: false,
+            ..Default::default()
+        };
+        let lorentz_ports = |tensor: &SymbolicTensor<IndexedStructure>, dimension: Dimension| {
+            let lorentz = Minkowski {}.new_rep(dimension).to_lib();
+            let ports = tensor.structure().canonical().external_structure_iter();
+            let ports = ports.filter(|port| port.rep() == lorentz);
+            ports.map(|port| port.aind()).collect::<BTreeSet<_>>()
+        };
         for (node, mut crown, key) in self.graph.iter_nodes() {
             if crown.any(|r| self.graph.flow(r).is_source()) {
                 continue;
@@ -1660,13 +1690,26 @@ impl Forests {
             );
             if retained_prefactor.is_none() {
                 let overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())?;
-                retained_prefactor =
-                    Some(graph.global_prefactor.scoped_product()?.try_mul(&overall)?);
+                let loose = graph.loose_numerator()?.state.expr;
+                let mut prefactor = (graph.global_prefactor.scoped_product()?)
+                    .try_mul(&overall)?
+                    .try_mul(&loose)?;
+                let is_open = !lorentz_ports(&loose, 4.into()).is_empty();
+                if is_open {
+                    prefactor = prefactor.contract(contraction)?;
+                }
+                retained_prefactor = Some((prefactor, is_open));
             }
-            let prefactor = retained_prefactor
-                .as_ref()
-                .expect("initialized user prefactor")
-                .clone();
+            let (mut prefactor, is_open) = retained_prefactor
+                .clone()
+                .expect("initialized user prefactor");
+            // An index that the prefactor shares with a region has `GS.dim` dimensions there. Metric
+            // traces of the prefactor itself are contracted above, in four. All that is left in it
+            // then changes to `GS.dim`, the square of a momentum too.
+            let in_regions = lorentz_ports(&physical, GS.dim.into());
+            if is_open && !lorentz_ports(&prefactor, 4.into()).is_disjoint(&in_regions) {
+                prefactor = prefactor.with_lorentz_dimension(GS.dim.into())?;
+            }
             let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
             let reduced = physical
                 .try_mul(&prefactor)?
@@ -1674,11 +1717,7 @@ impl Forests {
                     color: Some(ColorSimplifySettings::default()),
                     ..Default::default()
                 })?
-                .contract(idenso::tensor::ContractSettings {
-                    collect_chains: false,
-                    collect_traces: false,
-                    ..Default::default()
-                })?
+                .contract(contraction)?
                 .to_dots()?;
             let atom = cooking.uncook(reduced.expression().as_view());
 
@@ -2328,6 +2367,95 @@ mod tests {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// `body` with lines of mass 1 and unit numerators.
+    fn scalar_graph(body: &str) -> Result<Graph> {
+        test_initialise()?;
+        let source = format!(
+            "digraph g {{ projector=1; num=1; ext [style=invis]; node [num=1];
+                edge [particle=scalar_1 num=1]; {body} }}"
+        );
+        Ok(Graph::from_dot(&source, &scalar_model())?.remove(0))
+    }
+
+    /// The operation that covers all loops is left out, beside dummy lines too.
+    #[test]
+    fn vacuum_subtraction_removes_the_same_spinney_beside_dummy_lines() -> Result<()> {
+        let spinneys = |dummies: &str, settings: &GenerationSettings| -> Result<BTreeSet<_>> {
+            let graph = scalar_graph(&format!(
+                "ext -> c [id=0]; c -> ext [id=1]; a -> b [id=2]; a -> b [id=3]; a -> b [id=4];
+                b -> c [id=5]; {dummies}"
+            ))?;
+            let wood = Wood::new(CutStructure::empty(&graph), &graph, &graph.model, settings)?;
+            let lines = |spinney: &Spinney| {
+                let lines = graph.paired_edges(spinney.filter());
+                lines.into_iter().map(usize::from).collect_vec()
+            };
+            Ok((wood.graph.iter_nodes())
+                .map(|(_, _, spinney)| lines(spinney))
+                .collect())
+        };
+        for (vacuum_subtraction, phase_quenched) in [(false, false), (true, false), (false, true)] {
+            let mut settings = GenerationSettings::default();
+            settings.medium.vacuum_subtraction = vacuum_subtraction;
+            settings.medium.phase_quenched_difference = phase_quenched;
+            let without = spinneys("", &settings)?;
+            assert!(without.contains(&vec![2, 3]));
+            let all_loops = without.contains(&vec![2, 3, 4]);
+            assert_eq!(all_loops, !vacuum_subtraction && !phase_quenched);
+            for dummies in [
+                "a -> b [id=6 is_dummy=true];",
+                "a -> a [id=6 is_dummy=true];",
+                "c -> a [id=6 is_dummy=true];",
+                "d [num=5]; a -> d [id=6 is_dummy=true];",
+            ] {
+                let with = spinneys(dummies, &settings)?;
+                assert_eq!(with, without, "{dummies} {:?}", settings.medium);
+            }
+        }
+        Ok(())
+    }
+
+    /// The momentum of a line is that of a loop if the line is on a loop after one of the cuts.
+    #[test]
+    fn a_momentum_that_every_cut_fixes_is_allowed_outside_the_loops() -> Result<()> {
+        let wood = |symbol: &str, line: usize, cuts: &[&[usize]]| {
+            let momentum = format!("{symbol}({line},spenso::mink(4,1))");
+            let graph = scalar_graph(&format!(
+                "ext -> a [id=0]; c -> ext [id=1]; a -> b [id=2 lmb_id=0]; b -> a [id=3];
+                b -> c [id=4 lmb_id=1]; c -> b [id=5];
+                e [num=\"{momentum}*{momentum}\"];"
+            ))?;
+            let cuts = cuts.iter().map(|edges| {
+                let mut cut = CutSet::empty(graph.n_hedges());
+                for &edge in *edges {
+                    cut.union.add(graph[&EdgeIndex(edge)].1);
+                }
+                cut
+            });
+            let cuts = CutStructure {
+                cuts: cuts.collect(),
+            };
+            let settings = GenerationSettings::default();
+            Wood::new(cuts, &graph, &graph.model, &settings).map(|_| ())
+        };
+        let (first, second): (&[_], &[_]) = (&[2, 3], &[4, 5]);
+        for (symbol, line, cuts, allowed) in [
+            ("Q", 2, vec![[].as_slice()], false),
+            ("Q", 2, vec![first], true),
+            ("Q3", 3, vec![first], true),
+            ("K", 0, vec![first], true),
+            ("Q", 4, vec![first], false),
+            ("K", 1, vec![first], false),
+            ("K", 2, vec![first], false),
+            ("Q", 2, vec![first, second], false),
+        ] {
+            let found = wood(symbol, line, &cuts);
+            let case = format!("{symbol} of {line}, cuts {cuts:?}: {found:?}");
+            assert_eq!(found.is_ok(), allowed, "{case}");
         }
         Ok(())
     }

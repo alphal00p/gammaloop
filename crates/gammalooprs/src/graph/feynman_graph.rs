@@ -86,6 +86,12 @@ pub trait FeynmanGraph {
 }
 
 impl Graph {
+    /// The lines that are integrated over: neither the dummy lines, which carry
+    /// no momentum and close no loop, nor the left side of the initial-state cut.
+    pub(crate) fn integrated_lines(&self) -> SuBitGraph {
+        self.no_dummy().subtract(&self.initial_state_cut.left)
+    }
+
     /// Thermal functions are needed only after a process selects a medium.
     /// Replacing the mode also removes definitions from a previous generation.
     pub(crate) fn set_medium_mode(&mut self, medium_mode: MediumMode) -> eyre::Result<()> {
@@ -911,8 +917,7 @@ impl FeynmanGraph for Graph {
     }
 
     fn get_loop_number(&self) -> usize {
-        let internal_subgraph =
-            InternalSubGraph::cleaned_filter_pessimist(self.full_filter(), self);
+        let internal_subgraph = InternalSubGraph::cleaned_filter_pessimist(self.no_dummy(), self);
         let n_initial = self.initial_state_cut.nedges(self);
         self.cyclotomatic_number(&internal_subgraph) - n_initial
     }

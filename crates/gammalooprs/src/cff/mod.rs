@@ -912,9 +912,7 @@ impl Graph {
             },
         )?;
         let graph_without_is_cut = self
-            .underlying
-            .full_filter()
-            .subtract(&self.initial_state_cut.left)
+            .integrated_lines()
             .subtract(&self.initial_state_cut.right);
         let cff_loop_number = self
             .get_loop_number()
@@ -1527,9 +1525,7 @@ impl Graph {
         )?;
 
         let graph_without_is_cut = self
-            .underlying
-            .full_filter()
-            .subtract(&self.initial_state_cut.left)
+            .integrated_lines()
             .subtract(&self.initial_state_cut.right);
         // The CFF carries the measure normalization for the loop variables that remain after
         // contracting a UV subgraph. Fully contracted integrated CTs therefore get no extra CFF

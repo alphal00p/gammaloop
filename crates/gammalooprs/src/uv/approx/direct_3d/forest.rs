@@ -28,7 +28,7 @@ use crate::{
         expression::OrientationID,
         surface::{GammaLoopLinearEnergyExpr, LinearEnergyExpr},
     },
-    graph::{ExactUvSubLmbFrame, Graph, LMBext, LoopMomentumBasis, cuts::CutSet},
+    graph::{ExactUvSubLmbFrame, FeynmanGraph, Graph, LMBext, LoopMomentumBasis, cuts::CutSet},
     integrands::process::param_builder::FnMapEntry,
     utils::{GS, W_},
     uv::{
@@ -339,7 +339,7 @@ impl DirectOnShellPreparation {
     ) -> Result<Self> {
         let reduced = current.reduced_subgraph(given);
         let numerator = graph
-            .numerator(&reduced, given.subgraph())?
+            .region_numerator(&reduced, given.subgraph())?
             .state
             .expr
             .simplify_algebra(&idenso::tensor::AlgebraSettings {
@@ -460,7 +460,7 @@ impl<'a> Direct3dApproximation<'a> {
         settings: &'a UVgenerationSettings,
     ) -> Self {
         let source_frame = DirectCoordinateFrame {
-            active_subgraph: graph.full_filter(),
+            active_subgraph: graph.no_dummy(),
             lmb: graph.loop_momentum_basis.clone(),
         };
         Self {
@@ -792,7 +792,7 @@ impl<'a> Direct3dApproximation<'a> {
         analysis: &[Atom],
     ) -> Result<DirectResidueBranches> {
         if self.graph.paired_edges(&self.source_frame.active_subgraph)
-            == self.graph.paired_edges(&self.graph.full_filter())
+            == self.graph.paired_edges(&self.graph.no_dummy())
         {
             let source = self.localizer.with_independent_source_sum().projected_cff(
                 self.graph,
@@ -1132,7 +1132,7 @@ impl<'a> Direct3dApproximation<'a> {
         };
         let numerator = self
             .graph
-            .numerator(current.subgraph(), root.subgraph())?
+            .region_numerator(current.subgraph(), root.subgraph())?
             .state
             .expr;
         let coefficient = {
@@ -1179,7 +1179,7 @@ impl<'a> Direct3dApproximation<'a> {
         integrated_node: &S,
     ) -> Result<(DirectResidueBranches, Integrands)> {
         if self.graph.paired_edges(&self.source_frame.active_subgraph)
-            != self.graph.paired_edges(&self.graph.full_filter())
+            != self.graph.paired_edges(&self.graph.no_dummy())
         {
             if !self
                 .source_frame

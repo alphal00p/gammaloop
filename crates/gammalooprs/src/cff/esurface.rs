@@ -1174,14 +1174,14 @@ impl Esurface {
             while let Some(node) = pending.pop_front() {
                 let side = sides[node.0].expect("queued vertices have an assigned cut side");
                 for hedge in graph.underlying.iter_crown(node) {
-                    if initial_edges.includes(&hedge) {
+                    let edge = graph.underlying[&hedge];
+                    if initial_edges.includes(&hedge) || graph[edge].is_dummy {
                         continue;
                     }
                     let opposite = graph.underlying.inv(hedge);
                     if opposite == hedge {
                         continue;
                     }
-                    let edge = graph.underlying[&hedge];
                     let neighbor = graph.underlying.node_id(opposite);
                     let neighbor_side = side ^ self.energies.contains(&edge);
                     match sides[neighbor.0] {
@@ -5409,6 +5409,36 @@ mod tests {
                 [EdgeIndex(4), EdgeIndex(12)].contains(&edge),
                 "incorrect sign on GL562 threshold edge {edge}",
             );
+        }
+    }
+
+    /// A dummy line carries no energy: it does not join the two sides of the surface.
+    #[test]
+    fn surface_boundary_is_not_closed_by_a_dummy_line() {
+        test_initialise().unwrap();
+        for dummy in [
+            "",
+            "A -> B [id=4 is_dummy=true]; A -> A [id=5 is_dummy=true];",
+        ] {
+            let source = format!(
+                "digraph bubble {{ graph [projector=1]; ext [style=invis]; node [num=1];
+                edge [num=1 particle=scalar_1]; ext -> A [id=0]; B -> ext [id=1];
+                A -> B [id=2 lmb_id=0]; A -> B [id=3]; {dummy} }}"
+            );
+            let model = utils::load_generic_model("scalars");
+            let graph = Graph::from_dot(&source, &model).unwrap().remove(0);
+            let surface = Esurface {
+                energies: [2, 3].map(EdgeIndex).into(),
+                external_shift: vec![(EdgeIndex(0), -1)],
+                vertex_set: VertexSet::dummy(),
+            };
+            let boundary = surface.oriented_boundary(&graph).unwrap();
+            let lines = boundary
+                .iter_edges_flow(&graph.underlying)
+                .map(|(flow, edge, _)| (edge, flow))
+                .collect_vec();
+            let expected = [2, 3].map(|edge| (EdgeIndex(edge), Flow::Source));
+            assert_eq!(lines, expected, "{dummy}");
         }
     }
 

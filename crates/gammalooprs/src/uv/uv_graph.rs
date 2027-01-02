@@ -8,18 +8,19 @@ use color_eyre::Result;
 use eyre::eyre;
 use linnet::half_edge::{
     HedgeGraph, PowersetIterator,
-    involution::Hedge,
+    involution::{EdgeIndex, Hedge},
     subgraph::{
-        Cycle, InternalSubGraph, ModifySubSet, PairwiseSubSetOps, SuBitGraph, SubGraphLike,
-        SubGraphOps, SubSetLike, SubSetOps, subset::SubSet,
+        Cycle, Inclusion, InternalSubGraph, ModifySubSet, PairwiseSubSetOps, SuBitGraph,
+        SubGraphLike, SubGraphOps, SubSetLike, SubSetOps, subset::SubSet,
     },
 };
 use symbolica::{
-    atom::{Atom, AtomCore, Symbol},
+    atom::{Atom, AtomCore, AtomView, Symbol},
     domains::atom::AtomField,
     function,
     poly::series::Series,
 };
+use symbolica_utils::AtomPrintExt;
 use tracing::debug;
 
 use crate::debug_tags;
@@ -101,7 +102,8 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         Self: AsRef<HedgeGraph<E, V, H>>,
     {
         let graph = self.as_ref();
-        graph.full_crown(subgraph).included_iter().any(|hedge| {
+        let boundary = self.dummy_less_full_crown(subgraph);
+        boundary.included_iter().any(|hedge| {
             let edge_id = graph[&hedge];
             graph[edge_id].is_massive(model)
         })
@@ -201,7 +203,7 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         spinneys: &mut Vec<Spinney>,
         medium: &MediumSettings,
     ) where
-        Self: AsRef<HedgeGraph<E, V, H>>,
+        Self: AsRef<HedgeGraph<E, V, H>> + FeynmanGraph,
     {
         if !medium.removes_vacuum() {
             return;
@@ -209,10 +211,11 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
 
         // The selected observable annihilates vacuum weights. An operation covering
         // all loops leaves no medium dependence, even when tree edges survive.
-        // Omit it before either 4D or 3D computation; spinneys contain no bridges.
+        // Omit it before either 4D or 3D computation; spinneys contain no bridges
+        // and no dummy lines.
         let graph = self.as_ref();
-        let full_observable =
-            InternalSubGraph::cleaned_filter_pessimist(graph.non_bridges(), graph);
+        let loops = graph.non_bridges_of(&self.no_dummy());
+        let full_observable = InternalSubGraph::cleaned_filter_pessimist(loops, graph);
         spinneys
             .retain(|spinney| spinney.subgraph.is_empty() || spinney.subgraph != full_observable);
     }
@@ -454,6 +457,63 @@ impl Graph {
         ))
     }
 
+    /// The numerator of a region on which an operation of the UV forest acts. A vertex that no line
+    /// of the region touches, only dummy lines or none, counts once, with the rest of the graph.
+    pub(crate) fn region_numerator<S: SubGraphLike + SubSetOps>(
+        &self,
+        region: &S,
+        without: &S,
+    ) -> Result<Numerator<AppliedFeynmanRule>> {
+        Numerator::default().fill_in_reduced(self, region, without, false)
+    }
+
+    /// The numerators of the dummy lines and of the vertices that no other line touches. They are
+    /// factors of the graph, outside every operation of the UV forest.
+    pub(crate) fn loose_numerator(&self) -> Result<Numerator<AppliedFeynmanRule>> {
+        self.numerator(&self.full_filter(), &self.no_dummy())
+    }
+
+    /// Refuse the momentum or the energy of a line of `loops`, the loops that are left after the
+    /// cuts, in [`Self::loose_numerator`]: the degree of a region would not count it, and no
+    /// counterterm would contain it. A line or a loop momentum that the graph does not have is
+    /// refused too; the import checks only the lines of `Q` and `Q3`.
+    pub(crate) fn ensure_loop_momenta_inside_regions(&self, loops: &SuBitGraph) -> Result<()> {
+        let n_edges = self.underlying.n_edges();
+        let basis = &self.loop_momentum_basis.loop_edges.raw;
+        let mut found = None;
+        let loose = self.loose_numerator()?.state.expr;
+        loose.expression().visitor(&mut |view| {
+            if let AtomView::Fun(momentum) = view {
+                let symbol = momentum.get_symbol();
+                let index = momentum.iter().next().and_then(|i| usize::try_from(i).ok());
+                let edge = if symbol == GS.loop_mom {
+                    index.and_then(|i| basis.get(i).copied())
+                } else if [GS.emr_mom, GS.emr_vec, GS.ose, GS.energy].contains(&symbol) {
+                    index.filter(|&i| i < n_edges).map(EdgeIndex)
+                } else {
+                    return true;
+                };
+                if edge.is_none_or(|edge| loops.intersects(&self[&edge].1)) {
+                    found = Some((view.to_owned(), edge.is_some()));
+                }
+            }
+            found.is_none()
+        });
+        match found {
+            None => Ok(()),
+            Some((momentum, false)) => Err(eyre!(
+                "graph '{}': {} in the numerator of a dummy line, or of a vertex that no propagator touches, names a line or a loop momentum that the graph does not have",
+                self.name,
+                momentum.to_bare_ordered_string()
+            )),
+            Some((momentum, true)) => Err(eyre!(
+                "graph '{}': the loop momentum or energy {} is in the numerator of a dummy line, or of a vertex that no propagator touches. UV subtraction supports it only in the numerators of the loop",
+                self.name,
+                momentum.to_bare_ordered_string()
+            )),
+        }
+    }
+
     /// The loop-momentum basis, loop count and scalar `d`-dimensional
     /// numerator from which the UV degree of `subgraph` is counted.
     fn power_counting_numerator<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(
@@ -463,7 +523,7 @@ impl Graph {
         let lmb = self.lmb_of(subgraph);
         let empty = self.underlying.empty_subgraph();
         let mut numerator = self
-            .numerator(subgraph, &empty)
+            .region_numerator(subgraph, &empty)
             .expect("graph numerator must have a valid tensor interface");
         numerator.state.expr =
             numerator.state.expr.undo_shorthands().expect(
@@ -651,7 +711,7 @@ impl UltravioletGraph for Graph {
     ) -> Result<Numerator<AppliedFeynmanRule>> {
         let num = Numerator::default();
 
-        num.fill_in_reduced(self, subgraph, without)
+        num.fill_in_reduced(self, subgraph, without, true)
     }
 
     /// Counts the degree on the numerator alone

@@ -804,15 +804,19 @@ impl Graph {
             .map(|(_, edge_id, _)| edge_id)
     }
 
+    /// The external and the tree lines. A dummy line carries no momentum and is neither.
     pub(crate) fn iter_non_loop_edges(
         &self,
     ) -> impl Iterator<Item = (HedgePair, EdgeIndex, EdgeData<&Edge>)> {
-        self.underlying.iter_edges().filter(|(_, edge_index, _)| {
-            self.loop_momentum_basis.edge_signatures[*edge_index]
-                .internal
-                .iter()
-                .all(|sign| sign.is_zero())
-        })
+        self.underlying
+            .iter_edges()
+            .filter(|(_, edge_index, edge)| {
+                !edge.data.is_dummy
+                    && self.loop_momentum_basis.edge_signatures[*edge_index]
+                        .internal
+                        .iter()
+                        .all(|sign| sign.is_zero())
+            })
     }
 
     pub(crate) fn get_source_and_target(&self) -> (HedgeNode, HedgeNode) {

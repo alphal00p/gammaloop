@@ -977,6 +977,8 @@ pub mod threshold_counterterms;
 pub use threshold_counterterms::*;
 
 #[cfg(test)]
+mod dummy_line_tests;
+#[cfg(test)]
 mod no_directive_equivalence_tests;
 #[cfg(test)]
 mod raised_cross_section_tests;

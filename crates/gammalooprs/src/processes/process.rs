@@ -32,7 +32,7 @@ use feynkit_generator::{
     Request, Selection,
 };
 
-use crate::graph::Graph;
+use crate::graph::{FeynmanGraph, Graph};
 use crate::model::Model;
 use crate::settings::global::GenerationSettings;
 
@@ -370,7 +370,7 @@ impl ProcessDefinition {
 
         for &(g, _) in &graphs {
             // don't know how the looop count is really intended, for now it doesn't matter I think
-            let lc = g.underlying.cyclotomatic_number(&g.full_filter());
+            let lc = g.underlying.cyclotomatic_number(&g.no_dummy());
             if lc < min_loop_count {
                 min_loop_count = lc;
             }

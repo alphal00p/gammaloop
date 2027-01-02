@@ -4,6 +4,7 @@ use color_eyre::Result;
 use feynkit_graph::expressions::GraphExpressions;
 use idenso::tensor::SymbolicTensor;
 use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph, SubGraphLike, SubSetOps};
+use symbolica::atom::Atom;
 use symbolica_utils::AtomPrintExt;
 use tracing::debug;
 use tracing::instrument;
@@ -27,7 +28,7 @@ impl Numerator<UnInit> {
         }
         let mut selected: SuBitGraph = graph.underlying.empty_subgraph();
         selected.union_with_iter(subgraph.included_iter());
-        self.fill_in_reduced(graph, &selected, &graph.underlying.empty_subgraph())
+        self.fill_in_reduced(graph, &selected, &graph.underlying.empty_subgraph(), true)
     }
     #[instrument(skip_all, fields(graph=%graph.name))]
     #[allow(clippy::wrong_self_convention)]
@@ -36,12 +37,19 @@ impl Numerator<UnInit> {
         graph: &Graph,
         subgraph: &S,
         ignore: &S,
+        with_loose_vertices: bool,
     ) -> Result<Numerator<AppliedFeynmanRule>> {
         let fragments = GraphExpressions::collect_numerator_fragments(
             &graph.underlying,
             subgraph,
             ignore,
-            |node, vertex| vertex.scoped_num(node),
+            |node, vertex| {
+                if with_loose_vertices || graph.iter_crown(node).any(|h| subgraph.includes(&h)) {
+                    vertex.scoped_num(node)
+                } else {
+                    Ok(SymbolicTensor::infer_indexed(Atom::one())?)
+                }
+            },
             |edge_id, edge| edge.scoped_num(edge_id),
             |edge| edge.is_dummy,
         )?;
