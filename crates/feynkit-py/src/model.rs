@@ -38,8 +38,8 @@ use pyo3_stub_gen::{PyStubType, TypeInfo};
 use crate::display;
 use crate::error;
 use crate::generation::{PyProcess, SelectorInput};
+use idenso::display::TensorDisplaySettings;
 use spenso::network::tags::mathml;
-use spynso3::display::DisplaySettings;
 use spynso3::expression::TensorExpression;
 use symbolica::api::python;
 use symbolica::api::python::{ConvertibleToExpression, PythonExpression};
@@ -3164,7 +3164,7 @@ impl From<Arc<Model>> for PyModel {
     fn from(inner: Arc<Model>) -> Self {
         for parameter in inner.parameters() {
             let symbol = symbol!(&format!("UFO::{}", parameter.name));
-            DisplaySettings::register_names(
+            TensorDisplaySettings::register_names(
                 symbol,
                 parameter.texname.as_deref().unwrap_or_default(),
                 // UFO models declare LaTeX names only, so use the labels derived from them.

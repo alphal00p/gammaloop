@@ -483,7 +483,8 @@ impl Model {
             let tensors = match kind {
                 LorentzStructure => is_lorentz_tensor,
                 VertexRule => is_color_tensor,
-                Propagator => is_tensor,
+                // Also an index outside these tensors, as in `spenso::mink(4,idx(1,1))`.
+                Propagator => is_indexed,
                 _ => no_tensor,
             };
             let mut found = None;
@@ -521,11 +522,15 @@ impl Model {
             };
             let mut names = names_in(parsed.read.as_view(), tensors);
             // A fixed argument and a number are checked as the model keeps them, and an index both
-            // ways: `mu(complexconjugate(1))` is kept as `mu(1)`.
+            // ways: `mu(complexconjugate(1))` is kept as `mu(1)`. A parameter or a coupling with the
+            // name of this function is no name of an index either.
             if let Some(lowered) = &parsed.lowered {
                 let is_kept = |form| matches!(form, Form::Fixed | Form::Undefined | Form::Index);
+                let is_replaced = declared
+                    .get(CONJUGATE)
+                    .is_none_or(|kind| is_callable(*kind));
                 names.retain(|(name, form)| {
-                    !is_kept(*form) || *form == Form::Index && name != CONJUGATE
+                    !is_kept(*form) || *form == Form::Index && !(is_replaced && name == CONJUGATE)
                 });
                 let lowered = names_in(lowered.as_view(), tensors);
                 names.extend(lowered.into_iter().filter(|(_, form)| is_kept(*form)));

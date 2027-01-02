@@ -356,6 +356,8 @@ fn an_index_with_a_declared_name_is_refused() {
         for (place, text) in [
             (PROPAGATOR, "1𝑖*Metric(1,NAME)*Metric(NAME,2)"),
             (PROPAGATOR, "1𝑖*Metric(1,mu(NAME))*Metric(mu(NAME),2)"),
+            (PROPAGATOR, "1𝑖*spenso::mink(4,idx(1,NAME))"),
+            (PROPAGATOR, "1𝑖*spenso::mink(4,dummy(NAME))"),
             (STRUCTURE, "Gamma(NAME,1,2)*Metric(NAME,3)"),
             (STRUCTURE, "Gamma(NAME(1),1,2)*Metric(NAME(1),3)"),
             (COLOR, "Identity(1,NAME)*Identity(NAME,1)"),
@@ -377,6 +379,14 @@ fn an_index_with_a_declared_name_is_refused() {
     for name in ["GC", "half"] {
         let text = format!("Gamma(mu,1,2)*Metric(mu,3+complexconjugate({name})-conj({name}))");
         assert_refused(with(STRUCTURE, &text), &[&format!("'{name}', {reason}")]);
+    }
+    let text = "Gamma(3+complexconjugate*(complexconjugate(1)-1),1,2)";
+    let name = "complexconjugate";
+    let coupling = json!({"name": name, "expression": "1𝑖*ee", "orders": [], "value": null});
+    for (list, new) in [("couplings", coupling), ("parameters", external(name, 1.0))] {
+        let mut definition = with(STRUCTURE, text);
+        push(&mut definition, list, new);
+        assert_refused(definition, &[&format!("'{name}', {reason}")]);
     }
     // Another symbol than the parameter `half`.
     let other = "Gamma(symbolica::half,1,2)*Metric(symbolica::half,3)";

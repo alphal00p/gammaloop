@@ -448,7 +448,8 @@ impl PyAmplitude {
     /// max_diagrams : int or None, optional
     ///     Maximum displayed contributions (default 6); None includes all, 0 none.
     /// term_settings : DisplaySettings, optional
-    ///     Tensor notation settings for each weighted contribution.
+    ///     Tensor notation settings for each weighted contribution, and the default
+    ///     tensor settings of half-edge indices in the diagrams.
     ///
     #[pyo3(signature = (*, config=None, style=None, max_diagrams=Some(6), term_settings=None),
         text_signature = "($self, *, config=None, style=None, max_diagrams=6, term_settings=None)")]
@@ -464,6 +465,9 @@ impl PyAmplitude {
         let limit = max_diagrams.unwrap_or(total);
         let defaults = DisplaySettings::default();
         let settings = term_settings.unwrap_or(&defaults);
+        // Diagrams print half-edge indices as the terms beside them, unless the
+        // style selects its own tensor settings.
+        let style = PyDiagramStyle::with_tensor_defaults(style, term_settings);
         // An explicit full rendering populates the contiguous term slice directly to
         // avoid retaining duplicate individual slots. A bounded preview materializes
         // only its displayed entries, even when they happen to be all of them.
@@ -501,7 +505,7 @@ impl PyAmplitude {
                 .map(|diagram| PyFeynmanDiagram::from(Arc::clone(diagram))),
             Some(&terms),
             config,
-            style,
+            style.as_ref(),
             limit,
         )
     }

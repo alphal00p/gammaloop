@@ -23,7 +23,6 @@ use rayon::iter::{IntoParallelRefMutIterator, ParallelIterator};
 
 use spenso::algebra::complex::Complex;
 use symbolica::atom::Atom;
-use symbolica::evaluate::OptimizationSettings;
 use symbolica::numerical_integration::{Grid, Sample};
 use three_dimensional_reps::utils::rank_i64;
 use tracing::{debug, info, instrument, warn};
@@ -3382,24 +3381,6 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
                     self.format_overlap_structure(group_id, &overlap)
                 );
 
-                let loop_number = self
-                    .data
-                    .graph_terms
-                    .first()
-                    .unwrap()
-                    .graph
-                    .get_loop_number();
-                let model_params = self
-                    .data
-                    .graph_terms
-                    .first()
-                    .unwrap()
-                    .param_builder
-                    .pairs
-                    .model_parameters
-                    .params
-                    .clone();
-
                 for graph_id in self.data.graph_group_structure[group_id].into_iter() {
                     let graph_term = &mut self.data.graph_terms[graph_id];
                     if !graph_term.threshold_counterterm.legacy_equivalent {
@@ -3407,35 +3388,9 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
                             crate::subtraction::overlap::OverlapStructure::new_empty();
                         continue;
                     }
-                    let max_required_order = graph_term
-                        .threshold_counterterm
-                        .raised_data
-                        .raised_groups
-                        .iter()
-                        .map(|raised_group| raised_group.max_occurence)
-                        .max()
-                        .unwrap_or(0);
-                    let max_required_power = (2 * (max_required_order / 2 + 1)) as i32;
-
-                    let mut localized_overlap = overlap.localized_to_existing_surfaces(
+                    let localized_overlap = overlap.localized_to_existing_surfaces(
                         &graph_term.threshold_counterterm.local_esurface_exists,
                     );
-                    localized_overlap
-                        .build_evaluators(
-                            &self.data.group_derived_data[group_id].esurface_atoms,
-                            &OptimizationSettings::default(),
-                            loop_number,
-                            external_moms.len(),
-                            model_params.clone(),
-                            max_required_power,
-                        )
-                        .with_context(|| {
-                            format!(
-                                "Failed to build graph-local multi-channeling evaluators for group {} graph {}",
-                                group_id.0, graph_term.graph.name
-                            )
-                        })?;
-
                     crate::debug_tags!(#integration, #subtraction, #threshold, #inspect, #overlap;
                         stage = "amplitude_threshold_localized_overlap",
                         group_id = group_id.0,

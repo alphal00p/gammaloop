@@ -28,6 +28,7 @@ mod dot;
 pub mod expressions;
 mod finalization;
 pub use finalization::DiagramFinalizationMap;
+mod half_edge_labels;
 mod integrals;
 #[cfg(test)]
 mod lazy_tests;
@@ -53,7 +54,7 @@ use numerator_interface::SourceNotation;
 pub use numerator_interface::{NumeratorInterface, NumeratorSourceLabels, SourceNotationCache};
 pub use power_counting::DOD;
 #[cfg(feature = "svg")]
-pub use scene::SceneOptions;
+pub use scene::{SceneOptions, paint_theme, themed_svg, with_svg_style};
 
 // Symbolica does not permit adding tags after a bare symbol with the same name
 // has been registered. Claim graph index, wavefunction and Lorentz heads during global state
@@ -89,6 +90,7 @@ pub use feynkit_kinematics::MomentumSignature;
 use feynkit_kinematics::Signature;
 use feynkit_model::{Model, ModelError, ModelFingerprint, Particle, ParticleId, VertexRuleId};
 use idenso::cook::CookingError;
+use idenso::display::DisplaySettingsError;
 use idenso::tensor::SymbolicTensor;
 use idenso::tensor::composition::TensorCompositionError;
 use idenso::tensor::inference::{InterfaceInference, TensorInferenceError};
@@ -101,6 +103,7 @@ use linnet::parser::set::DotGraphSet;
 use linnet::parser::{DotEdgeData, DotGraph, DotHedgeData, DotVertexData, GlobalData};
 use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
+use spenso::network::tags::mathml::ExportError;
 use spenso::shadowing::TensorCollectFilter;
 use spenso::structure::abstract_index::AbstractIndexError;
 use spenso::structure::dimension::DIMENSION_SYMBOLS;
@@ -774,6 +777,12 @@ pub enum DiagramError {
     /// Native drawing settings were rejected by the scene configuration owner.
     #[error("invalid scene configuration: {0}")]
     SceneConfiguration(String),
+    /// The tensor display settings of index labels hold an undocumented value.
+    #[error(transparent)]
+    TensorDisplay(#[from] DisplaySettingsError),
+    /// A tensor index label could not be exported as complete MathML.
+    #[error(transparent)]
+    IndexLabel(#[from] ExportError),
     #[error("failed to format DOT")]
     Formatting(#[from] std::fmt::Error),
     #[error("failed to write diagram: {0}")]

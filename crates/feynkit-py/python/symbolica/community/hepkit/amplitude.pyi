@@ -226,7 +226,8 @@ class Amplitude:
         max_diagrams : int or None, optional
             Maximum displayed contributions (default 6); None includes all, 0 none.
         term_settings : DisplaySettings, optional
-            Tensor notation settings for each weighted contribution.
+            Tensor notation settings for each weighted contribution, and the default
+            tensor settings of half-edge indices in the diagrams.
         """
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
         r"""

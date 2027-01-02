@@ -146,12 +146,13 @@ points = [
   [0.22, 0.29, 0.15, 0.23, 0.25, 0.19, 0.61, 0.7, 0.34, 0.24, 0.25, 0.46],
 ]
 
-# One save writes a small Symbolica archive. Repeating it in one process keeps
-# the export cost visible above CLI startup and the single load.
+# One save writes a small Symbolica archive. Repeating it in one process lifts
+# the cost of an unbuffered export, about 3.5 ms per save on a hosted runner,
+# well above the absolute threshold.
 [state-io]
 card = "gluon-self-energy-state-io.toml"
 bench_duration_seconds = 0.75
-state_saves_per_process = 20
+state_saves_per_process = 50
 required_metrics = ["generation_seconds", "state_save_seconds", "state_load_seconds", "warm_runtime_seconds_per_sample", "generation_peak_ram_bytes"]
 
 [state-io.corpus]
