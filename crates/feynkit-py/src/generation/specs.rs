@@ -783,7 +783,7 @@ perturbative : Mapping[str, int] | None
     A cut matches when its extra particles number at most the sum of the powers and
     are all massless particles of vertex rules carrying one of the named orders, so
     ``{"QCD": 1}`` admits one extra gluon or massless quark, as in a real-emission
-    correction."#
+    correction. Only rules of role ``"tree"`` count."#
     };
 }
 
@@ -1478,7 +1478,8 @@ zero_flow_edges : bool
     them. Default False, which also removes the tadpoles hanging from such bridges.
 max_vertices : int | None
     Largest number of internal interaction vertices, None for no bound. Models with
-    one- or two-point vertex rules need a bound to keep the search finite.
+    one- or two-point vertex rules need a bound to keep the search finite, unless the
+    maximum of a coupling order limits how often each of these rules occurs.
 self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
     Veto of self-energy insertions on external legs, as GammaLoop's
     ``--filter-selfenergies``: loops cut off with exactly one leg by an internal bridge
@@ -1559,6 +1560,11 @@ external leg together with a loop. ``self_energies`` follows GammaLoop's
 momentum. ``leg_insertions`` follows QGRAF's ``onshell`` and vetoes every such
 insertion, including snails and tadpoles cut off with the leg; a snail at a vertex
 holding two legs, or a tadpole on a propagator between legs, is not one.
+
+Both keep a counterterm with two legs on an external leg, because it has no loop; the
+propagator next to it carries the momentum of the leg, so it diverges on shell if the
+masses agree. To leave out such a rule, name it in ``exclude_vertices``, which removes
+it from internal lines as well, or drop only these diagrams with a ``select`` hook.
 
 ``TopologyRules.qgraf(...)`` translates QGRAF ``options`` keywords:
 
@@ -1849,7 +1855,8 @@ impl PyTopologyRules {
     ///     them.
     /// max_vertices : int | None
     ///     Largest number of internal interaction vertices, None for no bound. Models with
-    ///     one- or two-point vertex rules need a bound to keep the search finite.
+    ///     one- or two-point vertex rules need a bound to keep the search finite, unless the
+    ///     maximum of a coupling order limits how often each of these rules occurs.
     /// self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
     ///     Veto of self-energy insertions on external legs, cut off with exactly one leg by
     ///     an internal bridge and with a loop carrying that leg's momentum, by the mass of
@@ -1955,7 +1962,8 @@ impl PyTopologyRules {
     ///     them.
     /// max_vertices : int | None
     ///     Largest number of internal interaction vertices, None for no bound. Models with
-    ///     one- or two-point vertex rules need a bound to keep the search finite.
+    ///     one- or two-point vertex rules need a bound to keep the search finite, unless the
+    ///     maximum of a coupling order limits how often each of these rules occurs.
     /// self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
     ///     Veto of self-energy insertions on external legs, cut off with exactly one leg by
     ///     an internal bridge and with a loop carrying that leg's momentum, by the mass of
@@ -2067,7 +2075,8 @@ impl PyTopologyRules {
     ///     them.
     /// max_vertices : int | None
     ///     Largest number of internal interaction vertices, None for no bound. Models with
-    ///     one- or two-point vertex rules need a bound to keep the search finite.
+    ///     one- or two-point vertex rules need a bound to keep the search finite, unless the
+    ///     maximum of a coupling order limits how often each of these rules occurs.
     /// self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
     ///     Veto of self-energy insertions on external legs, cut off with exactly one leg by
     ///     an internal bridge and with a loop carrying that leg's momentum, by the mass of
@@ -2308,8 +2317,8 @@ orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] | None
     separates, the amplitude and its complex conjugate, keyed by coupling-order
     name. Only plain bounds apply: a mapping constrains plain orders exactly as
     ``Orders(plain=...)``, and an ``Orders`` with squared or perturbative orders
-    raises GenerationError when the request is validated. None imposes no
-    constraint.
+    raises GenerationError when the request is validated. The order that counts the
+    loops of counterterms is 0 unless it is named here or in the orders of the request.
 loops : Range | int | tuple[int, int | None] | None
     Allowed loop count of each of the two amplitudes a physical cut separates, so
     ``0`` keeps only cuts between tree amplitudes. An int is an exact count, a pair

@@ -37,9 +37,9 @@ use crate::{
 
 pub use feynkit_model::{
     Coupling, CouplingId, LorentzStructure, LorentzStructureId, Model, ModelFingerprint,
-    ModelFormFactor, ModelFormFactorId, ModelFunction, ModelFunctionId, Order, OrderId, Parameter,
-    ParameterId, ParameterNature, ParameterType, Particle, ParticleId, Propagator, PropagatorId,
-    VertexRule, VertexRuleId,
+    ModelFormFactor, ModelFormFactorId, ModelFunction, ModelFunctionId, Order, OrderId, OrderKind,
+    Parameter, ParameterId, ParameterNature, ParameterType, Particle, ParticleId, Propagator,
+    PropagatorId, VertexRole, VertexRule, VertexRuleId,
 };
 
 /// Parameter-card representation used at GammaLoop's precision boundary.
@@ -493,6 +493,10 @@ impl ModelGammaLoopExt for Model {
     fn unresolved_particles(&self) -> HashMap<String, BTreeSet<ParticleId>> {
         let mut unresolved = HashMap::<String, BTreeSet<ParticleId>>::new();
         for vertex_rule in self.vertex_rules() {
+            // As in `feynkit_generator::unresolved_cut_content`.
+            if vertex_rule.role != VertexRole::Tree {
+                continue;
+            }
             let massless = vertex_rule
                 .particles
                 .iter()
@@ -571,8 +575,12 @@ impl ModelGammaLoopExt for Model {
             self.orders()
                 .iter()
                 .map(|order| {
+                    let kind = match order.kind {
+                        OrderKind::Coupling => String::new(),
+                        kind => format!(", kind: {kind}"),
+                    };
                     format!(
-                        "{} (expansion order: {}, hierarchy: {})",
+                        "{} (expansion order: {}, hierarchy: {}{kind})",
                         order.name, order.expansion_order, order.hierarchy
                     )
                 })
@@ -670,6 +678,13 @@ impl ModelGammaLoopExt for Model {
                     })
                     .join(", ");
                 let _ = write!(output, "\n  {:<20} {}", rule.name, particles);
+                if rule.role != VertexRole::Tree {
+                    let _ = write!(
+                        output,
+                        "  role: {}, loop order: {}",
+                        rule.role, rule.loop_order
+                    );
+                }
             }
         } else {
             output.push_str(" [hidden]");
@@ -1107,7 +1122,7 @@ mod tests {
     use feynkit_generator::FeynmanDiagramRulesExt;
     use feynkit_graph::DotDiagram;
     use idenso::tensor::{ContractSettings, SymbolicTensor};
-    use serde_json::json;
+    use serde_json::{Value, json};
     use spenso::network::library::symbolic::ETS;
     use spenso::structure::TensorStructure;
     use spenso::tensors::data::HasTensorData;
@@ -1132,6 +1147,36 @@ mod tests {
             let mut model = Model::from_json(&split).unwrap();
             assert!(model.recompute_dependents().is_err(), "{dimension}");
         }
+    }
+
+    #[test]
+    fn the_description_marks_counterterms_only() {
+        let version_1 = Model::phi4();
+        let mut definition: Value = serde_json::from_str(&version_1.to_json().unwrap()).unwrap();
+        definition["schema_version"] = json!(2);
+        let describe = |model: &Model| model.get_description(false, false, true, false);
+        let version_2 = Model::from_json(&definition.to_string()).unwrap();
+        assert_eq!(describe(&version_2), describe(&version_1));
+
+        let order = json!({
+            "name": "CT", "expansion_order": 99, "hierarchy": 1, "kind": "loop_counterterm"
+        });
+        definition["orders"].as_array_mut().unwrap().push(order);
+        definition["couplings"][0]["orders"] = json!([["SCALAR", 2], ["CT", 1]]);
+        definition["vertex_rules"][0]["role"] = json!("ct_finite");
+        definition["vertex_rules"][0]["loop_order"] = json!(1);
+        let model = Model::from_json(&definition.to_string()).unwrap();
+        let text = describe(&model);
+        for part in [
+            "CT (expansion order: 99, hierarchy: 1, kind: loop_counterterm)",
+            "phi, phi, phi, phi  role: ct_finite, loop order: 1",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+        assert_eq!(text.matches("kind").count(), 1, "{text}");
+        // A counterterm makes no particle unresolved, as in the generator.
+        assert!(version_2.unresolved_particles().contains_key("SCALAR"));
+        assert!(model.unresolved_particles().is_empty());
     }
 
     #[test]

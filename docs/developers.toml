@@ -692,7 +692,9 @@ anchor = "impl Request {"
 # the scope combines main's explicit-LMB group application, map_ordered granularity and
 # leg_insertions explain with DiagramSet::feynman_rules and the sharded-cache test reads;
 # stage ownership and canonical order are unchanged.
-digest = "e0d535003bca34b40cb4b6aee0c7a1dfd7070843"
+# Reviewed 2026-12-28: the report, the counts and explain name the counterterm rules that a request leaves out by not naming
+# their coupling order. The architecture records the default; the stages are unchanged.
+digest = "9f334dc8443a8a1482629c37ecc550e914d578c6"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -764,7 +766,10 @@ anchor = "pub struct Model {"
 # keeps its version; coupling_sign owns the resulting sign and has_graph_sign names the rules whose
 # graphs have a fermion sign, both recorded in the architecture. Bar(...) and Hat(...) are refused.
 # Model ownership is unchanged, and so are the serialization and fingerprints of version 1 models.
-digest = "5f1a80fb6979989cd8b0b632ed33b38263e70ceb"
+# Reviewed 2026-12-27: version 2 also has role and loop_order of a vertex rule and kind of a coupling order, which
+# are compared when the model is built. The architecture records them; the serialization and fingerprints of
+# version 1 models are unchanged.
+digest = "3b30fc58a6affecde65f003155a721b274e9d77e"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -943,7 +948,9 @@ anchor = "pub struct FeynmanDiagram {"
 # Rebased 2026-12-31 (pending owner confirmation): the scope combines the split-index checks of
 # #498 and the hat_dimension registration of #495 with the half-edge label exports; their
 # contracts are unchanged.
-digest = "c4b870aad00a50e873e0066de53cf305f8e10808"
+# No graph-ownership impact 2026-12-27: a test covers that short DOT infers rules of role tree only, which the
+# architecture records.
+digest = "4382fb98943b3833e5ec3c45af9841227e74f418"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"

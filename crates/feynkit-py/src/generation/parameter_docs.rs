@@ -39,19 +39,22 @@ macro_rules! amplitude_orders_parameter_doc {
     these bounds. In a mapping such as ``{"QED": 2}``, an integer selects an exact power
     and a ``(minimum, maximum)`` pair selects an inclusive range (``None`` leaves the
     upper bound open). Pass an ``Orders`` object to also constrain squared interference
-    orders. Defaults to ``None`` (no coupling-order constraint)."#
+    orders. The order that counts the loops of counterterms is 0 unless it is named.
+    Defaults to ``None`` (no other constraint)."#
     };
 }
 
 macro_rules! cross_section_orders_parameter_doc {
     () => {
         r#"orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
-    Coupling-order constraints keyed by model coupling names such as ``"QCD"`` or
-    ``"QED"``. In a mapping such as ``{"QED": 2}``, an integer selects an exact power and
-    a ``(minimum, maximum)`` pair selects an inclusive range (``None`` leaves the upper
+    Coupling-order constraints of the whole forward graph, keyed by model coupling names
+    such as ``"QCD"`` or ``"QED"``; ``CutAmplitude`` has those of each side of a cut. In a
+    mapping such as ``{"QED": 2}``, an integer selects an exact power and a
+    ``(minimum, maximum)`` pair selects an inclusive range (``None`` leaves the upper
     bound open). Pass an ``Orders`` object to also constrain squared interference orders
-    and perturbative expansion powers for cut resolution. Defaults to ``None`` (no
-    coupling-order constraint)."#
+    and perturbative expansion powers for cut resolution. The order that counts the loops
+    of counterterms is 0 unless one of the two names it. Defaults to ``None`` (no
+    other constraint)."#
     };
 }
 
@@ -233,7 +236,8 @@ zero_flow_edges : bool or None, optional
 max_vertices : int or None, optional
     Upper bound on the number of internal interaction vertices in a diagram. Required to
     keep generation finite in models with one- or two-point vertices such as mass
-    insertions. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
+    insertions, unless the maximum of a coupling order limits how often each of these
+    rules occurs. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
 self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
     Filter out self-energy insertions on external legs — loop corrections cut off
     together with a single external leg by an internal bridge and carrying that leg's

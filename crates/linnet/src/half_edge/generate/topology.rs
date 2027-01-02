@@ -48,8 +48,8 @@ use super::view::{Prune, State as View, VertexSet};
 use super::AbortCheck;
 use crate::half_edge::canon::{factorial, mix, scaled, NodeCanon, Orbits};
 
-/// Largest number of vertices: neighbour sets are `u64` bit sets.
-pub(crate) const MAX_VERTICES: usize = 64;
+/// Largest number of vertices of a generated graph: neighbour sets are `u64` bit sets.
+pub const MAX_VERTICES: usize = 64;
 
 /// Bounds for one loop order.
 #[derive(Debug)]

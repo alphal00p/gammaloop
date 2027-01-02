@@ -483,7 +483,8 @@ class AmplitudeRequest:
         ----------
         n : int
             The largest number of internal interaction vertices a diagram may have. Models
-            with one- or two-point vertex rules need such a bound to keep the search finite.
+            with one- or two-point vertex rules need such a bound to keep the search finite,
+            unless the maximum of a coupling order limits how often each of them occurs.
         """
     def fermion_loops(self, bounds: Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]) -> AmplitudeRequest:
         r"""
@@ -1158,6 +1159,9 @@ class AmplitudeRequest:
         objects instead, use
         ``generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
 
+        A ``UserWarning`` shows up to five of the counterterm rules that the request leaves out,
+        and the number of the others; ``GenerationReport.omitted_counterterms`` lists them all.
+
         Examples
         --------
         Using the setup in this class example:
@@ -1350,6 +1354,20 @@ class Counts:
         Using the setup in this class example:
 
         >>> assert sum(c.diagrams for c in counts.per_loop.values()) == counts.diagrams
+        """
+    @property
+    def omitted_counterterms(self) -> builtins.list[builtins.str]:
+        r"""
+        The names of the counterterm rules that the request leaves out.
+
+        It leaves them out by not naming the coupling order that counts their loops. The list
+        is empty if there are none.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert counts.omitted_counterterms == []
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -1792,7 +1810,8 @@ class CrossSectionRequest:
         ----------
         n : int
             The largest number of internal interaction vertices a diagram may have. Models
-            with one- or two-point vertex rules need such a bound to keep the search finite.
+            with one- or two-point vertex rules need such a bound to keep the search finite,
+            unless the maximum of a coupling order limits how often each of them occurs.
         """
     def fermion_loops(self, bounds: Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]) -> CrossSectionRequest:
         r"""
@@ -2496,8 +2515,8 @@ class CutAmplitude:
         separates, the amplitude and its complex conjugate, keyed by coupling-order
         name. Only plain bounds apply: a mapping constrains plain orders exactly as
         ``Orders(plain=...)``, and an ``Orders`` with squared or perturbative orders
-        raises GenerationError when the request is validated. None imposes no
-        constraint.
+        raises GenerationError when the request is validated. The order that counts the
+        loops of counterterms is 0 unless it is named here or in the orders of the request.
     loops : Range | int | tuple[int, int | None] | None
         Allowed loop count of each of the two amplitudes a physical cut separates, so
         ``0`` keeps only cuts between tree amplitudes. An int is an exact count, a pair
@@ -2541,8 +2560,8 @@ class CutAmplitude:
             separates, the amplitude and its complex conjugate, keyed by coupling-order
             name. Only plain bounds apply: a mapping constrains plain orders exactly as
             ``Orders(plain=...)``, and an ``Orders`` with squared or perturbative orders
-            raises GenerationError when the request is validated. None imposes no
-            constraint.
+            raises GenerationError when the request is validated. The order that counts the
+            loops of counterterms is 0 unless it is named here or in the orders of the request.
         loops : Range | int | tuple[int, int | None] | None
             Allowed loop count of each of the two amplitudes a physical cut separates, so
             ``0`` keeps only cuts between tree amplitudes. An int is an exact count, a pair
@@ -6117,6 +6136,9 @@ class FeynmanDiagramSet:
         terms are constructed lazily when indexed, rendered, or summed via
         ``terms``, ``expression``, or ``squared``.
 
+        A ``UserWarning`` shows up to five of the counterterm rules that the request left out,
+        and the number of the others; ``GenerationReport.omitted_counterterms`` lists them all.
+
         Examples
         --------
         Using the setup in this class example:
@@ -6360,6 +6382,20 @@ class GenerationReport:
         Using the setup in this class example:
 
         >>> assert report.zero_numerator_count == 0
+        """
+    @property
+    def omitted_counterterms(self) -> builtins.list[builtins.str]:
+        r"""
+        The names of the counterterm rules that the request leaves out.
+
+        It leaves them out by not naming the coupling order that counts their loops. The list
+        is empty if there are none.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert report.omitted_counterterms == []
         """
     @property
     def completed(self) -> builtins.bool:
@@ -7452,7 +7488,7 @@ class Orders:
         A cut matches when its extra particles number at most the sum of the powers and
         are all massless particles of vertex rules carrying one of the named orders, so
         ``{"QCD": 1}`` admits one extra gluon or massless quark, as in a real-emission
-        correction.
+        correction. Only rules of role ``"tree"`` count.
     """
     def __new__(cls, *, plain: typing.Optional[typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, squared: typing.Optional[typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, perturbative: typing.Optional[typing.Mapping[builtins.str, builtins.int]] = None) -> Orders:
         r"""
@@ -7480,7 +7516,7 @@ class Orders:
             A cut matches when its extra particles number at most the sum of the powers and
             are all massless particles of vertex rules carrying one of the named orders, so
             ``{"QCD": 1}`` admits one extra gluon or massless quark, as in a real-emission
-            correction.
+            correction. Only rules of role ``"tree"`` count.
         """
     def max(self, name: builtins.str, maximum: builtins.int) -> Orders:
         r"""
@@ -8265,7 +8301,8 @@ class Process:
             these bounds. In a mapping such as ``{"QED": 2}``, an integer selects an exact power
             and a ``(minimum, maximum)`` pair selects an inclusive range (``None`` leaves the
             upper bound open). Pass an ``Orders`` object to also constrain squared interference
-            orders. Defaults to ``None`` (no coupling-order constraint).
+            orders. The order that counts the loops of counterterms is 0 unless it is named.
+            Defaults to ``None`` (no other constraint).
         restrict : Restrict or None, optional
             Pre-built particle and vertex restrictions, validated against the model. Defaults to
             ``None`` (no restrictions). Cannot be combined with ``only_particles``,
@@ -8336,7 +8373,8 @@ class Process:
         max_vertices : int or None, optional
             Upper bound on the number of internal interaction vertices in a diagram. Required to
             keep generation finite in models with one- or two-point vertices such as mass
-            insertions. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
+            insertions, unless the maximum of a coupling order limits how often each of these
+            rules occurs. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
             Filter out self-energy insertions on external legs — loop corrections cut off
             together with a single external leg by an internal bridge and carrying that leg's
@@ -8422,6 +8460,9 @@ class Process:
         ``amplitude_request``, numerator options of ``generate_diagrams``, and amplitude options
         ``dimension`` and ``real``.
 
+        A ``UserWarning`` shows up to five of the counterterm rules that the request leaves out,
+        and the number of the others; ``GenerationReport.omitted_counterterms`` lists them all.
+
         Examples
         --------
         Using the setup in the ``Process`` class example:
@@ -8442,7 +8483,8 @@ class Process:
             these bounds. In a mapping such as ``{"QED": 2}``, an integer selects an exact power
             and a ``(minimum, maximum)`` pair selects an inclusive range (``None`` leaves the
             upper bound open). Pass an ``Orders`` object to also constrain squared interference
-            orders. Defaults to ``None`` (no coupling-order constraint).
+            orders. The order that counts the loops of counterterms is 0 unless it is named.
+            Defaults to ``None`` (no other constraint).
         restrict : Restrict or None, optional
             Pre-built particle and vertex restrictions, validated against the model. Defaults to
             ``None`` (no restrictions). Cannot be combined with ``only_particles``,
@@ -8513,7 +8555,8 @@ class Process:
         max_vertices : int or None, optional
             Upper bound on the number of internal interaction vertices in a diagram. Required to
             keep generation finite in models with one- or two-point vertices such as mass
-            insertions. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
+            insertions, unless the maximum of a coupling order limits how often each of these
+            rules occurs. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
             Filter out self-energy insertions on external legs — loop corrections cut off
             together with a single external leg by an internal bridge and carrying that leg's
@@ -8664,12 +8707,14 @@ class Process:
             gives ``loops=1``). Pass an integer for an exact loop order, an inclusive
             ``(minimum, maximum)`` pair for a range, or a forward ``Loops`` specification.
         orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
-            Coupling-order constraints keyed by model coupling names such as ``"QCD"`` or
-            ``"QED"``. In a mapping such as ``{"QED": 2}``, an integer selects an exact power and
-            a ``(minimum, maximum)`` pair selects an inclusive range (``None`` leaves the upper
+            Coupling-order constraints of the whole forward graph, keyed by model coupling names
+            such as ``"QCD"`` or ``"QED"``; ``CutAmplitude`` has those of each side of a cut. In a
+            mapping such as ``{"QED": 2}``, an integer selects an exact power and a
+            ``(minimum, maximum)`` pair selects an inclusive range (``None`` leaves the upper
             bound open). Pass an ``Orders`` object to also constrain squared interference orders
-            and perturbative expansion powers for cut resolution. Defaults to ``None`` (no
-            coupling-order constraint).
+            and perturbative expansion powers for cut resolution. The order that counts the loops
+            of counterterms is 0 unless one of the two names it. Defaults to ``None`` (no
+            other constraint).
         restrict : Restrict or None, optional
             Pre-built particle and vertex restrictions, validated against the model. Defaults to
             ``None`` (no restrictions). Cannot be combined with ``only_particles``,
@@ -8735,7 +8780,8 @@ class Process:
         max_vertices : int or None, optional
             Upper bound on the number of internal interaction vertices in a diagram. Required to
             keep generation finite in models with one- or two-point vertices such as mass
-            insertions. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
+            insertions, unless the maximum of a coupling order limits how often each of these
+            rules occurs. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
             Filter out self-energy insertions on external legs — loop corrections cut off
             together with a single external leg by an internal bridge and carrying that leg's
@@ -8851,7 +8897,8 @@ class Process:
             these bounds. In a mapping such as ``{"QED": 2}``, an integer selects an exact power
             and a ``(minimum, maximum)`` pair selects an inclusive range (``None`` leaves the
             upper bound open). Pass an ``Orders`` object to also constrain squared interference
-            orders. Defaults to ``None`` (no coupling-order constraint).
+            orders. The order that counts the loops of counterterms is 0 unless it is named.
+            Defaults to ``None`` (no other constraint).
         restrict : Restrict or None, optional
             Pre-built particle and vertex restrictions, validated against the model. Defaults to
             ``None`` (no restrictions). Cannot be combined with ``only_particles``,
@@ -8922,7 +8969,8 @@ class Process:
         max_vertices : int or None, optional
             Upper bound on the number of internal interaction vertices in a diagram. Required to
             keep generation finite in models with one- or two-point vertices such as mass
-            insertions. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
+            insertions, unless the maximum of a coupling order limits how often each of these
+            rules occurs. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
             Filter out self-energy insertions on external legs — loop corrections cut off
             together with a single external leg by an internal bridge and carrying that leg's
@@ -9066,7 +9114,8 @@ class Process:
             these bounds. In a mapping such as ``{"QED": 2}``, an integer selects an exact power
             and a ``(minimum, maximum)`` pair selects an inclusive range (``None`` leaves the
             upper bound open). Pass an ``Orders`` object to also constrain squared interference
-            orders. Defaults to ``None`` (no coupling-order constraint).
+            orders. The order that counts the loops of counterterms is 0 unless it is named.
+            Defaults to ``None`` (no other constraint).
         restrict : Restrict or None, optional
             Pre-built particle and vertex restrictions, validated against the model. Defaults to
             ``None`` (no restrictions). Cannot be combined with ``only_particles``,
@@ -9137,7 +9186,8 @@ class Process:
         max_vertices : int or None, optional
             Upper bound on the number of internal interaction vertices in a diagram. Required to
             keep generation finite in models with one- or two-point vertices such as mass
-            insertions. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
+            insertions, unless the maximum of a coupling order limits how often each of these
+            rules occurs. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
             Filter out self-energy insertions on external legs — loop corrections cut off
             together with a single external leg by an internal bridge and carrying that leg's
@@ -9275,12 +9325,14 @@ class Process:
             gives ``loops=1``). Pass an integer for an exact loop order, an inclusive
             ``(minimum, maximum)`` pair for a range, or a forward ``Loops`` specification.
         orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
-            Coupling-order constraints keyed by model coupling names such as ``"QCD"`` or
-            ``"QED"``. In a mapping such as ``{"QED": 2}``, an integer selects an exact power and
-            a ``(minimum, maximum)`` pair selects an inclusive range (``None`` leaves the upper
+            Coupling-order constraints of the whole forward graph, keyed by model coupling names
+            such as ``"QCD"`` or ``"QED"``; ``CutAmplitude`` has those of each side of a cut. In a
+            mapping such as ``{"QED": 2}``, an integer selects an exact power and a
+            ``(minimum, maximum)`` pair selects an inclusive range (``None`` leaves the upper
             bound open). Pass an ``Orders`` object to also constrain squared interference orders
-            and perturbative expansion powers for cut resolution. Defaults to ``None`` (no
-            coupling-order constraint).
+            and perturbative expansion powers for cut resolution. The order that counts the loops
+            of counterterms is 0 unless one of the two names it. Defaults to ``None`` (no
+            other constraint).
         restrict : Restrict or None, optional
             Pre-built particle and vertex restrictions, validated against the model. Defaults to
             ``None`` (no restrictions). Cannot be combined with ``only_particles``,
@@ -9346,7 +9398,8 @@ class Process:
         max_vertices : int or None, optional
             Upper bound on the number of internal interaction vertices in a diagram. Required to
             keep generation finite in models with one- or two-point vertices such as mass
-            insertions. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
+            insertions, unless the maximum of a coupling order limits how often each of these
+            rules occurs. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
             Filter out self-energy insertions on external legs — loop corrections cut off
             together with a single external leg by an internal bridge and carrying that leg's
@@ -9491,12 +9544,14 @@ class Process:
             gives ``loops=1``). Pass an integer for an exact loop order, an inclusive
             ``(minimum, maximum)`` pair for a range, or a forward ``Loops`` specification.
         orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
-            Coupling-order constraints keyed by model coupling names such as ``"QCD"`` or
-            ``"QED"``. In a mapping such as ``{"QED": 2}``, an integer selects an exact power and
-            a ``(minimum, maximum)`` pair selects an inclusive range (``None`` leaves the upper
+            Coupling-order constraints of the whole forward graph, keyed by model coupling names
+            such as ``"QCD"`` or ``"QED"``; ``CutAmplitude`` has those of each side of a cut. In a
+            mapping such as ``{"QED": 2}``, an integer selects an exact power and a
+            ``(minimum, maximum)`` pair selects an inclusive range (``None`` leaves the upper
             bound open). Pass an ``Orders`` object to also constrain squared interference orders
-            and perturbative expansion powers for cut resolution. Defaults to ``None`` (no
-            coupling-order constraint).
+            and perturbative expansion powers for cut resolution. The order that counts the loops
+            of counterterms is 0 unless one of the two names it. Defaults to ``None`` (no
+            other constraint).
         restrict : Restrict or None, optional
             Pre-built particle and vertex restrictions, validated against the model. Defaults to
             ``None`` (no restrictions). Cannot be combined with ``only_particles``,
@@ -9562,7 +9617,8 @@ class Process:
         max_vertices : int or None, optional
             Upper bound on the number of internal interaction vertices in a diagram. Required to
             keep generation finite in models with one- or two-point vertices such as mass
-            insertions. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
+            insertions, unless the maximum of a coupling order limits how often each of these
+            rules occurs. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
             Filter out self-energy insertions on external legs — loop corrections cut off
             together with a single external leg by an internal bridge and carrying that leg's
@@ -11081,6 +11137,11 @@ class TopologyRules:
     insertion, including snails and tadpoles cut off with the leg; a snail at a vertex
     holding two legs, or a tadpole on a propagator between legs, is not one.
 
+    Both keep a counterterm with two legs on an external leg, because it has no loop; the
+    propagator next to it carries the momentum of the leg, so it diverges on shell if the
+    masses agree. To leave out such a rule, name it in ``exclude_vertices``, which removes
+    it from internal lines as well, or drop only these diagrams with a ``select`` hook.
+
     ``TopologyRules.qgraf(...)`` translates QGRAF ``options`` keywords:
 
     - ``"onepi"``: ``bridges=Bridges.one_pi()``.
@@ -11140,7 +11201,8 @@ class TopologyRules:
         them. Default False, which also removes the tadpoles hanging from such bridges.
     max_vertices : int | None
         Largest number of internal interaction vertices, None for no bound. Models with
-        one- or two-point vertex rules need a bound to keep the search finite.
+        one- or two-point vertex rules need a bound to keep the search finite, unless the
+        maximum of a coupling order limits how often each of these rules occurs.
     self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
         Veto of self-energy insertions on external legs, as GammaLoop's
         ``--filter-selfenergies``: loops cut off with exactly one leg by an internal bridge
@@ -11336,7 +11398,8 @@ class TopologyRules:
             them. Default False, which also removes the tadpoles hanging from such bridges.
         max_vertices : int | None
             Largest number of internal interaction vertices, None for no bound. Models with
-            one- or two-point vertex rules need a bound to keep the search finite.
+            one- or two-point vertex rules need a bound to keep the search finite, unless the
+            maximum of a coupling order limits how often each of these rules occurs.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
             Veto of self-energy insertions on external legs, as GammaLoop's
             ``--filter-selfenergies``: loops cut off with exactly one leg by an internal bridge
@@ -11415,7 +11478,8 @@ class TopologyRules:
             them.
         max_vertices : int | None
             Largest number of internal interaction vertices, None for no bound. Models with
-            one- or two-point vertex rules need a bound to keep the search finite.
+            one- or two-point vertex rules need a bound to keep the search finite, unless the
+            maximum of a coupling order limits how often each of these rules occurs.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
             Veto of self-energy insertions on external legs, cut off with exactly one leg by
             an internal bridge and with a loop carrying that leg's momentum, by the mass of
@@ -11490,7 +11554,8 @@ class TopologyRules:
             them.
         max_vertices : int | None
             Largest number of internal interaction vertices, None for no bound. Models with
-            one- or two-point vertex rules need a bound to keep the search finite.
+            one- or two-point vertex rules need a bound to keep the search finite, unless the
+            maximum of a coupling order limits how often each of these rules occurs.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
             Veto of self-energy insertions on external legs, cut off with exactly one leg by
             an internal bridge and with a loop carrying that leg's momentum, by the mass of
@@ -11572,7 +11637,8 @@ class TopologyRules:
             them.
         max_vertices : int | None
             Largest number of internal interaction vertices, None for no bound. Models with
-            one- or two-point vertex rules need a bound to keep the search finite.
+            one- or two-point vertex rules need a bound to keep the search finite, unless the
+            maximum of a coupling order limits how often each of these rules occurs.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
             Veto of self-energy insertions on external legs, cut off with exactly one leg by
             an internal bridge and with a loop carrying that leg's momentum, by the mass of

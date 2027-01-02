@@ -14,9 +14,9 @@ use super::{
     DiagramCut, DiagramGroup, DiagramInput, DiagramPair, DiagramThresholdCandidate, EdgeId,
     EngineRun, ExternalLabel, ExternalNode, FermionSigns, FeynmanDiagram, GeneratedEdge,
     GenerationError, GenerationReport, GenerationType, Generator, Grouping, Hash, HashMap,
-    HedgeGraph, Model, Mutex, Naming, NumeratorOptions, ParticleId, PreparedEdge, PreparedSearch,
-    Request, Run, Selection, SkeletonSnapshot, SourceIdentity, Stage, VertexRuleId,
-    unresolved_cut_content,
+    HedgeGraph, Model, Mutex, Naming, NumeratorOptions, OmittedCounterterms, ParticleId,
+    PreparedEdge, PreparedSearch, Request, Run, Selection, SkeletonSnapshot, SourceIdentity, Stage,
+    VertexRuleId, unresolved_cut_content,
 };
 use crate::grouping;
 use crate::grouping::DiagramLabels;
@@ -58,6 +58,8 @@ pub struct Counts {
     pub sum_inv_aut: BigRational,
     pub physical_weight: BigRational,
     pub per_loop: BTreeMap<usize, LoopCounts>,
+    /// See [`GenerationReport::omitted_counterterms`].
+    pub omitted_counterterms: Option<OmittedCounterterms>,
     pub complete: bool,
 }
 
@@ -773,6 +775,7 @@ impl PreparedSearch {
             GenerationReport {
                 topology_count,
                 interaction_assignment_count: dressings,
+                omitted_counterterms: self.signatures.omitted.clone(),
                 completed: !run.cancellation_requested(),
                 ..Default::default()
             },
@@ -854,6 +857,15 @@ impl Request {
                     PlanRole::FinalCheck,
                 );
             }
+        }
+        if let Some(omitted) = &search.signatures.omitted {
+            criterion(
+                "counterterm rules",
+                omitted.to_string(),
+                PlanStage::Planning,
+                false,
+                PlanRole::Restriction,
+            );
         }
         let topology = &self.topology;
         if topology.self_energies.enabled()

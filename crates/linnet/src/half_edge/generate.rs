@@ -132,7 +132,8 @@ pub use query::{
     Bridges, Classes, Legs, PlanCriterion, PlanReport, PlanRole, PlanStage, Query, Run, Structure,
     Theory, TheoryBuilder,
 };
-use topology::{Context, Limits, Search, Topology, MAX_VERTICES};
+pub use topology::MAX_VERTICES;
+use topology::{Context, Limits, Search, Topology};
 pub use view::{
     Bridge, DiagramView, Dressed, DressingView, EdgeView, OrderBound, SkeletonView, Stage,
     VertexSet,
@@ -412,7 +413,7 @@ pub struct Progress {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum GenerationError {
     #[error(
-        "bound the loop order or the number of vertices (vertices of degree two or less always need a vertex bound)"
+        "bound the loop order or the number of vertices (vertices of degree two or less need a vertex bound, or the loop order and, for each of them, a maximum of a weight that is positive for it and negative for no rule)"
     )]
     Unbounded,
     #[error("the automorphism order exceeds u128; an exact reciprocal cannot be counted")]
@@ -512,7 +513,14 @@ impl<F: Clone + Ord, L: Clone + Ord> Plan<F, L> {
         };
         let (min_degree, max_degree) = (min_degree as usize, max_degree as usize);
         let vertex_bound = query.structure.max_vertices;
-        if min_degree <= 2 && vertex_bound.is_none() {
+        let budgets = &compiled.model.budgets;
+        let most_low = match (min_degree, vertex_bound) {
+            // A stated bound stands: the numbering of the vertices depends on it.
+            (0..=2, Some(_)) => None,
+            (0..=2, None) => budgets.most_low_degree_vertices(),
+            _ => Some(0),
+        };
+        if vertex_bound.is_none() && most_low.is_none() {
             return Err(GenerationError::Unbounded);
         }
         let n_legs = compiled.model.legs.total as usize;
@@ -533,10 +541,13 @@ impl<F: Clone + Ord, L: Clone + Ord> Plan<F, L> {
                 "the external legs violate a conserved charge, parity or stub direction",
             ));
         }
-        let budgets = &compiled.model.budgets;
         if budgets.unsatisfiable() {
             return Err(report.infeasible("a budget range has no possible value"));
         }
+        // Each of the other vertices adds this much or more to the sum of `degree - 2`.
+        let least_excess = (degrees.iter())
+            .find(|&&degree| degree > 2)
+            .map(|&degree| i64::from(degree) - 2);
         let mut orders = Vec::new();
         for loops in query.loops.0..=high {
             let budget = i32::try_from(loops)
@@ -545,7 +556,15 @@ impl<F: Clone + Ord, L: Clone + Ord> Plan<F, L> {
                 .and_then(|n| n.checked_add(n_legs as i32))
                 .and_then(|n| n.checked_sub(2))
                 .ok_or(GenerationError::TooManyVertices)?;
-            let by_budget = (min_degree > 2).then(|| budget.max(0) as usize / (min_degree - 2));
+            let by_budget = most_low.map(|low| {
+                // The vertices of low degree make room for others if they have less than two edges.
+                let room = i64::try_from(low)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(2 - min_degree as i64)
+                    .saturating_add(i64::from(budget));
+                let others = least_excess.map_or(0, |excess| room.max(0) / excess);
+                low.saturating_add(others as usize)
+            });
             let max_vertices = [vertex_bound, by_budget]
                 .into_iter()
                 .flatten()

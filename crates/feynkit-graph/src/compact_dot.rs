@@ -10,6 +10,7 @@ use super::{
     Orientation, PartialStructure, ParticleId, SuBitGraph, SymbolicTensor, VertexId, VertexRuleId,
     VertexSlot, is_unit, symbols,
 };
+use feynkit_model::VertexRole;
 use linnet::half_edge::subgraph::Inclusion;
 use std::sync::LazyLock;
 use symbolica::atom::AtomCore;
@@ -1175,7 +1176,7 @@ impl FeynmanDiagram {
     }
 
     /// The model interactions, by index, whose particles are `signature`, sorted, and
-    /// that `requested` allows.
+    /// that `requested` allows. A counterterm is never meant unless it is requested.
     pub(crate) fn compact_interaction_matches(
         model: &Model,
         signature: &[ParticleId],
@@ -1184,7 +1185,10 @@ impl FeynmanDiagram {
         model
             .vertex_rules_matching_signature(signature)
             .iter()
-            .filter(|&&rule| requested.is_none_or(|requested| requested == rule))
+            .filter(|&&rule| match requested {
+                Some(requested) => requested == rule,
+                None => model.vertex_rules()[rule.index()].role == VertexRole::Tree,
+            })
             .map(|rule| rule.index())
             .collect()
     }
@@ -1237,12 +1241,26 @@ impl FeynmanDiagram {
                 None
             }
             _ => {
+                // The rules without a request that are no match are counterterms.
+                let counterterms = if matches.is_empty() && requested.is_none() {
+                    model.vertex_rules_matching_signature(&signature)
+                } else {
+                    &[]
+                };
+                let found = if counterterms.is_empty() {
+                    format!("match {} model interactions", matches.len())
+                } else {
+                    let names: Vec<_> = (counterterms.iter())
+                        .map(|rule| format!("'{}'", model.vertex_rules()[rule.index()].name))
+                        .collect();
+                    let names = names.join(", ");
+                    format!("match no tree interaction (matching counterterms: {names})")
+                };
                 return Err(DiagramError::InvalidDotAttribute {
                     target: target.to_owned(),
                     attribute: DotKeys::INT_ID,
                     value: format!(
-                        "incident particles match {} model interactions; specify a matching int_id{}",
-                        matches.len(),
+                        "incident particles {found}; specify a matching int_id{}",
                         if matches.is_empty() {
                             " or the vertex numerator"
                         } else {

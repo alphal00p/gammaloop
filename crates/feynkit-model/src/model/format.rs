@@ -12,8 +12,8 @@ use serde_json::Deserializer as JsonDeserializer;
 
 use super::{
     CouplingDefinition, LorentzStructureDefinition, ModelDefinition, ModelFormFactorDefinition,
-    ModelFunctionDefinition, Order, ParameterDefinition, ParticleDefinition, PropagatorDefinition,
-    VertexRuleDefinition,
+    ModelFunctionDefinition, OrderDefinition, ParameterDefinition, ParticleDefinition,
+    PropagatorDefinition, VertexRuleDefinition,
 };
 use crate::ModelError;
 
@@ -25,7 +25,7 @@ const LAST_VERSION: u32 = 2;
 
 /// The keys that a file has from version 2 on. Their definitions declare them last, and read them
 /// with [`key_of_version_2`]: a key with `null` or a default value is not a missing key.
-const KEYS_OF_VERSION_2: [&str; 1] = ["grassmann_order"];
+const KEYS_OF_VERSION_2: [&str; 4] = ["grassmann_order", "role", "loop_order", "kind"];
 
 pub(super) const fn first_version() -> u32 {
     FIRST_VERSION
@@ -117,6 +117,11 @@ where
     Option::deserialize(deserializer).map(Some)
 }
 
+/// The value of a key of version 2 that is written if it is not the default.
+pub(super) fn unless_default<T: Default + PartialEq>(value: T) -> Option<Option<T>> {
+    (value != T::default()).then_some(Some(value))
+}
+
 /// A definition as it is written. A version above the first one becomes the first key; the
 /// first one is not written.
 #[derive(Serialize)]
@@ -153,7 +158,7 @@ enum Level {
 impl Level {
     fn below(self, key: &str) -> Self {
         match (self, key) {
-            (Self::Model, "orders") => Self::List(accepted_keys::<Order>()),
+            (Self::Model, "orders") => Self::List(accepted_keys::<OrderDefinition>()),
             (Self::Model, "parameters") => Self::List(accepted_keys::<ParameterDefinition>()),
             (Self::Model, "particles") => Self::List(accepted_keys::<ParticleDefinition>()),
             (Self::Model, "propagators") => Self::List(accepted_keys::<PropagatorDefinition>()),

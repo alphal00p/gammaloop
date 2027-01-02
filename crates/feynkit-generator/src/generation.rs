@@ -14,6 +14,7 @@ mod cache;
 #[path = "../tests/generation_oracle/cases.rs"]
 #[allow(dead_code)]
 mod cases;
+mod counterterms;
 mod enumeration;
 mod graph;
 mod interaction_stars;
@@ -46,7 +47,7 @@ use feynkit_graph::{
 };
 #[cfg(test)]
 use feynkit_model::VertexRule;
-use feynkit_model::{Model, ModelError, Particle, ParticleId, VertexRuleId};
+use feynkit_model::{Model, ModelError, Particle, ParticleId, VertexRole, VertexRuleId};
 use idenso::color::CS;
 use idenso::dirac::AGS;
 use idenso::epsilon::EPSILON_SYMBOL;
@@ -78,6 +79,7 @@ use crate::{
     Classes, GenerationType, Grouping, GroupingError, Naming, NumeratorOptions, ParticleSelector,
     Process, ProcessError, Request, Run, Selection, SelectorError, Stage,
 };
+pub use counterterms::OmittedCounterterms;
 pub use enumeration::{
     ExternalLabel, GenerationDiagramView, GenerationDressingView, GenerationSkeletonView,
 };
@@ -191,6 +193,21 @@ pub enum GenerationError {
         "every cross-section final-state alternative is empty; without non-zero perturbative orders admitting massless unresolved particles, no s-channel cut can match it"
     )]
     EmptyCrossSectionFinalStates,
+    /// The coupling order that counts the loops of counterterms among the perturbative orders.
+    #[error(
+        "the coupling order '{order}' counts the loops of counterterms and cannot be a perturbative order: bound it like the other coupling orders, for example with {order}==1"
+    )]
+    PerturbativeCountertermOrder { order: String },
+    /// A list of allowed vertex rules with counterterms that the request leaves out.
+    #[error("{omitted}; otherwise select only vertex rules of role \"tree\"")]
+    SelectedCountertermsLeftOut { omitted: OmittedCounterterms },
+    /// A coupling order of the request that only counterterm rules carry, at least one of them
+    /// omitted.
+    #[error("only counterterm rules carry the coupling order '{name}', but {omitted}")]
+    OrderOfOmittedCounterterms {
+        name: String,
+        omitted: OmittedCounterterms,
+    },
     #[error("generation thread count must be greater than zero, received {0}")]
     InvalidThreadCount(usize),
     #[error("numerator grouping requires canonical comparison or at least one numerical sample")]
@@ -366,6 +383,10 @@ pub struct GenerationReport {
     /// ([`FeynmanDiagram::is_selection_only`]), when the spectator range admits spectators.
     #[serde(default)]
     pub spectator_only_count: BigUint,
+    /// The counterterm rules that the request leaves out by not naming the coupling order that
+    /// counts their loops. `None` if there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omitted_counterterms: Option<OmittedCounterterms>,
     pub completed: bool,
 }
 
@@ -387,6 +408,12 @@ pub fn unresolved_cut_content(
     }
     let mut particles = BTreeSet::new();
     for rule in model.vertex_rules() {
+        // A counterterm makes no particle unresolved, whatever the request says: its diagrams are
+        // cut like the loop diagrams that it belongs to. Every other rule counts, also an excluded
+        // one.
+        if rule.role != VertexRole::Tree {
+            continue;
+        }
         let orders = rule.coupling_orders(model);
         if !required.keys().any(|name| orders.contains_key(name)) {
             continue;
@@ -2384,6 +2411,8 @@ impl Generator {
         )>,
     ) -> Result<PreparedSearch, GenerationError> {
         request.validate_in(&self.model)?;
+        let mut signatures = VertexSignatures::new(&self.model, request)?;
+        request.validate_counterterms(&self.model, &signatures)?;
         request.validate_cross_section_states(&self.model)?;
         request.validate_amplitude_symmetrization()?;
         let restrictions = request.restrictions.resolve(&self.model)?;
@@ -2393,7 +2422,6 @@ impl Generator {
                 .covariant_cut_states(&self.model, request.kind)?,
         )?;
         let resolved = ResolvedProcess::new(&self.model, &expanded, request.kind, request)?;
-        let mut signatures = VertexSignatures::new(&self.model, request)?;
         let externals = resolved.externals(&self.model)?;
         // User hooks inspect local signature ranks; preserve the uncompacted numbering
         // whenever any pruning or selection hook is attached.
@@ -5750,7 +5778,7 @@ mod tests {
     use idenso::tensor::SymbolicTensor;
     use idenso::tensor::inference::TensorInferenceError;
     use linnet::half_edge::generate::batch::{Hook, HookMask};
-    use serde_json::json;
+    use serde_json::{Value, json};
     use spenso::network::ExecutionResult;
     use spenso::network::Sequential;
     use spenso::network::SmallestDegree;
@@ -11227,6 +11255,76 @@ mod tests {
             &[particle(&model, 1)],
             Some(&unresolved)
         ));
+    }
+
+    /// A massless scalar that couples in a counterterm alone is never unresolved.
+    #[test]
+    fn a_counterterm_makes_no_particle_unresolved() {
+        let mut definition: Value =
+            serde_json::from_str(&fermion_model().to_json().unwrap()).unwrap();
+        definition["schema_version"] = json!(2);
+        definition["vertex_rules"][0]["grassmann_order"] = json!([0, 1]);
+        let mut push = |list: &str, entry| {
+            definition[list].as_array_mut().unwrap().push(entry);
+        };
+        push(
+            "orders",
+            json!({"name": "CT", "expansion_order": 99, "hierarchy": 1, "kind": "loop_counterterm"}),
+        );
+        push(
+            "particles",
+            json!({
+                "pdg_code": 26, "name": "s", "antiname": "s", "spin": 1, "color": 1,
+                "mass": "ZERO", "width": "ZERO", "texname": "s", "antitexname": "s",
+                "charge": 0.0, "ghost_number": 0, "lepton_number": 0, "y_charge": 0
+            }),
+        );
+        push(
+            "lorentz_structures",
+            json!({"name": "FFS", "spins": [2, 2, 1], "structure": "Identity(2,1)"}),
+        );
+        push(
+            "couplings",
+            json!({
+                "name": "GC_CT", "expression": "g_low", "value": null,
+                "orders": [["QED", 1], ["CT", 1]]
+            }),
+        );
+        push(
+            "vertex_rules",
+            json!({
+                "name": "V_CT", "particles": ["f~", "f", "s"], "color_structures": ["1"],
+                "lorentz_structures": ["FFS"], "couplings": [["GC_CT"]],
+                "grassmann_order": [0, 1], "role": "ct_finite", "loop_order": 1
+            }),
+        );
+        let model = Model::from_json(&definition.to_string()).unwrap();
+        let request = photon_process().cross_section(Loops::forward(0..=0));
+        let orders = Orders::new().perturbative("QED", 1);
+        let per_side = |power| {
+            let amplitude = CutAmplitude {
+                orders: Orders::new().exact("CT", power),
+                ..CutAmplitude::default()
+            };
+            let request = request.clone().with_orders(orders.clone());
+            request.with_cuts(Cuts::new().with_cut_amplitude(amplitude))
+        };
+        let total = |power| {
+            let orders = orders.clone().squared_exact("CT", power);
+            request.clone().with_orders(orders)
+        };
+        let expected = BTreeSet::from([-1, 1, 22].map(|pdg| particle(&model, pdg)));
+        for request in [
+            request.clone().with_orders(orders.clone()),
+            total(0),
+            per_side(0),
+            total(1),
+            total(2),
+            per_side(1),
+        ] {
+            let unresolved = unresolved_cut_content(&model, &request).unwrap().unwrap();
+            assert_eq!(unresolved.particles, expected, "{request:?}");
+        }
     }
 
     #[test]

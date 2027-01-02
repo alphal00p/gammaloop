@@ -662,6 +662,9 @@ Equal to ``amplitude_request(...).amplitude(...)`` or
 ``amplitude_request``, numerator options of ``generate_diagrams``, and amplitude options
 ``dimension`` and ``real``.
 
+A ``UserWarning`` shows up to five of the counterterm rules that the request leaves out,
+and the number of the others; ``GenerationReport.omitted_counterterms`` lists them all.
+
 Examples
 --------
 Using the setup in the ``Process`` class example:
@@ -1795,7 +1798,18 @@ fn request_card_html(request: &Request, model: &Model, hooks: &[&str]) -> String
     );
     let order_chips = order_texts(request.orders());
     if order_chips.is_empty() {
-        chip(&mut html, "order", "Orders", "unrestricted");
+        let per_side = &request.cuts().amplitude.orders.plain;
+        let default = model
+            .loop_counterterm_order()
+            .filter(|order| !per_side.contains_key(&order.name));
+        let orders = default.map_or_else(
+            || "unrestricted".to_owned(),
+            |order| {
+                let name = display::escape_html(&order.name);
+                format!("unrestricted, but {name} = 0 unless named")
+            },
+        );
+        chip(&mut html, "order", "Orders", &orders);
     }
     for order in &order_chips {
         let value = format!("<code>{}</code>", display::escape_html(order));

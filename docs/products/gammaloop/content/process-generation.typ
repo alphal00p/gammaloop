@@ -122,6 +122,52 @@ distinguish that calculation definition from the formal perturbative reach of Lo
   when that model does not define a requested name.
 ])
 
+=== Counterterm rules
+
+A model file of version 2 can contain vertex rules of role `ct_finite` and a coupling order of
+kind `loop_counterterm`, here called `CT`, whose power is the loop order of these rules. *This
+order is 0 unless the process names it.* A run without it has no counterterm, and a warning
+shows up to five of the rules that it leaves out and the number of the others; `CT==0` says the
+same without a warning:
+
+// docs-example: syntax
+```text
+e+ e- > mu+ mu- CT==1 [{0}]
+e+ e- > mu+ mu- CT==1 [{{1}}]
+e+ e- > mu+ mu- CT^2==1 [{{1}}]
+```
+
+The first line has the amplitudes with one counterterm of loop order 1. In a cross section, a plain
+order bounds each side of the cut, so the second line has such a counterterm on both sides; the
+third has one in the forward graph, on either side. The order cannot stand in the bracketed block.
+Naming another order there does not include counterterms, and a counterterm makes no particle
+unresolved. The order selects among generated graphs only: an imported graph keeps its
+counterterms, see the #link("guides/dot-input/")[GammaLoop DOT input guide].
+
+The loop order is not added to the number of loops: request the counterterm diagrams of a
+calculation with their own number of loops. For a cross section, give them a process name of their
+own with `-p`: if `-a` adds them to an existing process, the request that created the process also
+selects their cuts.
+
+A rule with one or two legs adds no loop, so the number of loops does not limit how often it occurs.
+A bound on the vertices follows from the number of loops if each such rule has a nonzero power of an
+order with a maximum, except rules that are left out by default or that a selection of rules or
+particles excludes. If none follows, the request is refused, or has no diagrams because an external
+particle is left without a rule. For `CT` every maximum counts, as in `CT==1` or `CT<=2`; `CT>=1`
+alone gives none. For another order only a maximum for the whole graph counts, as in `QED<=8` for an
+amplitude or `QED^2<=8` for a cross section. The bound on the vertices must not be above 64.
+
+`--allowed-vertex-interactions` with a rule that is left out because the process does not name `CT`
+is an error. `display model --show-vertices` shows
+roles, loop orders and the kind of the order. GammaLoop does not check that a finite counterterm belongs to the
+subtraction that it uses for the loop diagrams, and the generated names and cards are the same
+for a model with and without counterterm rules.
+
+`--filter-selfenergies` removes only insertions with a loop, so a counterterm with two legs stays
+on an external leg, next to a propagator that diverges on shell if the two particles of the rule
+have the same mass. Leave such a rule out with `--veto-vertex-interactions`, which removes it from
+internal lines as well, or remove only these graphs with `--veto-graphs`.
+
 == Filters, grouping, and multiplicity
 
 Defaults impose no bridge limit, tadpole/snail/self-energy veto, or symmetrization. Numerator
@@ -131,7 +177,8 @@ self-loops are allowed; zero-flow edges are excluded. Cross sections default to 
 on each side and no spectators, `--n-cut-blobs 1 1 --n-cut-spectators 0 0`, as on GammaLoop
 main; pass wider ranges explicitly. Request additional restrictions explicitly. Existing
 cards in this repository state their filters and grouping explicitly. Numeric bounds are
-nonnegative; omitting any other bound means unrestricted.
+nonnegative; omitting any other bound means unrestricted, except for the coupling order that
+counts the loops of counterterms.
 The unsupported `--veto-only-scaleless-*` flags have been removed.
 
 === Graphs selected only through spectator cuts

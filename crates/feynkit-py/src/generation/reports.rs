@@ -218,6 +218,21 @@ impl PyCounts {
         }
         Ok(result)
     }
+    /// The names of the counterterm rules that the request leaves out.
+    ///
+    /// It leaves them out by not naming the coupling order that counts their loops. The list
+    /// is empty if there are none.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in this class example:
+    ///
+    /// >>> assert counts.omitted_counterterms == []
+    #[getter]
+    fn omitted_counterterms(&self) -> Vec<String> {
+        (self.0.omitted_counterterms.as_ref())
+            .map_or_else(Vec::new, |omitted| omitted.rules.clone())
+    }
     /// Return a compact summary of these generation totals.
     ///
     /// Examples
@@ -226,13 +241,16 @@ impl PyCounts {
     ///
     /// >>> assert "Counts(" in repr(counts)
     fn __repr__(&self) -> String {
+        let omitted = (self.0.omitted_counterterms.as_ref())
+            .map(|omitted| format!(", omitted_counterterms={:?}", omitted.rules));
         format!(
-            "Counts(diagrams={}, skeletons={}, dressings={}, sum_inv_aut={}, complete={})",
+            "Counts(diagrams={}, skeletons={}, dressings={}, sum_inv_aut={}, complete={}{})",
             self.0.diagrams,
             self.0.skeletons,
             self.0.dressings,
             self.0.sum_inv_aut,
-            self.0.complete
+            self.0.complete,
+            omitted.unwrap_or_default()
         )
     }
     /// Render these exact generation counts and per-loop totals as an HTML summary card.
@@ -646,6 +664,11 @@ fn counts_html(counts: &Counts) -> String {
     if !counts.per_loop.is_empty() {
         per_loop_table(&mut html, counts);
     }
+    if let Some(omitted) = &counts.omitted_counterterms {
+        let omitted = display::escape_html(&omitted.to_string());
+        write!(html, "<p class=\"fk-counts-note\">{omitted}</p>")
+            .expect("writing to String cannot fail");
+    }
     html.push_str("</div></section>");
     html
 }
@@ -819,6 +842,21 @@ impl PyGenerationReport {
     fn zero_numerator_count<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         PyCounts::integer(py, &self.inner.zero_numerator_count)
     }
+    /// The names of the counterterm rules that the request leaves out.
+    ///
+    /// It leaves them out by not naming the coupling order that counts their loops. The list
+    /// is empty if there are none.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in this class example:
+    ///
+    /// >>> assert report.omitted_counterterms == []
+    #[getter]
+    fn omitted_counterterms(&self) -> Vec<String> {
+        (self.inner.omitted_counterterms.as_ref())
+            .map_or_else(Vec::new, |omitted| omitted.rules.clone())
+    }
     /// Whether the reported operation completed without cancellation.
     ///
     /// Examples
@@ -848,7 +886,7 @@ impl PyGenerationReport {
     ///
     /// >>> assert "<table" in report._repr_html_()
     pub(super) fn _repr_html_(&self) -> String {
-        let rows = [
+        let mut rows = vec![
             (
                 "Topologies",
                 display::escape_html(&self.inner.topology_count.to_string()),
@@ -866,6 +904,10 @@ impl PyGenerationReport {
                 display::escape_html(&self.inner.zero_numerator_count.to_string()),
             ),
         ];
+        if let Some(omitted) = &self.inner.omitted_counterterms {
+            let omitted = display::escape_html(&omitted.to_string());
+            rows.push(("Counterterm rules left out", omitted));
+        }
         display::record_html(
             if self.inner.completed {
                 "completed"

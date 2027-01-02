@@ -19,6 +19,7 @@ use super::{
     Request, Run, Stage,
 };
 use crate::generation;
+use linnet::half_edge::generate::MAX_VERTICES;
 use linnet::half_edge::involution::Flow;
 
 /// The diagrams and their summed signed multiplicity in one order class, loop order and
@@ -156,29 +157,9 @@ impl<'a> Counter<'a> {
     /// overflow `usize`, matching `PreparedSearch::prepare`'s overflow check without
     /// rebuilding per-diagram order maps when squared orders are absent.
     fn coupling_order_sums_fit_usize(search: &PreparedSearch) -> bool {
-        let mut max_power = 0usize;
-        for &rule in &search.signatures.rules {
-            for &power in search.rule_orders[rule.index()].values() {
-                max_power = max_power.max(power);
-            }
-        }
-        if max_power == 0 {
-            return true;
-        }
-        let leg_count = search.externals.legs().count();
-        let structural_cap = if search.signatures.stubs.iter().all(|stubs| stubs.len() >= 3) {
-            (*search.request.loops.range().end())
-                .checked_mul(2)
-                .and_then(|twice| twice.checked_add(leg_count))
-                .map(|sum| sum.saturating_sub(2))
-        } else {
-            None
-        };
-        let max_vertices = match (search.request.topology.max_vertices, structural_cap) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
-        max_vertices.is_some_and(|vertices| vertices.checked_mul(max_power).is_some())
+        (search.signatures.rules.iter())
+            .flat_map(|rule| search.rule_orders[rule.index()].values())
+            .all(|power| power.checked_mul(MAX_VERTICES).is_some())
     }
 
     /// Count every assignment, reporting each as prepared, as preparation does.
@@ -355,6 +336,7 @@ impl Counts {
             skeletons: report.topology_count,
             dressings: report.interaction_assignment_count,
             complete: report.completed,
+            omitted_counterterms: report.omitted_counterterms,
             per_loop,
             ..Default::default()
         };

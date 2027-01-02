@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use feynkit_model::Model;
 
 use super::GenerationError;
-use super::enumeration::{CouplingBounds, ParticleStub, ProcessExternals, VertexSignatures};
+use super::enumeration::{CouplingBound, ParticleStub, ProcessExternals, VertexSignatures};
 use crate::Request;
 
 /// The stub multiset of a rule.
@@ -101,8 +101,8 @@ impl Reachability {
             });
         let mut budgets = Vec::new();
         if let Some(maximum_excess) = maximum_excess {
-            let bounds = CouplingBounds::new(request);
-            let orders = if bounds.is_empty() {
+            let bounds = &signatures.bounds;
+            let orders = if bounds.iter().next().is_none() {
                 Vec::new()
             } else {
                 signatures
@@ -111,7 +111,7 @@ impl Reachability {
                     .map(|&rule| Ok(model.vertex_rule_by_id(rule)?.coupling_orders(model)))
                     .collect::<Result<Vec<_>, GenerationError>>()?
             };
-            for (name, minimum, _) in bounds.iter() {
+            for CouplingBound { name, minimum, .. } in bounds.iter() {
                 let deficits = stubs
                     .iter()
                     .zip(&orders)
@@ -122,7 +122,7 @@ impl Reachability {
                     })
                     .collect::<Option<Vec<_>>>();
                 // The bound holds for subsets of vertices only when no deficit is negative.
-                if let (Some(deficits), Ok(minimum)) = (deficits, i64::try_from(minimum))
+                if let (Some(deficits), Ok(minimum)) = (deficits, i64::try_from(*minimum))
                     && deficits.iter().all(|&deficit| deficit >= 0)
                     && let Some(bound) = maximum_excess.checked_sub(minimum)
                 {

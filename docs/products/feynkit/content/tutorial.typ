@@ -736,7 +736,8 @@ The host notebook
 #link("https://github.com/symbolica-dev/symbolica-community/blob/main/examples/hep/higgs_gluons.py")[hep/higgs_gluons.py]
 starts from the model's top-quark interactions for $H -> g g$. Select typed
 `VertexRule` objects by their particle content instead of relying on model-specific
-vertex numbers:
+vertex numbers. The condition on the role keeps out counterterms with the same particles, which
+a model file can contain:
 
 // docs-example: compile
 ```python
@@ -745,7 +746,11 @@ allowed_particles = [
     sorted([top.antiname, top.name, higgs.name]),
     sorted([top.antiname, top.name, gluon.name]),
 ]
-vertices = [v for v in model.vertex_rules if sorted(v.particles) in allowed_particles]
+vertices = [
+    v
+    for v in model.vertex_rules
+    if v.role == "tree" and sorted(v.particles) in allowed_particles
+]
 result = model.process([higgs], [gluon, gluon]).generate_diagrams(
     loops=1,
     restrict=hep.diagram.Restrict().only_vertices(vertices),
@@ -795,8 +800,12 @@ counterterms = ct_model.process([ct_electron], [ct_electron]).generate_diagrams(
 ```
 
 The loop count describes topology; the `CT` order describes perturbative
-bookkeeping. A two-point insertion adds no topological loop, so choose an
-explicit vertex bound. Trace the generated numerators with the same
+bookkeeping. A two-point insertion adds no topological loop; here one vertex is
+enough, and any finite maximum of `CT` in the plain orders bounds these insertions too. In this
+model `CT` is a coupling order like the others, so a request that does not name it includes the
+counterterms. A model file of version 2 can declare it as the order of the counterterms, which
+is then 0 unless a request names it; see the section on counterterm rules in the
+#link("quickstart/python/")[quickstart]. Trace the generated numerators with the same
 projectors and native factors as the loop diagrams, extract coefficients
 linear in the unknown counterterms, and let Symbolica solve the matching
 system. The auxiliary mass rule derives from $M(Z_(A m)^2-1)$, which

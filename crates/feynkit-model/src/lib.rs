@@ -23,8 +23,8 @@ pub use model::quantum_number::{quantum_number_from_float, quantum_number_from_j
 pub use model::{
     Coupling, CouplingId, HalfEdgeIndexKind, HalfEdgeIndexSlot, LineKind, LineStyle,
     LorentzStructure, LorentzStructureId, Model, ModelFingerprint, ModelFormFactor,
-    ModelFormFactorId, ModelFunction, ModelFunctionId, Order, OrderId, Parameter, ParameterId,
-    ParameterMathMl, ParameterNature, ParameterType, Particle, ParticleId, Propagator,
-    PropagatorId, VertexRule, VertexRuleId,
+    ModelFormFactorId, ModelFunction, ModelFunctionId, Order, OrderId, OrderKind, Parameter,
+    ParameterId, ParameterMathMl, ParameterNature, ParameterType, Particle, ParticleId, Propagator,
+    PropagatorId, VertexRole, VertexRule, VertexRuleId,
 };
 pub use scalar_bindings::resolve_scalar_bindings;

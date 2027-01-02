@@ -2546,6 +2546,35 @@ class VertexRule:
 
         >>> assert vertex.coupling_sign == 1
         """
+    @property
+    def role(self) -> builtins.str:
+        r"""
+        Return the role of this rule: ``"tree"``, or ``"ct_finite"`` for a finite counterterm.
+
+        A request leaves counterterm rules out unless it names the coupling order that counts
+        their loops, as in ``orders={"CT": 1}`` for an order ``CT``. Only a model file of version 2
+        states roles.
+
+        Examples
+        --------
+        Using the setup in the ``VertexRule`` class example:
+
+        >>> assert vertex.role == "tree"
+        """
+    @property
+    def loop_order(self) -> builtins.int:
+        r"""
+        Return the loop order of a counterterm: the number of loops of the diagrams it belongs to.
+
+        It is 0 for the role ``"tree"``, and otherwise the power of the coupling order that counts
+        the loops of counterterms. It is not added to the number of loops of a graph.
+
+        Examples
+        --------
+        Using the setup in the ``VertexRule`` class example:
+
+        >>> assert vertex.loop_order == 0
+        """
     def coupling_orders(self) -> builtins.dict[builtins.str, builtins.int]:
         r"""
         Combine the coupling-order powers referenced by this vertex.

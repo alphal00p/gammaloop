@@ -114,6 +114,9 @@ impl ProcessDefinition {
             if !generated.report().completed || crate::is_interrupt_requested() {
                 return Err(FeynkitRuntimeError::Interrupted);
             }
+            if let Some(omitted) = &generated.report().omitted_counterterms {
+                warn!("{omitted}");
+            }
             let graphs = generated.to_gamma_loop_graphs()?;
             Ok((graphs, generated.report().clone()))
         })();
@@ -136,7 +139,7 @@ impl ProcessDefinition {
 #[cfg(test)]
 mod tests {
     use feynkit_generator::{
-        Cuts, Loops, Naming, NumeratorOptions, Process, Request, TopologyRules,
+        Cuts, Loops, Naming, NumeratorOptions, Orders, Process, Request, TopologyRules,
     };
     use feynkit_graph::{
         DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramHalfEdge, DiagramVertex,
@@ -145,6 +148,7 @@ mod tests {
     };
     use linnet::half_edge::involution::{EdgeIndex, Flow, Hedge, HedgePair, Orientation};
     use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps};
+    use serde_json::{Value, json};
     use symbolica::atom::{Atom, AtomCore};
     use symbolica::parser::ParseSettings;
 
@@ -754,6 +758,43 @@ mod tests {
             message.contains("diagram-wide numerator differs"),
             "unexpected conversion error: {message}"
         );
+    }
+
+    /// The entry of the report decides whether there is a warning, and is its text.
+    #[test]
+    fn the_report_names_the_counterterms_left_out() {
+        let mut file: Value = serde_json::from_str(&model().to_json().unwrap()).unwrap();
+        file["schema_version"] = json!(2);
+        file["orders"] = json!([
+            {"name": "CT", "expansion_order": 99, "hierarchy": 1, "kind": "loop_counterterm"}
+        ]);
+        let mut coupling = file["couplings"][0].clone();
+        coupling["name"] = json!("GC_CT");
+        coupling["orders"] = json!([["CT", 1]]);
+        file["couplings"].as_array_mut().unwrap().push(coupling);
+        let mut rule = file["vertex_rules"][0].clone();
+        rule["name"] = json!("V_CT");
+        rule["couplings"] = json!([["GC_CT"]]);
+        rule["role"] = json!("ct_finite");
+        rule["loop_order"] = json!(1);
+        file["vertex_rules"].as_array_mut().unwrap().push(rule);
+        let model = Model::from_json(&file.to_string()).unwrap();
+
+        let process = Process::new(["phi"], ["phi", "phi"]);
+        let request = Request::amplitude(process, Loops::total(0..=0));
+        for (orders, omitted) in [
+            (Orders::new(), Some(vec!["V_CT".to_owned()])),
+            (Orders::new().exact("CT", 0), None),
+            (Orders::new().exact("CT", 1), None),
+        ] {
+            let definition = ProcessDefinition::new(request.clone().with_orders(orders));
+            let (graphs, report) = definition
+                .generate_with_report(&model, &GlobalSettings::default())
+                .unwrap();
+            assert_eq!(graphs.len(), 1);
+            let found = report.omitted_counterterms.map(|omitted| omitted.rules);
+            assert_eq!(found, omitted);
+        }
     }
 
     #[test]

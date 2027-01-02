@@ -829,7 +829,7 @@ and parameter factors through first order in $a_4$. The normalized model
 stores the resulting rules with a separate `CT` coupling order. Existing
 `Process.amplitude_request(...).generate().apply_feynman_rules()` generates two electron, three photon and one vertex
 counterterm diagrams at topological loop count zero and `CT=1`. Setting
-`CT=0` removes them. Bound `max_vertices` explicitly: two-point insertions do
+`CT=0` removes them. The value of `CT` also bounds the two-point insertions, which do
 not increase the loop count. Shared Dirac projection of these actual graph
 numerators yields every matrix entry; no matching matrix is supplied by hand.
 Their native weights and tree phase are checked before pole cancellation.

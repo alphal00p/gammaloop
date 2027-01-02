@@ -95,8 +95,8 @@ pub enum DotKeyInference {
     /// The compact reader cannot rebuild the value, so the short level always writes it.
     Required,
     /// The compact reader rebuilds some values: a default, the model's rule, the only
-    /// matching interaction, or the enumerated cuts or loop basis. The short level writes
-    /// the key only when the rebuilt value would differ from the diagram's.
+    /// matching interaction of role `tree`, or the enumerated cuts or loop basis. The short
+    /// level writes the key only when the rebuilt value would differ from the diagram's.
     Conditional,
     /// The compact reader always rebuilds the value from the other keys and the model,
     /// so the short level omits the key.
@@ -515,7 +515,7 @@ impl DotDiagram {
     /// | graph | `cuts`, `topology_threshold_candidates` | conditional | the cut enumeration, with `final_state` |
     /// | graph | `spectator_cuts` | required | none |
     /// | vertex | `feynkit_name` | required | the node name |
-    /// | vertex | `interaction_id`, `interaction` | conditional | the only matching interaction, else `int_id` |
+    /// | vertex | `interaction_id`, `interaction` | conditional | the only matching interaction of role `tree`, else `int_id` |
     /// | vertex, edge | `numerator`, `num_interface` | conditional | the model's rule, else `num` |
     /// | edge | `particle` | required | `particle` |
     /// | edge | `mass` | conditional | the particle's model mass |
@@ -587,7 +587,7 @@ impl DotDiagram {
     /// | graph | `numerator_prefactor_interface`, `projector_interface` | conditional | needed only beside an explicit expression |
     /// | graph | `final_state` | conditional | keeps every separating cut |
     /// | vertex, edge | `num`, `num_interface` | conditional | the model's rule |
-    /// | vertex | `int_id` | conditional | the only matching interaction |
+    /// | vertex | `int_id` | conditional | the only matching interaction of role `tree` |
     /// | edge | `particle` | required | `pdg` instead |
     /// | edge | `pdg` | inferred | `particle` |
     /// | edge | `mass` | conditional | the particle's model mass |
