@@ -25,6 +25,7 @@ use spenso::structure::representation::{Minkowski, RepName};
 use spenso::structure::slot::{ParseableAind, SlotMatch, SlotMatcher};
 use std::collections::{BTreeMap, BTreeSet};
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
+use symbolica::coefficient::CoefficientView;
 use symbolica::domains::atom::AtomField;
 use symbolica::domains::integer::Z;
 use symbolica::domains::rational::Q;
@@ -71,11 +72,47 @@ impl IntegratedCts {
         })
     }
 
+    /// Whether every number in `coefficient` is finite, including both parts of
+    /// a floating-point number, which [`AtomCore::is_finite`] does not check.
+    /// A rational polynomial stored as one number counts as finite: its
+    /// coefficients are integers, and `coeff(..)` admits only symbols in it.
+    fn has_finite_numbers(coefficient: &Atom) -> bool {
+        let mut finite = true;
+        coefficient.visitor(&mut |part| {
+            if let AtomView::Num(number) = part {
+                finite &= match number.get_coeff_view() {
+                    CoefficientView::Infinity(_) | CoefficientView::Indeterminate => false,
+                    CoefficientView::Float(re, im) => re.is_finite() && im.is_finite(),
+                    CoefficientView::Natural(..)
+                    | CoefficientView::Large(..)
+                    | CoefficientView::FiniteField(..)
+                    | CoefficientView::RationalPolynomial(_) => true,
+                };
+            }
+            finite
+        });
+        finite
+    }
+
+    /// Split a Laurent expansion into its pole and finite counterterm.
+    ///
+    /// # Errors
+    ///
+    /// Names the power of epsilon whose coefficient contains an infinite or
+    /// indeterminate number, and propagates tensor-interface failures.
     fn from_series(
         source: &SymbolicTensor<IndexedStructure>,
         expansion: &Series<AtomField>,
         scale_power: i64,
     ) -> Result<Self> {
+        if let Some((power, _)) = expansion
+            .terms()
+            .find(|(_, coefficient)| !Self::has_finite_numbers(coefficient))
+        {
+            return Err(eyre!(
+                "the Laurent coefficient of epsilon^({power}) contains an infinite or indeterminate number"
+            ));
+        }
         // A selected Laurent coefficient can expose a dummy pair that was
         // local to one additive branch. Account for those written occurrences
         // while preserving the source interface, including a vanishing part.
@@ -714,6 +751,13 @@ impl Integrated<'_> {
                 // Retain the consumed loop measures for subsequent UV rescalings. Keep this
                 // marker independent of mUV so enclosing limits still rescale the vacuum mass.
                 IntegratedCts::from_series(&integrated, &expansion, 4 * n_loops as i64)
+                    // One message: Python shows the outermost one only.
+                    .map_err(|error| {
+                        eyre!(
+                            "while expanding {scheme} counterterm {} in epsilon: {error:#}",
+                            current.subgraph().string_label()
+                        )
+                    })
             }
             ApproximationType::Unsubtracted => {
                 panic!("should have been kept out of the wood");
@@ -2745,6 +2789,8 @@ mod tests {
     use spenso::structure::abstract_index::AIND_SYMBOLS;
     use spenso::structure::slot::DummyAind;
     use spenso::tensor_symbol;
+    use symbolica::coefficient::Coefficient;
+    use symbolica::domains::float::{Complex, Float};
     use symbolica::symbol;
 
     use crate::initialisation::test_initialise;
@@ -2788,6 +2834,79 @@ mod tests {
         ] {
             assert!(projection.is_zero());
             assert_eq!(projection.structure(), vector.structure());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn integrated_projections_refuse_infinite_laurent_coefficients() -> Result<()> {
+        test_initialise()?;
+        let epsilon = Atom::var(GS.dim_epsilon);
+        let [f, x] = ["f", "x"].map(|name| symbol!(format!("finite_laurent::{name}")));
+        let coefficients =
+            [-2_i64, -1, 0, 1].map(|power| (power, function!(symbol!("finite_laurent::c"), power)));
+        let source = (coefficients.iter()).fold(Atom::Zero, |sum, (power, coefficient)| {
+            sum + coefficient * epsilon.pow(*power)
+        });
+        let source = AppliedFeynmanRule::new(source)?.expr;
+        let expansion = series(source.expression(), 2)?;
+        let refusal = |expansion: &Series<AtomField>| {
+            IntegratedCts::from_series(&source, expansion, 4)
+                .err()
+                .map(|error| error.to_string())
+        };
+        let float = |re, im| {
+            let [re, im] = [re, im].map(|part| Float::with_val(53, part));
+            Coefficient::from(Complex::new(re, im))
+        };
+        // Hidden in an argument before a finite one, in a base or in an exponent,
+        // where no sum absorbs it.
+        let hide = |number: Coefficient| {
+            let number = Atom::num(number);
+            [
+                function!(f, &number, 2),
+                number.pow(Atom::var(x)),
+                Atom::var(x).pow(&number),
+            ]
+        };
+        let insert = |hit: &Atom, number: &Atom| {
+            expansion.map_coeff(|coefficient| {
+                if coefficient == hit {
+                    coefficient * number
+                } else {
+                    coefficient.clone()
+                }
+            })
+        };
+        assert_eq!(refusal(&expansion), None);
+        for (power, coefficient) in &coefficients {
+            for number in hide(float(0.5, -1.5)) {
+                assert_eq!(refusal(&insert(coefficient, &number)), None, "{number}");
+            }
+            for number in [
+                Coefficient::Indeterminate,
+                Coefficient::complex_infinity(),
+                Coefficient::positive_infinity(),
+                float(f64::INFINITY, 0.0),
+                float(f64::NAN, 0.0),
+                float(0.5, f64::NEG_INFINITY),
+            ] {
+                for number in hide(number) {
+                    let error = refusal(&insert(coefficient, &number)).expect("a refusal");
+                    assert!(
+                        error.contains(&format!("epsilon^({power})")),
+                        "{number}: {error}"
+                    );
+                }
+            }
+        }
+        // An undirected infinity absorbs the power of epsilon, a directed one keeps it.
+        for (number, power) in [(parse!("0^-1"), 0), (parse!("log(0)"), -1)] {
+            let error = refusal(&series(&(&number / &epsilon), 2)?).expect("a refusal");
+            assert!(
+                error.contains(&format!("epsilon^({power})")),
+                "{number}: {error}"
+            );
         }
         Ok(())
     }

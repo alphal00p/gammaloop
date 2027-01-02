@@ -1085,7 +1085,9 @@ impl Forests {
             ) + 1;
             return Ok((
                 Local4dCts::from_full_product(full_components)?,
-                IntegratedCts::factorized_product(integrated_components, depth)?,
+                IntegratedCts::factorized_product(integrated_components, depth).map_err(
+                    |error| eyre!("while multiplying the parts of {operation}: {error:#}"),
+                )?,
             ));
         }
 

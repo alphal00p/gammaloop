@@ -1229,6 +1229,48 @@ fn scalar_bubble_integrated_cts_generate_for_one_orientation() {
     );
 }
 
+/// These numbers become infinite in the continuation to `d = 4 - 2 epsilon`.
+/// Python shows only the outermost message of an error, so that one has to name
+/// both the subgraph and the power.
+#[test]
+fn one_message_names_the_subgraph_and_the_power_of_an_infinite_coefficient() {
+    test_initialise().unwrap();
+    let model = load_generic_model("scalars");
+    for (number, power) in [
+        ("log(dim-4+2*gammalooprs::ε)", -1),
+        ("(dim-4+2*gammalooprs::ε)^-1", 0),
+    ] {
+        let source = format!(
+            r#"digraph infinite_triangle {{
+                graph [projector="1"]
+                node [num=1]
+                ext [style=invis]
+                ext -> A [particle=scalar_1 id=0]
+                ext -> B [particle=scalar_1 id=1]
+                C -> ext [particle=scalar_1 id=2]
+                A -> B [particle=scalar_2 id=3 lmb_id=0 num="{number}*spenso::dot(Q(3,spenso::mink(dim)),Q(3,spenso::mink(dim)))"]
+                B -> C [particle=scalar_2 id=4 num=1]
+                C -> A [particle=scalar_2 id=5 num=1]
+            }}"#
+        );
+        let graph: Graph = source.as_str().into_graph(&model).unwrap();
+        let settings = UVgenerationSettings {
+            softct: false,
+            ..Default::default()
+        };
+        let error = AmplitudeGraph::new(graph)
+            .renormalization_part(&model, &settings)
+            .map(|part| part.expression)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("while expanding MUV counterterm 11 in epsilon")
+                && error.contains(&format!("epsilon^({power})")),
+            "{number}: {error}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "expensive nested integrated banana Vakint regression"]
 fn scalars_integrated_banana() {
