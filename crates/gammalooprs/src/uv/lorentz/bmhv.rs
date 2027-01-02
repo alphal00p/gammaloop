@@ -18,11 +18,6 @@ use crate::graph::Graph;
 use crate::utils::{GS, W_};
 use crate::uv::UltravioletGraph;
 
-/// The BMHV spaces of GammaLoop: full dimension `d` and hatted dimension `dh`.
-pub(super) fn spaces() -> BmhvSpaces {
-    BmhvSpaces::new(GS.dim, GS.dim_hat).expect("d and dh are distinct symbols")
-}
-
 /// Qualify a BMHV subgraph with chiral factors at `first` and `count - 1`
 /// further sources: one loop, one chiral vertex that is an axial-vector
 /// current leaving the subgraph, on a fermion line with a vector exchange.

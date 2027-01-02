@@ -34,6 +34,10 @@ pub enum SpinSumError {
     Dimension(#[from] DimensionError),
     #[error("Lorentz dimension {dimension} is below the minimum {minimum} for this particle")]
     InvalidDimension { dimension: usize, minimum: usize },
+    #[error(
+        "cannot average over the states of a vector in the subspace {0}: they are not counted there"
+    )]
+    SubspaceAverage(Atom),
     #[error("a selected Dirac spin vector requires four Lorentz dimensions")]
     PolarizedDimension,
 }
@@ -98,10 +102,10 @@ impl SpinSum {
     /// let z = model.particle_by_pdg(23)?;
     /// // In four dimensions a massless Z boson averages over two states instead of three.
     /// let massive = SpinSum::new(z, &model)?.averaged(true);
-    /// assert_eq!(massive.averaging_factor(), Atom::num(1) / Atom::num(3));
+    /// assert_eq!(massive.averaging_factor()?, Atom::num(1) / Atom::num(3));
     /// let massless = SpinSum::new(z, &model)?.with_mass(parse!("UFO::ZERO"))?.averaged(true);
     /// assert!(massless.is_massless());
-    /// assert_eq!(massless.averaging_factor(), Atom::num(1) / Atom::num(2));
+    /// assert_eq!(massless.averaging_factor()?, Atom::num(1) / Atom::num(2));
     /// // A dimension already chosen must still admit the massless states.
     /// let two = SpinSum::new(z, &model)?.with_dimension(&Atom::num(2))?;
     /// assert!(two.with_mass(Atom::Zero).is_err());
@@ -159,7 +163,8 @@ impl SpinSum {
     }
 
     /// Divide by the number of physical states in the chosen dimension.
-    /// Dirac fermions retain two states and scalars one.
+    /// Dirac fermions retain two states and scalars one. The states of a vector are not
+    /// counted in a subspace `slice(D, offset, length)`: an average over them is refused.
     pub fn averaged(mut self, average: bool) -> Self {
         self.average = average;
         self
@@ -263,14 +268,21 @@ impl SpinSum {
         }
     }
 
-    pub fn averaging_factor(&self) -> Atom {
+    /// The factor of the average: one over the number of states, or one without an average.
+    ///
+    /// # Errors
+    /// Returns [`SpinSumError::SubspaceAverage`] for the average over a vector in a subspace.
+    pub fn averaging_factor(&self) -> Result<Atom, SpinSumError> {
         let states = match (self.average, self.spin, self.massless) {
             (false, _, _) | (_, 1, _) => Atom::one(),
             (_, 2, _) => Atom::num(2),
+            _ if matches!(self.dimension, Dimension::Slice(_)) => {
+                return Err(SpinSumError::SubspaceAverage(self.dimension.to_symbolic()));
+            }
             (_, 3, true) => self.dimension.to_symbolic() - Atom::num(2),
             _ => self.dimension.to_symbolic() - Atom::one(),
         };
-        Atom::one() / states
+        Ok(Atom::one() / states)
     }
 
     /// Sum this particle's paired wavefunctions on one labeled edge.
@@ -343,7 +355,7 @@ impl SpinSum {
         let sign = if self.antiparticle { -1 } else { 1 };
         Ok(
             (slashed_momentum + Atom::num(sign) * &self.mass * function!(ETS.metric, left, right))
-                * self.averaging_factor(),
+                * self.averaging_factor()?,
         )
     }
 
@@ -378,7 +390,7 @@ impl SpinSum {
                         / reference.momentum_dot_reference.clone().pow(2);
             }
         }
-        Ok(projector * self.averaging_factor())
+        Ok(projector * self.averaging_factor()?)
     }
 }
 
@@ -797,6 +809,56 @@ mod tests {
         }
     }
 
+    /// The number of vector states is used in an average only. Every other sum in a barred or hatted
+    /// subspace is the usual expression with slots of the subspace.
+    #[test]
+    fn vector_averages_in_a_subspace_are_refused() {
+        let model =
+            Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
+        let p = vector_symbol!("subspace_spin::p");
+        let indices = [parse!("subspace_spin::a"), parse!("subspace_spin::b")];
+        let [i, j] = indices
+            .clone()
+            .map(|index| Bispinor {}.new_rep(4).pattern(index));
+        let dimension = Dimension::from(symbols::dimension());
+        let hat_dimension = symbol!("subspace_spin::dim_hat");
+        for subspace in [dimension.slice(0, 4), dimension.slice(4, hat_dimension)] {
+            let subspace = subspace.unwrap();
+            let space = Minkowski {}.new_rep(subspace);
+            let sum = |pdg: i64, average: bool| {
+                let id = model.particle_id_by_pdg(pdg).unwrap();
+                SpinSum::new(model.particle_by_id(id).unwrap(), &model)
+                    .unwrap()
+                    .with_dimension(&subspace.to_symbolic())
+                    .unwrap()
+                    .averaged(average)
+            };
+            let tensor = |pdg: i64, average: bool| {
+                sum(pdg, average).expression(&Atom::var(p), indices.clone(), None, None)
+            };
+            // A fermion has two states and a scalar one, in any dimension.
+            let slash = function!(AGS.gamma, &i, &j, function!(p, space.to_symbolic([])));
+            let mass = parse!("UFO::MTA") * function!(ETS.metric, &i, &j);
+            assert_eq!(tensor(15, true).unwrap(), (slash + mass) / 2);
+            assert_eq!(tensor(25, true).unwrap(), Atom::one());
+            assert_eq!(sum(25, true).averaging_factor().unwrap(), Atom::one());
+            let [mu, nu] = indices.clone().map(|index| space.pattern(index));
+            let metric = function!(ETS.metric, &mu, &nu);
+            assert_eq!(tensor(22, false).unwrap(), -&metric);
+            let momenta = function!(p, &mu) * function!(p, &nu);
+            let massive = momenta / parse!("UFO::MZ").pow(2) - metric;
+            assert_eq!(tensor(23, false).unwrap(), massive);
+            for pdg in [22, 23] {
+                let applied = sum(pdg, true).apply(&Atom::one(), &Atom::var(p), 7, None, None);
+                let factor = sum(pdg, true).averaging_factor();
+                for outcome in [tensor(pdg, true), applied, factor] {
+                    let refused = outcome.unwrap_err().to_string();
+                    assert!(refused.contains("average"), "{refused}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn dimensional_spin_sums_reject_invalid_dimensions_and_polarized_dirac_states() {
         let momentum = vector_symbol!("dimension_spin_rejection::p").to_atom();
@@ -961,7 +1023,7 @@ mod tests {
                     .averaged(averaged);
                 assert!(sum.is_massless());
                 (
-                    sum.averaging_factor(),
+                    sum.averaging_factor().unwrap(),
                     sum.expression(&p, lorentz.clone(), Some(&n), None).unwrap(),
                 )
             });
@@ -972,7 +1034,7 @@ mod tests {
         // relation, without the model mass.
         let massless_z = sum(z, Atom::Zero).with_dimension(&dimension).unwrap();
         assert_eq!(
-            massless_z.averaged(true).averaging_factor(),
+            massless_z.averaged(true).averaging_factor().unwrap(),
             Atom::num(1) / (dimension.clone() - Atom::num(2))
         );
         assert_eq!(
@@ -981,7 +1043,8 @@ mod tests {
                 .with_dimension(&dimension)
                 .unwrap()
                 .averaged(true)
-                .averaging_factor(),
+                .averaging_factor()
+                .unwrap(),
             Atom::num(1) / (dimension.clone() - Atom::num(1))
         );
         for averaged in [false, true] {

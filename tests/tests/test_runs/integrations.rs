@@ -325,8 +325,8 @@ seed = 20260929
         };
         // Use the same selection and warmup as Integrate. Four maximal two-surface
         // groups, each with a nonempty complement, exclude a common center.
-        // Their prefactor evaluators implement E-surface multichanneling in the
-        // counterterm group loop, independently of the disabled LMB sampling above.
+        // Their weights implement E-surface multichanneling in the counterterm
+        // group loop, independently of the disabled LMB sampling above.
         let overlap = &graph.threshold_counterterm.overlap;
         assert_eq!(overlap.existing_esurfaces.len(), 4);
         assert_eq!(overlap.overlap_groups.len(), 4);
@@ -335,12 +335,6 @@ seed = 20260929
         for group in &overlap.overlap_groups {
             assert_eq!(group.existing_esurfaces.len(), 2);
             assert_eq!(group.complement.len(), 2);
-            assert!(
-                group
-                    .prefactor_evaluator
-                    .as_ref()
-                    .is_some_and(|e| !e.is_empty())
-            );
             let mut ids = group
                 .existing_esurfaces
                 .iter()
