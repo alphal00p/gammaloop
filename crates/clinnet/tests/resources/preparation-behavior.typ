@@ -71,6 +71,8 @@
 #let offset = renderer._apply-label-offsets(constrained)
 #let edge = graph.edges(offset).first()
 #assert(edge.label-pos.x == 2 and edge.label-pos.y == 0.5)
+// An offset keeps an authored label position authored.
+#assert(edge.label-pos-set == true)
 #assert(calc.abs(float(edge.statements.at("layout-label-gap")) - 0.7) < 1e-12)
 #let zero = graph.map(constrained, edge: _ => (label-offset: 0))
 #assert(renderer._apply-label-offsets(zero) == zero)

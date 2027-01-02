@@ -414,6 +414,24 @@ fn public_linnest_identity_target_behavior() {
 }
 
 #[test]
+fn public_linnest_half_edges_link_their_own_details() {
+    let [style, implementation, layout] = PHYSICS_STYLE;
+    compile_linnest_behavior(
+        "half-edge-details-probe.typ",
+        r#"#include "half-edge-details-behavior.typ""#,
+        &[
+            style,
+            implementation,
+            layout,
+            (
+                "half-edge-details-behavior.typ",
+                include_str!("resources/half-edge-details-behavior.typ"),
+            ),
+        ],
+    );
+}
+
+#[test]
 fn public_linnest_cetz_bounds_behavior() {
     compile_linnest_behavior(
         "cetz-bounds-probe.typ",
@@ -1013,6 +1031,600 @@ fn public_gammaloop_debug_view_renders() {
 }
 
 #[test]
+fn public_gammaloop_half_edge_labels_render() {
+    let (base, renderer) = staged(&[
+        PHYSICS_STYLE[0],
+        PHYSICS_STYLE[1],
+        PHYSICS_STYLE[2],
+        (
+            "gamma-half-edge.dot",
+            r#"digraph {
+            a [pos="0,0!"]; b [pos="4,0!"]; c [pos="8,0!"];
+            incoming [style=invis]; outgoing [style=invis];
+            incoming -> a [particle=q, pos="-2,0!"];
+            a -> b [particle=g];
+            b -> c [particle=a];
+            c -> outgoing [particle=scalar, pos="10,0!"];
+        }"#,
+        ),
+        (
+            "gamma-half-edge-vertical.dot",
+            r#"digraph {
+            a [pos="0,0!"]; b [pos="0,4!"];
+            a -> b [particle=g];
+        }"#,
+        ),
+        HALF_EDGE_INDEX_SOURCES,
+        (
+            "gamma-half-edge-behavior.typ",
+            include_str!("resources/gamma-half-edge-behavior.typ"),
+        ),
+    ]);
+    renderer
+        .compile_template(
+            base.path()
+                .join(TEMPLATES)
+                .join("gamma-half-edge-behavior.typ"),
+            base.path().join("gamma-half-edge.pdf"),
+            &[],
+        )
+        .unwrap();
+}
+
+/// The Typst sources of half-edge tensor indices that FeynKit prints natively,
+/// which the template derives without native data as well.
+const HALF_EDGE_INDEX_SOURCES: (&str, &str) = (
+    "half-edge-index-sources.json",
+    include_str!("resources/half-edge-index-sources.json"),
+);
+
+/// Unknown index styles are refused by the style, the index helpers and the
+/// tensor indices of a half-edge instead of falling back to a default.
+#[test]
+fn public_gammaloop_half_edge_index_styles_are_validated() {
+    let (base, renderer) = staged(&PHYSICS_STYLE);
+    let fixture = base.path().join(TEMPLATES).join("index-style.typ");
+    for call in [
+        r#"physics.style(index-style: "greek")"#,
+        r#"physics.half-edge-index-source("lorentz", 1, index-style: "greek")"#,
+        r#"physics.half-edge-tensor-indices((hedge: 1, side: "source"), (particle: "a"), index-style: "greek")"#,
+    ] {
+        fs::write(
+            &fixture,
+            format!("#import \"gamma-physics-edge-style.typ\" as physics\n#let _ = {call}\n"),
+        )
+        .unwrap();
+        let error = renderer
+            .compile_template(&fixture, fixture.with_extension("pdf"), &[])
+            .expect_err(&format!("{call} unexpectedly compiled"));
+        assert!(
+            error
+                .to_string()
+                .contains(r#"index-style must be "alphabet", "graph", or "raw", got "greek""#),
+            "{call}: {error}"
+        );
+    }
+}
+
+/// Imported half-edge IDs, ordinals and endpoint `tensor-indices` strings never
+/// reach Typst's `eval`: invalid JSON index entries and endpoint label strings
+/// leave the derived indices, while FeynKit's trusted `tensor-index-labels`
+/// render option still reaches the stored callbacks.
+#[test]
+fn public_gammaloop_half_edge_labels_never_evaluate_imported_data() {
+    let (base, renderer) = staged(&[
+        PHYSICS_STYLE[0],
+        PHYSICS_STYLE[1],
+        PHYSICS_STYLE[2],
+        (
+            "gamma-half-edge-untrusted.typ",
+            include_str!("resources/gamma-half-edge-untrusted.typ"),
+        ),
+    ]);
+    renderer
+        .compile_template(
+            base.path()
+                .join(TEMPLATES)
+                .join("gamma-half-edge-untrusted.typ"),
+            base.path().join("gamma-half-edge-untrusted.pdf"),
+            &[],
+        )
+        .unwrap();
+}
+
+/// The index helpers refuse a half-edge ID or ordinal that is not an integer
+/// in range before any of it enters a math source. Half-edge `indices` with
+/// such entries, native or imported, instead keep the derived indices; see
+/// `gamma-half-edge-untrusted.typ`.
+#[test]
+fn public_gammaloop_half_edge_index_ids_are_validated() {
+    let (base, renderer) = staged(&PHYSICS_STYLE);
+    let fixture = base.path().join(TEMPLATES).join("index-id.typ");
+    let owner = "a half-edge index owner must be a non-negative integer";
+    let ordinal = "a half-edge index ordinal must be a positive integer";
+    for (call, message) in [
+        (
+            r#"physics.half-edge-index-source("lorentz", "1) #panic(sys.version) (")"#,
+            owner,
+        ),
+        (
+            r#"physics.half-edge-index-source("lorentz", 1, index-style: "graph", ordinal: "2) #panic(sys.version) (")"#,
+            ordinal,
+        ),
+        (r#"physics.half-edge-index("lorentz", -1)"#, owner),
+        (
+            r#"physics.half-edge-index("adjoint", 1, ordinal: 0)"#,
+            ordinal,
+        ),
+    ] {
+        fs::write(
+            &fixture,
+            format!("#import \"gamma-physics-edge-style.typ\" as physics\n#let _ = {call}\n"),
+        )
+        .unwrap();
+        let error = renderer
+            .compile_template(&fixture, fixture.with_extension("pdf"), &[])
+            .expect_err(&format!("{call} unexpectedly compiled"))
+            .to_string();
+        assert!(error.contains(message), "{call}: {error}");
+        assert!(
+            !error.contains("panicked"),
+            "{call} evaluated its payload: {error}"
+        );
+    }
+}
+
+/// Combined half-edge labels on a quark-gluon bubble with momentum arrows and
+/// lengthened external legs, with and without edge and node indices, clear
+/// each other, the vertices, and the painted edges.
+#[test]
+fn public_gammaloop_half_edge_labels_clear_a_bubble() {
+    let (base, renderer) = staged(&[
+        PHYSICS_STYLE[0],
+        PHYSICS_STYLE[1],
+        PHYSICS_STYLE[2],
+        (
+            "gamma-half-edge-bubble.typ",
+            include_str!("resources/gamma-half-edge-bubble.typ"),
+        ),
+    ]);
+    renderer
+        .compile_template(
+            base.path()
+                .join(TEMPLATES)
+                .join("gamma-half-edge-bubble.typ"),
+            base.path().join("gamma-half-edge-bubble.pdf"),
+            &[],
+        )
+        .unwrap();
+}
+
+/// Opened cross-sections with half-edge labels through the seam-cut and
+/// annulus overlays, including the annulus dictionary form.
+#[test]
+fn public_gammaloop_half_edge_labels_render_through_overlays() {
+    let (base, renderer) = staged(&[
+        PHYSICS_STYLE[0],
+        PHYSICS_STYLE[1],
+        PHYSICS_STYLE[2],
+        (
+            "gamma-half-edge-overlays.typ",
+            include_str!("resources/gamma-half-edge-overlays.typ"),
+        ),
+    ]);
+    renderer
+        .compile_template(
+            base.path()
+                .join(TEMPLATES)
+                .join("gamma-half-edge-overlays.typ"),
+            base.path().join("gamma-half-edge-overlays.pdf"),
+            &[],
+        )
+        .unwrap();
+}
+
+/// Half-edge labels of a quark, a gluon, a photon and a scalar, by `mode`:
+/// physics labels with leaders, in a custom label fill, with green momentum
+/// arrows, without leaders, and Linnest's own labels beside a hidden edge.
+const HALF_EDGE_LEADERS: (&str, &str) = (
+    "gamma-half-edge-leaders.typ",
+    r##"#import "crates/linnest/typst/src/lib.typ": draw, graph
+#import "crates/linnest/typst/src/render/layout.typ" as renderer
+#import "gamma-physics-edge-style.typ" as physics
+#import "gamma-layout-core.typ": bind-render
+#set page(width: auto, height: auto, margin: 0pt)
+#let render = bind-render(
+  graph: graph,
+  renderer: renderer,
+  physics: physics,
+  edge-style: (default-edge: physics.default-edge, map: physics.default-map),
+)
+#let chain = ```dot
+digraph {
+  a [pos="0,0!"]; b [pos="4,0!"]; c [pos="8,0!"];
+  incoming [style=invis]; outgoing [style=invis];
+  incoming -> a [particle=q, pos="-2,0!"];
+  a -> b [particle=g];
+  b -> c [particle=a];
+  c -> outgoing [particle=scalar, pos="10,0!"];
+}
+```.text
+#let mode = sys.inputs.at("mode", default: "leaders")
+#let labelled(options: (:), draw: (:)) = render(
+  (
+    options: (show-half-edge-ids: true) + options,
+    layouts: ((steps: 0, label-steps: 0),),
+    draw: (title: none) + draw,
+  ),
+  input: chain,
+)
+#if mode == "leaders" {
+  context labelled()
+} else if mode == "custom" {
+  context labelled(options: (half-edge-label-fill: rgb("#ff4136")))
+} else if mode == "arrows" {
+  context labelled(options: (
+    momentum-arrows: true,
+    momentum-arrow-stroke: (paint: rgb("#2ecc40"), thickness: 1pt, cap: "round"),
+  ))
+} else if mode == "plain" {
+  context labelled(draw: (half-edge-label-style: (leader: false)))
+} else if mode == "hidden" {
+  draw(
+    graph.build({
+      graph.node(<a>, pos: graph.pos(x: 0, y: 0))
+      graph.node(<b>, pos: graph.pos(x: 4, y: 0))
+      graph.node(<c>, pos: graph.pos(x: 0, y: 3))
+      graph.node(<d>, pos: graph.pos(x: 4, y: 3))
+      graph.edge(graph.source(<a>), graph.sink(<b>), label: "shown")
+      graph.edge(graph.source(<c>), graph.sink(<d>), label: "hidden", style: none)
+    }),
+    show-half-edge-ids: true,
+    title: none,
+  )
+}
+"##,
+);
+
+/// Each Typst half-edge label is tied to its half by a leader: a 65% opaque
+/// hairline in the label's ink, which Typst writes with an alpha channel, and
+/// a dot with a paper halo, both of which `feynkit_graph::themed_svg` themes.
+/// On these straight halves every hairline shows well past its dot and halo,
+/// and momentum arrows, the legs' fixed ones included, paint over leaders.
+/// `leader: false` removes leaders, and a hidden edge has neither half-edge
+/// labels nor leaders.
+#[test]
+fn public_gammaloop_half_edge_leaders_render() {
+    // The reach of a leader's dot and its halo, in points, at any drawing unit.
+    const DOT_REACH: f64 = LEADER_DOT_RADIUS + 0.45 / 2.0;
+    /// The half-edge leader hairlines of `svg` in the `ink` of their labels.
+    fn hairlines<'a>(svg: &'a str, ink: &str) -> Vec<(usize, &'a str)> {
+        paths_with_attr(svg, "stroke", &format!("{ink}a6"))
+    }
+    let (base, renderer) = staged(&PHYSICS_STYLE);
+    let render = |mode: &str| render_mode(&base, &renderer, HALF_EDGE_LEADERS, "leaders", mode);
+    let leaders = |mode: &str, ink: &str| {
+        let svg = render(mode);
+        let hairline = format!(r#"stroke="{ink}a6" stroke-width="0.55" stroke-linecap="round""#);
+        let dot =
+            format!(r##"fill="{ink}" fill-rule="nonzero" stroke="#ffffff" stroke-width="0.45""##);
+        // Label glyphs in the same ink.
+        let glyph = format!(r#"fill="{ink}" fill-rule="nonzero"/>"#);
+        // Each physics hairline is one relative line from its dot's center;
+        // Linnest's own `hidden` drawing has a smaller drawing unit.
+        let physics = if mode == "hidden" {
+            Vec::new()
+        } else {
+            hairlines(&svg, ink)
+        };
+        for (_, tag) in physics {
+            let path = svg_attr(tag, "d").unwrap();
+            let (at, command) = (path.char_indices())
+                .rfind(|(_, command)| matches!(command, 'l' | 'h' | 'v'))
+                .unwrap();
+            let length = match (command, &svg_numbers(&path[at + 1..])[..]) {
+                ('l', &[x, y]) => x.hypot(y),
+                ('h' | 'v', &[along]) => along.abs(),
+                _ => panic!("{mode}: a hairline of more than one line: {tag}"),
+            };
+            assert!(
+                length - DOT_REACH > 1.4,
+                "{mode}: a {length:.3}pt hairline hides under its dot: {tag}"
+            );
+        }
+        (
+            svg.matches(&hairline).count(),
+            svg.matches(&dot).count(),
+            svg.contains(&glyph),
+        )
+    };
+    // Two halves on each of the two inner edges and one on each dangling leg.
+    assert_eq!(leaders("leaders", "#6d597a"), (6, 6, true));
+    assert_eq!(leaders("custom", "#ff4136"), (6, 6, true));
+    assert_eq!(leaders("arrows", "#6d597a"), (6, 6, true));
+    assert_eq!(leaders("plain", "#6d597a"), (0, 0, true));
+    // Linnest's own labels keep the default ink; only the shown edge has them.
+    assert_eq!(leaders("hidden", "#6d597a"), (2, 2, false));
+
+    // The legs' fixed arrows and the inner edges' movable ones all paint
+    // after the last leader.
+    let svg = render("arrows");
+    let arrows = paths_with_attr(&svg, "stroke", "#2ecc40");
+    // Each of the four arrows paints a shaft and a stroked head.
+    assert_eq!(arrows.len(), 8);
+    let last_hairline = hairlines(&svg, "#6d597a").last().unwrap().0;
+    assert!(
+        arrows.iter().all(|&(at, _)| at > last_hairline),
+        "a momentum arrow under a leader"
+    );
+}
+
+/// The physical radius of Linnest's native SVG half-edge leader dots, in points.
+const LEADER_DOT_RADIUS: f64 = 1.15;
+
+/// An opened cross-section on the annulus of `layout-graph`, at the physics
+/// drawings' 9pt text, by `mode`: `annulus: true`, the dictionary form, single
+/// and zero radius overrides, grid, scale and `draw-after` overrides, drawing
+/// units and radii from `draw` or the annulus, indexed vertices, and invalid
+/// or non-finite radii. Each `radii` dictionary's `draw-after` checks the
+/// radii, radial scale and seam angle the annulus resolved, and paints a
+/// magenta marker to show it ran.
+const ANNULUS_SIZES: (&str, &str) = (
+    "gamma-annulus-sizes.typ",
+    r##"#import "@preview/cetz:0.5.1" as cetz
+#import "crates/linnest/typst/src/lib.typ": graph, overlays, subgraph
+#import "crates/linnest/typst/src/render/layout.typ" as renderer
+#import "gamma-physics-edge-style.typ" as physics
+#import "gamma-layout-core.typ": bind-render
+#set page(width: auto, height: auto, margin: 0pt)
+#set text(size: 9pt)
+#let render = bind-render(
+  graph: graph,
+  subgraph: subgraph,
+  overlays: overlays,
+  renderer: renderer,
+  physics: physics,
+  edge-style: (default-edge: physics.default-edge, map: physics.default-map),
+)
+#let forward = ```dot
+digraph {
+  a; b;
+  b -> a [id=0, particle="e-", is_cut=5];
+  a -> b [id=1, particle="e-"];
+  a -> b [id=2, particle="photon"];
+}
+```.text
+// The native annulus is canonical and conformal, with its seam at the bottom.
+#let radii(r-in, r-out, scale: "conformal", ..options) = options.named() + (
+  draw-after: info => {
+    assert(calc.abs(info.r-in - r-in) < 1e-9, message: repr(info.r-in))
+    assert(calc.abs(info.r-out - r-out) < 1e-9, message: repr(info.r-out))
+    assert.eq(info.radial-scale, scale)
+    assert(calc.abs(info.seam-angle / 1deg + 90) < 1e-9, message: repr(info.seam-angle))
+    cetz.draw.circle((0, 0), radius: 0.1, fill: none, stroke: 0.5pt + rgb("#ff00ff"))
+  },
+)
+#let modes = (
+  native: (annulus: true),
+  dictionary: (annulus: radii(2.4, 8.2)),
+  grid: (annulus: (show-grid: true)),
+  plain: (annulus: radii(2.4, 8.2, show-grid: false)),
+  outer: (annulus: radii(2.0 * 2.4 / 8.2, 2.0, r-out: 2.0)),
+  inner: (annulus: radii(2.0, 2.0 * 8.2 / 2.4, r-in: 2.0)),
+  zero: (annulus: radii(0, 8.2, r-in: 0)),
+  linear: (annulus: radii(2.4, 8.2, scale: "linear", conformal: false)),
+  linear-scale: (annulus: radii(2.4, 8.2, scale: "linear", radial-scale: "linear")),
+  kept: (annulus: radii(2.4, 8.2), draw: (draw-after: none)),
+  large: (annulus: true, draw: (unit: 3.0)),
+  draw-unit: (annulus: true, draw: (unit: 27pt)),
+  annulus-unit: (annulus: (unit: 27pt)),
+  auto-unit: (annulus: true, draw: (unit: auto)),
+  indexed: (annulus: true, options: (show-node-index: true)),
+  negative: (annulus: (r-in: -1.0)),
+  automatic: (annulus: (r-out: auto)),
+  inverted: (annulus: (r-in: 5.0, r-out: 3.0)),
+  draw-outer: (annulus: true, draw: (r-out: 2.0)),
+  draw-radii: (annulus: radii(2.0 * 2.4 / 8.2, 2.0), draw: (r-out: 2.0)),
+  split-radii: (annulus: radii(1.0, 2.0, r-in: 1.0), draw: (r-out: 2.0)),
+  draw-zero: (annulus: true, draw: (r-in: 0, r-out: 0)),
+  infinite: (annulus: (r-out: float.inf)),
+  overflow: (annulus: (r-in: 1e308)),
+)
+#let config = modes.at(sys.inputs.at("mode", default: "native"))
+#context render(
+  (
+    options: (
+      mode: "cross-section",
+      annulus: config.annulus,
+      show-half-edge-ids: true,
+    ) + config.at("options", default: (:)),
+    layouts: ((solver: (seed: 42)),),
+    draw: (title: none) + config.at("draw", default: (:)),
+  ),
+  input: forward,
+)
+"##,
+);
+
+/// `layout-graph`'s annulus, in both forms, matches Linnest's native SVG
+/// `AnnulusOverlay::default()`: a canonical conformal `r_in = 2.4`, `r_out =
+/// 8.2` ring seamed at the bottom, with the native `PAD = 0.4` canvas padding at
+/// the drawing unit, here 13.5pt (`unit: 1.5` at 9pt text), and a polar grid of
+/// three rings and six spokes in the theme's `grid` ink. Explicit annulus keys
+/// override those defaults: a single positive radius keeps the native ratio for
+/// the other, a zero `r-in` keeps the native `r_out`, `draw` radii patch the
+/// annulus before that inference, `conformal: false` or a `radial-scale` makes
+/// the ring linear, and invalid or non-finite radii fail. An annulus `unit`
+/// measures the layout as a `draw` unit does, `draw: (unit: auto)` keeps the
+/// inherited one, and `draw: (draw-after: none)` keeps the annulus callback.
+/// Leader dots keep their physical radius when the drawing unit doubles, and
+/// unlabelled vertices the native radius, which indexed vertices outgrow to fit
+/// their labels.
+#[test]
+fn public_gammaloop_annulus_matches_native_dimensions() {
+    /// The path data of the polar grid.
+    fn grid_paths(svg: &str) -> Vec<&str> {
+        paths_with_attr(svg, "stroke", "#e4e4e7")
+            .into_iter()
+            .filter(|(_, tag)| svg_attr(tag, "stroke-width") == Some("0.35"))
+            .map(|(_, tag)| svg_attr(tag, "d").unwrap())
+            .collect()
+    }
+    const UNIT: f64 = 13.5;
+    // The ring and grid set the width: twice `r_out` plus the padding.
+    const NATIVE_WIDTH: f64 = 2.0 * (8.2 + 0.4) * UNIT;
+    let (base, renderer) = staged(&PHYSICS_STYLE);
+    let render = |mode: &str| render_mode(&base, &renderer, ANNULUS_SIZES, "native", mode);
+    let width = |svg: &str| {
+        let tag = &svg[..svg.find('>').unwrap()];
+        svg_numbers(svg_attr(tag, "viewBox").unwrap())[2]
+    };
+    let grid = |svg: &str| grid_paths(svg).len();
+    // The radii of the grid's rings, the circles among its paths, in points.
+    let rings = |svg: &str| {
+        let mut radii: Vec<f64> = (grid_paths(svg).into_iter())
+            .filter(|path| path.contains('c'))
+            .map(|path| svg_numbers(path)[2])
+            .collect();
+        radii.sort_by(f64::total_cmp);
+        radii
+    };
+    let assert_rings = |svg: &str, expected: [f64; 3], mode: &str| {
+        let radii = rings(svg);
+        assert_eq!(radii.len(), 3, "{mode}: {radii:?}");
+        for (radius, expected) in radii.into_iter().zip(expected) {
+            assert_close(radius, expected * UNIT, 1e-6);
+        }
+    };
+    // The native middle ring is the geometric mean of the radii.
+    let conformal = [2.4, (2.4_f64 * 8.2).sqrt(), 8.2];
+    // The magenta marker of a `radii` dictionary's `draw-after`.
+    let marked = |svg: &str| paths_with_attr(svg, "stroke", "#ff00ff").len() == 1;
+    // One dot on each of the six half-edges, with the native radius.
+    let assert_dots = |svg: &str, mode: &str| {
+        let dots: Vec<_> = paths_with_attr(svg, "stroke", "#ffffff")
+            .into_iter()
+            .filter(|(_, tag)| svg_attr(tag, "fill") == Some("#6d597a"))
+            .collect();
+        assert_eq!(dots.len(), 6, "{mode}");
+        for (_, tag) in dots {
+            let numbers = svg_numbers(svg_attr(tag, "d").unwrap());
+            let radius = numbers
+                .iter()
+                .fold(0.0, |reach: f64, value| reach.max(value.abs()));
+            assert_close(radius, LEADER_DOT_RADIUS, 1e-6);
+        }
+    };
+    // The radii of the two vertex circles, in points.
+    let vertices = |svg: &str| -> Vec<f64> {
+        (paths_with_attr(svg, "stroke", "#3d2645").into_iter())
+            .filter(|(_, tag)| svg_attr(tag, "stroke-width") == Some("1.45"))
+            .filter(|(_, tag)| svg_attr(tag, "fill") == Some("none"))
+            .map(|(_, tag)| svg_numbers(svg_attr(tag, "d").unwrap())[2])
+            .collect()
+    };
+
+    let native = render("native");
+    assert_close(width(&native), NATIVE_WIDTH, 1e-6);
+    assert_eq!(grid(&native), 3 + 6);
+    assert_rings(&native, conformal, "native");
+    // The seam pennant is opaque, as in native SVG, so `themed_svg` repaints
+    // its fill in the theme's seam ink.
+    assert_eq!(paths_with_attr(&native, "fill", "#2563eb").len(), 1);
+    assert_dots(&native, "native");
+    let unlabelled = vertices(&native);
+    assert_eq!(unlabelled.len(), 2);
+    for radius in unlabelled {
+        assert_close(radius, 0.16 * UNIT, 1e-6);
+    }
+    // Without `canonical` or `conformal`, a dictionary keeps the native seam
+    // and scale, which each `radii` callback checks too.
+    assert_eq!(render("grid"), native);
+    for mode in ["dictionary", "kept"] {
+        let svg = render(mode);
+        assert!(marked(&svg), "{mode}: the annulus draw-after did not run");
+        assert_close(width(&svg), NATIVE_WIDTH, 1e-6);
+        assert_eq!(grid(&svg), 3 + 6, "{mode}");
+        assert_rings(&svg, conformal, mode);
+        assert_dots(&svg, mode);
+    }
+    let plain = render("plain");
+    assert!(marked(&plain));
+    assert_eq!(grid(&plain), 0);
+    for mode in ["linear", "linear-scale"] {
+        let svg = render(mode);
+        assert!(marked(&svg), "{mode}");
+        assert_rings(&svg, [2.4, (2.4 + 8.2) / 2.0, 8.2], mode);
+    }
+    // A zero `r-in` keeps the native outer ring, with a linear grid.
+    let zero = render("zero");
+    assert!(marked(&zero));
+    assert_close(width(&zero), NATIVE_WIDTH, 1e-6);
+    assert_rings(&zero, [0.0, 8.2 / 2.0, 8.2], "zero");
+    let outer = render("outer");
+    assert!(marked(&outer));
+    assert!(width(&outer) < NATIVE_WIDTH / 2.0, "{}", width(&outer));
+    assert_eq!(grid(&outer), 3 + 6);
+    let inner = render("inner");
+    assert!(marked(&inner));
+    assert_eq!(grid(&inner), 3 + 6);
+    // A `draw` radius patches the annulus before the other is inferred, so
+    // `draw: (r-out: 2.0)` keeps the native ratio rather than leaving the
+    // default `r-in` outside it.
+    let draw_in = 2.0 * 2.4 / 8.2;
+    for mode in ["draw-outer", "draw-radii"] {
+        let svg = render(mode);
+        assert_eq!(marked(&svg), mode == "draw-radii", "{mode}");
+        assert_rings(&svg, [draw_in, (draw_in * 2.0).sqrt(), 2.0], mode);
+    }
+    // An annulus `r-in` and a `draw` `r-out` combine without inference.
+    let split = render("split-radii");
+    assert!(marked(&split));
+    assert_rings(&split, [1.0, 2.0_f64.sqrt(), 2.0], "split-radii");
+
+    let large = render("large");
+    assert_close(width(&large), 2.0 * NATIVE_WIDTH, 1e-6);
+    assert_eq!(grid(&large), 3 + 6);
+    assert_dots(&large, "large");
+    // An annulus unit measures labels at that unit, as a draw unit does.
+    let draw_unit = render("draw-unit");
+    assert_close(width(&draw_unit), 2.0 * NATIVE_WIDTH, 1e-6);
+    assert_eq!(render("annulus-unit"), draw_unit);
+    assert_eq!(render("auto-unit"), native);
+
+    let indexed = vertices(&render("indexed"));
+    assert_eq!(indexed.len(), 2);
+    for radius in indexed {
+        assert!(
+            radius > 2.0 * 0.16 * UNIT,
+            "an indexed vertex of {radius}pt"
+        );
+    }
+
+    for (mode, radii) in [
+        ("negative", "r-in: -1.0 and r-out: 8.2"),
+        ("automatic", "r-in: 2.4 and r-out: auto"),
+        ("inverted", "r-in: 5.0 and r-out: 3.0"),
+        ("draw-zero", "r-in: 0 and r-out: 0"),
+        ("infinite", "r-in: 2.4 and r-out: float.inf"),
+        ("overflow", "r-in: 1e308 and r-out: float.inf"),
+    ] {
+        let source = ANNULUS_SIZES
+            .1
+            .replace("default: \"native\"", &format!("default: \"{mode}\""));
+        let fixture = base.path().join(TEMPLATES).join(ANNULUS_SIZES.0);
+        fs::write(&fixture, source).unwrap();
+        let error = renderer
+            .compile_template(&fixture, fixture.with_extension("svg"), &[])
+            .unwrap_err();
+        let message = format!(
+            "layout-graph annulus radii need finite numbers with 0 <= r-in < r-out, got {radii}"
+        );
+        assert!(error.to_string().contains(&message), "{mode}: {error}");
+    }
+}
+
+#[test]
 fn public_configurable_map_style_behavior_is_observable() {
     let (base, renderer) = staged(&[
         MAP_STYLE,
@@ -1516,6 +2128,23 @@ fn public_overlays_legend_and_visual_alphabet_behave() {
   )),
   message: "to-annulus should tag mapped dangling seam edges with annulus-seam: true",
 )
+// Flat-strip label positions and anchors, from the record, its statements or
+// its data, do not survive the map: annulus labels follow their carriers.
+#let stale = graph.map(solved, edge: e => (
+  label-pos: (3, 2), statements: ("label-anchor": "east"), label-anchor: "east",
+))
+#assert(graph.edges(stale).all(e => (
+  e.at("label-pos", default: none) != none
+    and e.statements.at("label-anchor", default: none) == "east"
+)))
+#for e in graph.edges(overlays.to-annulus(stale).graph) {
+  assert(e.at("label-pos", default: none) == none, message: "to-annulus clears strip label-pos")
+  assert(
+    "label-pos" not in e.statements and "label-anchor" not in e.statements,
+    message: "to-annulus clears strip label statements: " + repr(e.statements),
+  )
+  assert(e.data.at("label-anchor", default: none) == none, message: "to-annulus clears strip label-anchor data")
+}
 #let top-edge = graph.edges(solved).find(e => e.at("name", default: none) == <top>)
 #let top-styled = (cut-styled.source-style)((eid: top-edge.edge, edge: top-edge, source-half-edge: top-edge.source, sink-half-edge: top-edge.sink))
 #assert(

@@ -7,6 +7,19 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+- `TensorNetwork.render`, `to_html` and `to_linnest` accept `settings`, a `DisplaySettings` for
+  the nodes and tensor-index edges, and `show_half_edge_index` for the half-edge IDs `h_k`.
+  Without them, a graph looks as before.
+- Hovering a node, edge or half-edge of a `TensorNetwork` graph shows a compact card, and
+  clicking pins it with the full details. A slot half-edge shows the index, representation,
+  dimension, duality and metric of its own slot with its tensor, side and slot position, and
+  once pinned the exact slot. The `Slots` and dimensions of a node follow the slot
+  positions of its tensor, and a contracted slot of a representation with a dual shows the
+  variant the tensor owns.
+- `index_style="graph"` shows a half-edge by its number alone, as in `μ_4` for
+  `hedge(4, 1)` and `μ_(4.2)` for `hedge(4, 2)`. Edges and vertices keep their
+  prefix, as in `μ_(e2)` and `μ_(v2)`, and a one-argument `hedge(4)` reads
+  `μ_(h(4))`. Dual color indices stay unbarred, as in `i_0`.
 - `TensorExpression.collect_dummies()` merges summands which are equal up to
   renaming their dummy indices, keeping the written labels of directly matched
   summands. Use `canonize()` for labels which must agree across expressions.

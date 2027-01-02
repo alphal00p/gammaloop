@@ -234,7 +234,7 @@
     panel.className = 'linnet-inspector-popup';
     panel.setAttribute('popover', 'manual');
     panel.style.cssText = 'position:fixed;inset:auto;margin:0;padding:0;border:0;'
-      + 'background:transparent;width:max-content;max-width:min(260px,calc(100vw - 16px));overflow:visible;';
+      + 'background:transparent;width:max-content;max-width:min(340px,calc(100vw - 16px));overflow:visible;';
     const popupRoot = panel.attachShadow({mode:'open'});
     const popupStyle = html('style');
     const hintPanel = html('div');
@@ -608,6 +608,10 @@
         pChip.className = 'linnet-inspector-chip';
         pChip.append(mathmlParticle(detail.particle));
         header.append(pChip);
+      } else if (detail.chip) {
+        const chip = html('span', String(detail.chip));
+        chip.className = 'linnet-inspector-chip';
+        header.append(chip);
       }
       if (kind !== 'node' && detail.momentum !== undefined && String(detail.momentum).trim() !== '') {
         header.append(mathmlMomentum(detail.momentum));
@@ -617,6 +621,10 @@
         const b = html('span', st === 'incoming' ? 'IN' : st === 'outgoing' ? 'OUT' : st.toUpperCase());
         b.className = 'linnet-inspector-badge';
         header.append(b);
+      } else if (detail.badge) {
+        const badge = html('span', String(detail.badge));
+        badge.className = 'linnet-inspector-badge';
+        header.append(badge);
       }
       if (kind === 'node' && Array.isArray(detail.edges)) {
         header.append(html('span', `deg ${detail.edges.length}`));
@@ -628,39 +636,62 @@
       }
       header.append(dismiss);
       content.append(header);
+      /* A hovered card stays compact: pinning it adds the `expanded-properties` and
+         every incident edge. A target whose clicks its host handles cannot be
+         pinned, so its card is complete at once. */
+      const complete = pinned || 'linnetHoverOnly' in target.dataset;
+      let abridged = false;
       const details = html('div');
       details.className = 'linnet-inspector-details';
-      if (kind !== 'node') {
-        if (kind === 'halfedge' && detail.edge != null) {
-          const sp = html('span');
-          sp.append(mathmlIdx('e', detail.edge), ' · ', mathmlIdx('v', detail.node), ` ${detail.flow || ''}`.trimEnd());
-          details.append(sp);
-        }
-        if ('source' in detail || 'sink' in detail) {
-          const sp = html('span');
-          const conn = detail.orientation === 'undirected' ? ' — ' : detail.orientation === 'reversed' ? ' ← ' : ' → ';
-          sp.append(detail.source == null ? 'ext' : mathmlIdx('v', detail.source), conn, detail.sink == null ? 'ext' : mathmlIdx('v', detail.sink));
-          details.append(sp);
-        }
-        if (detail.pdg !== undefined) {
-          details.append(html('span', `PDG ${detail.pdg}`));
-        }
-      } else if (Array.isArray(detail.edges) && detail.edges.length) {
+      const addDetail = (...parts) => {
         const sp = html('span');
-        detail.edges.forEach((eid, idx) => {
-          if (idx > 0) sp.append(', ');
-          sp.append(mathmlIdx('e', eid));
-        });
+        sp.append(...parts);
         details.append(sp);
+      };
+      if (kind === 'halfedge' && detail.edge != null) {
+        const place = [mathmlIdx('v', detail.node), ` ${detail.flow || ''}`.trimEnd()];
+        addDetail(mathmlIdx('e', detail.edge), ' · ',
+          ...(detail.context ? [`${detail.context} (`, ...place, ')'] : place));
+      } else if (detail.context) {
+        addDetail(String(detail.context));
+      }
+      if (kind !== 'node') {
+        if ('source' in detail || 'sink' in detail) {
+          const conn = detail.orientation === 'undirected' ? ' — ' : detail.orientation === 'reversed' ? ' ← ' : ' → ';
+          addDetail(detail.source == null ? 'ext' : mathmlIdx('v', detail.source), conn, detail.sink == null ? 'ext' : mathmlIdx('v', detail.sink));
+        }
+        if (kind === 'edge') {
+          const halves = [detail['source-hedge'], detail['sink-hedge']]
+            .filter(hedge => hedge != null).map(hedge => mathmlIdx('h', hedge));
+          if (halves.length) addDetail(...halves.flatMap((half, idx) => idx ? [' ↔ ', half] : [half]));
+        }
+        if (detail.pdg !== undefined) addDetail(`PDG ${detail.pdg}`);
+      } else if (Array.isArray(detail.edges) && detail.edges.length) {
+        const shown = complete ? detail.edges : detail.edges.slice(0, 8);
+        const more = detail.edges.length - shown.length;
+        abridged = more > 0;
+        addDetail(...shown.flatMap((eid, idx) => idx ? [', ', mathmlIdx('e', eid)] : [mathmlIdx('e', eid)]),
+          more ? ` +${more}` : '');
       }
       if (details.childNodes.length) content.append(details);
-      if (Array.isArray(detail.properties) && detail.properties.length) {
+      const addRows = (rows, className) => {
+        if (!Array.isArray(rows) || !rows.length) return;
         const properties = html('dl');
-        properties.className = 'linnet-inspector-properties';
-        for (const [label, value] of detail.properties) {
+        properties.className = className;
+        for (const [label, value] of rows) {
           properties.append(html('dt', String(label)), html('dd', String(value)));
         }
         content.append(properties);
+      };
+      addRows(detail.properties, 'linnet-inspector-properties');
+      const expanded = detail['expanded-properties'];
+      if (complete) addRows(expanded, 'linnet-inspector-properties linnet-inspector-expanded');
+      else if (target.getAttribute('aria-pressed') !== 'true'
+        && (abridged || Array.isArray(expanded) && expanded.length)) {
+        /* Clicking a selected target deselects it instead of pinning its card. */
+        const more = html('div', 'Click to pin full details');
+        more.className = 'linnet-inspector-more';
+        content.append(more);
       }
       for (const previous of popupDocument.querySelectorAll('.linnet-inspector-popup')) {
         if (previous !== panel) previous.dispatchEvent(new CustomEvent('linnet-close'));

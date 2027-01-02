@@ -19,6 +19,8 @@ draw_debug_output := "drawings-debug.pdf"
 draw_momentum_output := "drawings-momentum.pdf"
 draw_momentum_labels_output := "drawings-momentum-labels.pdf"
 draw_momentum_lines_output := "drawings-momentum-lines.pdf"
+draw_half_edge_ids_output := "drawings-half-edge-ids.pdf"
+draw_indices_output := "drawings-indices.pdf"
 
 # Drawing mode options. Override from the CLI with e.g.
 #   just momentum_mark=none momentum_paint=red draw-momentum
@@ -29,6 +31,13 @@ momentum_thickness := "1.0pt"
 show_edge_index := "true"
 show_node_index := "true"
 show_half_edge_index := "false"
+# Standalone half-edge labels: diagram half-edge IDs `h_k` and canonical
+# Lorentz/spinor/color tensor indices such as `mu_k, a_k`. Enabling both shows
+# `h_k : mu_k, a_k`. Any recipe also accepts `--input show-half-edge-ids=true`
+# or `--input show-tensor-indices=true` in EXTRA_INPUTS. `auto` shows half-edge
+# IDs exactly when `--input debug=true` is given.
+show_half_edge_ids := "auto"
+show_tensor_indices := "false"
 # Keep the model's mapped particle labels by default; set this to false to hide
 # the particle portion of combined particle and momentum labels.
 show_particle := "true"
@@ -75,6 +84,12 @@ draw-default *EXTRA_INPUTS: (_draw-output draw_default_output EXTRA_INPUTS)
 # Show Linnest node and half-edge IDs without enabling momentum arrows.
 draw-debug *EXTRA_INPUTS: (_draw-output draw_debug_output "--input debug=true" EXTRA_INPUTS)
 
+# Show diagram half-edge IDs `h_k` beside every half-edge, without node IDs.
+draw-half-edge-ids *EXTRA_INPUTS: (_draw-output draw_half_edge_ids_output "--input show-half-edge-ids=true" EXTRA_INPUTS)
+
+# Show canonical Lorentz/spinor/color tensor indices beside every half-edge.
+draw-indices *EXTRA_INPUTS: (_draw-output draw_indices_output "--input show-tensor-indices=true" EXTRA_INPUTS)
+
 # Generate drawings with source-to-sink momentum arrows and q_(eid)/n_i identifiers.
 draw-momentum *EXTRA_INPUTS:
 	linnet \
@@ -106,6 +121,8 @@ draw-momentum-labels *EXTRA_INPUTS:
 	  --input 'show-edge-index={{show_edge_index}}' \
 	  --input 'show-node-index={{show_node_index}}' \
 	  --input 'show-half-edge-index={{show_half_edge_index}}' \
+	  --input 'show-half-edge-ids={{show_half_edge_ids}}' \
+	  --input 'show-tensor-indices={{show_tensor_indices}}' \
 	  --input 'show-particle={{show_particle}}' \
 	  --input steps={{steps}} \
 	  --input epochs={{epochs}} \

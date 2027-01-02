@@ -1,6 +1,8 @@
 use crate::error;
 use crate::graph::PyFeynmanDiagram;
 use feynkit_graph::{FeynmanDiagram, SceneOptions};
+// The native scene palette and its CSS helpers, shared by every notebook display.
+pub(crate) use feynkit_graph::{paint_theme, themed_svg, with_svg_style};
 use feynkit_model::{Model, ModelError, Particle, ParticleId};
 use linnest::svg::{Details, LabelSource, Scene};
 use linnet_render_py::PyErrExt;
@@ -13,7 +15,7 @@ use symbolica::api::python::PythonExpression;
 
 use crate::render_settings::PyDiagramStyle;
 use pyo3::{PyResult, Python};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::mem;
 
@@ -71,6 +73,7 @@ impl SceneIndex {
 ///
 /// Explorers that paint their own edge labels where Rust placed these reserve
 /// exactly the room they need. Edges missing from `labels` stay unlabeled.
+/// Half-edge labels keep their pages.
 pub(crate) fn relabel_edges(
     scene: &mut Scene,
     index: &SceneIndex,
@@ -82,11 +85,16 @@ pub(crate) fn relabel_edges(
             scene.pages.len() - 1
         });
     }
-    let used: Vec<usize> = scene
+    let used: BTreeSet<usize> = scene
         .nodes
         .iter()
         .map(|node| node.label)
-        .chain(scene.edges.iter().map(|edge| edge.label))
+        .chain(
+            scene
+                .edges
+                .iter()
+                .flat_map(|edge| [edge.label, edge.source_label, edge.sink_label]),
+        )
         .flatten()
         .collect();
     let mut kept = vec![None; scene.pages.len()];
@@ -103,10 +111,11 @@ pub(crate) fn relabel_edges(
         .nodes
         .iter_mut()
         .for_each(|node| remap(&mut node.label));
-    scene
-        .edges
-        .iter_mut()
-        .for_each(|edge| remap(&mut edge.label));
+    for edge in &mut scene.edges {
+        remap(&mut edge.label);
+        remap(&mut edge.source_label);
+        remap(&mut edge.sink_label);
+    }
 }
 
 /// Energy representations reuse Linnet's layout with their own orientation marks.
@@ -161,76 +170,6 @@ pub(crate) fn escape_html(value: &str) -> String {
         }
     }
     escaped
-}
-
-/// Use the website SVG palette from docs/assets/typst/theme.typ, including
-/// the 45% lightened sink strokes from the shared physics style. Keep SVG
-/// paint attributes as light-mode fallbacks for viewers without CSS support.
-pub(crate) fn themed_svg(svg: String) -> String {
-    let mut styles = paint_theme(&[
-        ("ink", "#3d2645", "#f8effa"),
-        ("accent", "#6f4d85", "#d8b9e3"),
-        ("ink-sink", "#948899", "#fbf6fc"),
-        ("accent-sink", "#b09dbc", "#ead9f0"),
-        // Selection strokes stay visible over dark notebook backgrounds.
-        ("highlight", "#ffd166", "#f0bb4f"),
-        ("outside", "#77777773", "#aaaaaa73"),
-        ("cut", "#dc2626", "#f87171"),
-        ("seam", "#2563eb", "#60a5fa"),
-        ("surface", "#ffffff", "#18181b"),
-        ("grid", "#e4e4e7", "#3f3f46"),
-    ]);
-    if svg.contains("class=\"linnet-math-label\"") {
-        styles.push_str(".feynkit-diagram-svg .linnet-math-label{color:var(--feynkit-ink)}");
-    }
-    with_svg_style(
-        svg.replacen("<svg ", "<svg class=\"feynkit-diagram-svg\" ", 1),
-        &styles,
-    )
-}
-
-/// Insert `css` as the first child of a themed SVG's root element.
-pub(crate) fn with_svg_style(svg: String, css: &str) -> String {
-    svg.replacen('>', &format!("><style>{css}</style>"), 1)
-}
-
-/// CSS giving each light `fill` or `stroke` paint `(name, light, dark)` of a
-/// themed SVG its dark counterpart, through `--feynkit-{name}`.
-///
-/// Explicit notebook themes override the browser preference for saved SVGs,
-/// and an SVG's own `data-theme` overrides any ancestor's: its rules come last
-/// at equal specificity. The interactive renderer mirrors an accessible iframe
-/// parent's theme onto the SVG itself, so the same palette also applies inside
-/// notebook frames.
-pub(crate) fn paint_theme(palette: &[(&str, &str, &str)]) -> String {
-    let mut styles = String::new();
-    let mut light = String::new();
-    let mut dark = String::new();
-    for (name, light_color, dark_color) in palette {
-        write!(light, "--feynkit-{name}:{light_color};")
-            .expect("formatting into a String cannot fail");
-        write!(dark, "--feynkit-{name}:{dark_color};")
-            .expect("formatting into a String cannot fail");
-        for paint in ["fill", "stroke"] {
-            write!(
-                styles,
-                ".feynkit-diagram-svg [{paint}=\"{light_color}\"]{{{paint}:var(--feynkit-{name},{light_color});}}"
-            )
-            .expect("formatting into a String cannot fail");
-        }
-    }
-    write!(
-        styles,
-        r#".feynkit-diagram-svg{{{light}}}
-@media(prefers-color-scheme:dark){{.feynkit-diagram-svg{{{dark}}}}}
-:is(.dark,[data-theme="dark"],[data-jp-theme-light="false"]) .feynkit-diagram-svg{{{dark}}}
-:is(.light,[data-theme="light"],[data-jp-theme-light="true"]) .feynkit-diagram-svg{{{light}}}
-.feynkit-diagram-svg[data-theme="dark"]{{{dark}}}
-.feynkit-diagram-svg[data-theme="light"]{{{light}}}
-"#
-    )
-    .expect("formatting into a String cannot fail");
-    styles
 }
 
 pub(crate) fn render_diagram_html(diagram: &FeynmanDiagram, svg: &str) -> String {
@@ -539,13 +478,17 @@ pub(crate) fn expression_html(py: Python<'_>, expression: PythonExpression) -> P
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
     use std::slice;
 
+    use super as display;
     use super::{
-        escape_html, paint_theme, particle_mathml, process_html, process_mathml, record_html,
+        SceneIndex, escape_html, particle_mathml, process_html, process_mathml, record_html,
         tex_to_mathml, text_mathml,
     };
+    use feynkit_graph::{FeynmanDiagram, SceneOptions};
     use feynkit_model::{Model, ParticleId};
+    use linnest::svg::{LabelSource, Scene};
 
     const BAR: &str = "<mo stretchy=\"true\">\u{af}</mo>";
     const TILDE: &str = "<mo>\u{2dc}</mo>";
@@ -604,7 +547,7 @@ pub(crate) mod tests {
 
     #[test]
     fn svg_theme_overrides_ancestor_theme() {
-        let css = paint_theme(&[("ink", "#3d2645", "#f5eff8")]);
+        let css = display::paint_theme(&[("ink", "#3d2645", "#f5eff8")]);
         let last_ancestor = css.rfind(":is(").expect("ancestor theme rules");
         // Equal specificity: the SVG's own data-theme must come after every
         // ancestor rule, so a pinned SVG keeps its ink inside any themed page.
@@ -933,5 +876,68 @@ pub(crate) mod tests {
             ));
         }
         assert!(process_html(&model, &[ParticleId::from_index(usize::MAX)], &[]).is_err());
+    }
+
+    #[test]
+    fn relabeled_edges_keep_their_half_edge_labels() {
+        let diagram = FeynmanDiagram::from_dot(
+            Model::qed(),
+            r#"digraph self_energy {
+                ext0 [style=invis]; ext1 [style=invis];
+                ext0 -> v0 [id=0, particle="e-"];
+                v0 -> v1 [id=1, particle="e-"];
+                v0 -> v1 [id=2, particle="a"];
+                v1 -> ext1 [id=3, particle="e-"];
+            }"#,
+        )
+        .unwrap();
+        let options = SceneOptions {
+            show_half_edge_index: true,
+            show_tensor_indices: true,
+            ..SceneOptions::default()
+        };
+        let mut scene = diagram
+            .to_scene(None, &BTreeSet::new(), None, &options)
+            .unwrap();
+        let halves = |scene: &Scene| -> Vec<[Option<LabelSource>; 2]> {
+            scene
+                .edges
+                .iter()
+                .map(|edge| {
+                    [edge.source_label, edge.sink_label]
+                        .map(|page| page.map(|page| scene.pages[page].clone()))
+                })
+                .collect()
+        };
+        let before = halves(&scene);
+        assert_eq!(before.iter().flatten().flatten().count(), 6);
+        // Particle pages come first; relabeling all but edge 2 drops them, so
+        // every later page moves.
+        let labels = BTreeMap::from([(
+            2,
+            LabelSource {
+                mathml: "<mi>q</mi>".into(),
+                typst: None,
+            },
+        )]);
+        let index = SceneIndex::new(&scene);
+        display::relabel_edges(&mut scene, &index, &labels);
+        assert_eq!(halves(&scene), before);
+        // Every remaining page is shown, and only those.
+        let used: BTreeSet<_> = scene
+            .nodes
+            .iter()
+            .map(|node| node.label)
+            .chain(
+                scene
+                    .edges
+                    .iter()
+                    .flat_map(|edge| [edge.label, edge.source_label, edge.sink_label]),
+            )
+            .flatten()
+            .collect();
+        assert_eq!(used, (0..scene.pages.len()).collect::<BTreeSet<_>>());
+        let photon = &scene.edges[index.edges().find(|&(edge, _)| edge == 2).unwrap().1];
+        assert_eq!(scene.pages[photon.label.unwrap()].mathml, "<mi>q</mi>");
     }
 }

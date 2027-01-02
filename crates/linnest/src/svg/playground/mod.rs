@@ -2093,11 +2093,12 @@ fn scene(
             annulus: glued.then(|| annulus_overlay(seams)),
             ..SceneOverlays::default()
         },
+        svg_theme: None,
     }
 }
 
-/// Typeset every label at its estimated size, centered in that box so small
-/// estimation errors stay symmetric.
+/// Typeset every label at its estimated size; the MathML body centers it in
+/// that box so small estimation errors stay symmetric.
 fn typeset(scene: &Scene, nodes: &[NodeStyle]) -> Result<Typeset> {
     let metrics = scene
         .pages
@@ -2105,13 +2106,6 @@ fn typeset(scene: &Scene, nodes: &[NodeStyle]) -> Result<Typeset> {
         .map(LabelSource::estimated_metrics)
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut typeset = scene.typeset_mathml(&metrics)?;
-    for page in &mut typeset.pages {
-        page.body = page.body.replacen(
-            "width:max-content",
-            "display:flex;align-items:center;justify-content:center;width:100%;height:100%;white-space:nowrap",
-            1,
-        );
-    }
     for node in nodes {
         if let (Some(page), Some(ink)) = (
             node.drawing.label,

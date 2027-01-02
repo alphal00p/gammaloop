@@ -1,11 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-use crate::{DiagramError, FeynmanDiagram, LoopMomentumBasis};
+use crate::{DiagramEndpoint, DiagramError, DiagramHalfEdge, FeynmanDiagram, LoopMomentumBasis};
 use linnet::half_edge::EdgeAccessors;
 use linnet::half_edge::involution::{EdgeIndex, Flow, Orientation};
 use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike};
 use symbolica::atom::AtomCore;
+
+/// The Typst dictionary of the `entries`, each `key: value` in Typst source.
+pub(crate) fn typst_dictionary(entries: &[String]) -> String {
+    if entries.is_empty() {
+        "(:)".to_owned()
+    } else {
+        format!("({})", entries.join(", "))
+    }
+}
 
 pub(crate) fn typst_string(value: &str) -> String {
     let mut output = String::with_capacity(value.len() + 2);
@@ -74,6 +83,18 @@ impl FeynmanDiagram {
     /// `options.split-initial-state` to false to retain their sewn appearance.
     /// Inspection and highlighting always refer to the original diagram.
     ///
+    /// The document binds `tensor-index-labels`, the labels of every half-edge
+    /// with tensor indices in every index style, with and without dimensions, as
+    /// the tensor display prints them together with the numerator: trusted math
+    /// content keyed by native half-edge ID. It reaches the physics style as the
+    /// `tensor-index-labels` render option, which selects them with its
+    /// `index-style` and `show-dimensions` options; endpoint data carries none.
+    ///
+    /// It also binds `half-edge-details`, what inspecting each half-edge shows in
+    /// every index style: its particle, side, indices, representations and Spenso
+    /// slots. Edges refer to them in their `inspection` data, whether or not the
+    /// drawing labels the indices.
+    ///
     /// A native half-edge selection highlights the corresponding structural
     /// halves while retaining the complete graph and its particle styles.
     /// The complement is faded and dotted; an empty selection fades everything.
@@ -112,8 +133,32 @@ impl FeynmanDiagram {
 
 "##,
         );
+        // Half-edge indices in every index style, as the tensor display prints them
+        // with the numerator, so that the Typst styles also show its collisions.
+        // Trusted math content reaches the physics style through the render
+        // options, never through endpoint data, which imported graphs control.
+        let index_labels = self.styled_index_labels()?;
+        writeln!(
+            output,
+            "#let tensor-index-labels = {}\n#let half-edge-details = {}",
+            self.typst_tensor_index_labels(&index_labels),
+            self.typst_half_edge_details(&index_labels),
+        )
+        .expect("writing to a string cannot fail");
         output.push_str(&self.typst_particle_map());
-        output.push_str("\n#context {\n  let raw = build({\n");
+        write!(
+            output,
+            r##"
+#context {{
+  let config = {config}
+  let options = config.at("options", default: (:))
+  let options = (label-fill: palette.ink, tensor-index-labels: tensor-index-labels) + if options == none {{ (:) }} else {{ options }}
+  // Inspecting a half-edge names its indices in the index style of the labels.
+  let half-edge-details = half-edge-details.at(options.at("index-style", default: "alphabet"), default: (:))
+  let raw = build({{
+"##
+        )
+        .expect("writing to a string cannot fail");
 
         for (id, vertex) in &internal_vertices {
             let dense_id = internal_ids[id];
@@ -152,12 +197,50 @@ impl FeynmanDiagram {
                 Orientation::Reversed => "reversed",
                 Orientation::Undirected => "undirected",
             };
+            // Typst numbers the rebuilt half-edges in edge order; endpoint data
+            // and inspection keep the native IDs that half-edge labels, numerators
+            // and `FeynmanDiagram::subgraph` use.
+            let native_hedge = |endpoint| self.half_edge_id(DiagramHalfEdge { edge: id, endpoint });
+            let diagram_hedge = |endpoint| {
+                native_hedge(endpoint)
+                    .expect("an endpoint with a vertex has a native half-edge")
+                    .0
+            };
+            let inspection_hedge = |endpoint| {
+                native_hedge(endpoint)
+                    .map_or_else(|| "none".to_owned(), |hedge| hedge.0.to_string())
+            };
+            let half_edge_details = [
+                ("source", DiagramEndpoint::Source),
+                ("sink", DiagramEndpoint::Target),
+            ]
+            .into_iter()
+            .filter_map(|(side, endpoint)| {
+                let hedge = native_hedge(endpoint)?.0;
+                Some(format!(
+                    ", {side}-details: half-edge-details.at(\"{hedge}\", default: none)"
+                ))
+            })
+            .collect::<String>();
+            let source_spec = |vertex: usize| {
+                let hedge = diagram_hedge(DiagramEndpoint::Source);
+                format!("source(<v{vertex}>, diagram-hedge: {hedge})")
+            };
+            let sink_spec = |vertex: usize| {
+                let hedge = diagram_hedge(DiagramEndpoint::Target);
+                format!("sink(<v{vertex}>, diagram-hedge: {hedge})")
+            };
             let endpoint_spec = match (source_internal, target_internal) {
                 (Some(source), Some(target)) => {
-                    format!("source(<v{source}>), <e{}>, sink(<v{target}>)", id.0)
+                    format!(
+                        "{}, <e{}>, {}",
+                        source_spec(source),
+                        id.0,
+                        sink_spec(target)
+                    )
                 }
-                (Some(source), None) => format!("source(<v{source}>), <e{}>", id.0),
-                (None, Some(target)) => format!("<e{}>, sink(<v{target}>)", id.0),
+                (Some(source), None) => format!("{}, <e{}>", source_spec(source), id.0),
+                (None, Some(target)) => format!("<e{}>, {}", id.0, sink_spec(target)),
                 (None, None) => unreachable!("every native edge has an incident interaction"),
             };
             let external_metadata = edge.external.as_ref().map(|external| format!(
@@ -182,7 +265,7 @@ impl FeynmanDiagram {
                 .collect::<String>();
             writeln!(
                 output,
-                "    edge({endpoint_spec}, id: {}, orientation: {orientation:?}, particle: {}, pdg: {}, directed: {}, numerator: {}, inspection: (edge: {edge_id}, source: {}, sink: {}), momentum: {}, momentum-signature: (loops: ({loops}), external: ({external})){external_metadata}{cut_metadata})",
+                "    edge({endpoint_spec}, id: {}, orientation: {orientation:?}, particle: {}, pdg: {}, directed: {}, numerator: {}, inspection: (edge: {edge_id}, source: {}, sink: {}, source-hedge: {}, sink-hedge: {}{half_edge_details}), momentum: {}, momentum-signature: (loops: ({loops}), external: ({external})){external_metadata}{cut_metadata})",
                 id.0,
                 typst_string(&particle.name),
                 particle.pdg_code,
@@ -190,6 +273,8 @@ impl FeynmanDiagram {
                 typst_string(&crate::NumeratorInterface::export(&edge.numerator).0.to_canonical_string()),
                 endpoints.source.map(|vertex| vertex.0.to_string()).unwrap_or_else(|| "none".to_owned()),
                 endpoints.target.map(|vertex| vertex.0.to_string()).unwrap_or_else(|| "none".to_owned()),
+                inspection_hedge(DiagramEndpoint::Source),
+                inspection_hedge(DiagramEndpoint::Target),
                 typst_string(&momentum.format_momentum()),
                 edge_id = id.0,
             )
@@ -206,14 +291,6 @@ impl FeynmanDiagram {
             self.loop_count(),
         )
         .expect("writing to a string cannot fail");
-        // Match the edge-ordered public Linnet view before any display-only cuts.
-        output.push_str(
-            r#"  raw = graph.map(raw, edge: e => (inspection: e.data.inspection + (
-    source-hedge: if e.source == none { none } else { e.source.hedge },
-    sink-hedge: if e.sink == none { none } else { e.sink.hedge },
-  )))
-"#,
-        );
         let (highlight_options, node_style) = if let Some(highlight) = highlight {
             let mut source = String::new();
             let mut sink = String::new();
@@ -256,9 +333,6 @@ impl FeynmanDiagram {
         write!(
             output,
             r##"
-  let config = {config}
-  let options = config.at("options", default: (:))
-  let options = (label-fill: palette.ink) + if options == none {{ (:) }} else {{ options }}
   if not ("mode", "amplitude-mode", "cross-section-mode").any(key => options.keys().contains(key)) {{
     options += (mode: "{}",)
   }}
@@ -308,7 +382,10 @@ pub(crate) mod tests {
     use linnet::half_edge::involution::Hedge;
     use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph};
 
-    use crate::{DiagramEdge, DiagramVertex, ExternalLeg, ExternalState, FeynmanDiagram};
+    use crate::{
+        DiagramEdge, DiagramEndpoint, DiagramHalfEdge, DiagramVertex, EdgeId, ExternalLeg,
+        ExternalState, FeynmanDiagram,
+    };
     use feynkit_model::Model;
 
     fn display_model() -> Arc<Model> {
@@ -382,9 +459,56 @@ pub(crate) mod tests {
         assert_eq!(source.matches("    node(").count(), 2);
         assert!(source.contains("node(<v0>, id: 0"));
         assert!(source.contains("node(<v1>, id: 1"));
-        assert!(source.contains("edge(<e0>, sink(<v0>), id: 0"));
-        assert!(source.contains("edge(source(<v1>), <e3>, id: 3"));
-        assert_eq!(source.matches("edge(source(<v0>), <e").count(), 2);
+        // Endpoints carry the native half-edges that numerators and labels name.
+        let hedge = |edge, endpoint| {
+            diagram
+                .half_edge_id(DiagramHalfEdge {
+                    edge: EdgeId(edge),
+                    endpoint,
+                })
+                .unwrap()
+                .0
+        };
+        let incoming = hedge(0, DiagramEndpoint::Target);
+        let outgoing = hedge(3, DiagramEndpoint::Source);
+        assert!(source.contains(&format!(
+            "edge(<e0>, sink(<v0>, diagram-hedge: {incoming}), id: 0"
+        )));
+        assert!(source.contains(&format!(
+            "edge(source(<v1>, diagram-hedge: {outgoing}), <e3>, id: 3"
+        )));
+        // Inspection targets the same native half-edges, not Typst's rebuild order.
+        assert!(source.contains(&format!(
+            "inspection: (edge: 0, source: none, sink: 0, source-hedge: none, sink-hedge: {incoming}, sink-details: half-edge-details.at(\"{incoming}\", default: none))"
+        )));
+        assert!(source.contains(&format!(
+            "inspection: (edge: 3, source: 1, sink: none, source-hedge: {outgoing}, sink-hedge: none, source-details: half-edge-details.at(\"{outgoing}\", default: none))"
+        )));
+        assert!(!source.contains("e.source.hedge"));
+        // Scalars carry no tensor indices, yet the render options bind the
+        // trusted labels, and endpoint data never carries any.
+        assert!(source.contains("#let tensor-index-labels = (:)\n"));
+        assert!(source.contains("tensor-index-labels: tensor-index-labels)"));
+        // Inspecting a half-edge names its particle and side in every index style.
+        let details = source
+            .lines()
+            .find_map(|line| line.strip_prefix("#let half-edge-details = "))
+            .unwrap();
+        for style in ["alphabet", "graph", "raw"] {
+            assert!(details.contains(&format!("\"{style}\": (\"0\": (summary: ")));
+        }
+        assert!(details.contains(&format!("\"{incoming}\": (summary: \"phi · sink\", ")));
+        assert!(details.contains(&format!("\"{outgoing}\": (summary: \"phi · source\", ")));
+        assert!(!source.contains("tensor-indices"));
+        for edge in [1, 2] {
+            let (source_hedge, sink_hedge) = (
+                hedge(edge, DiagramEndpoint::Source),
+                hedge(edge, DiagramEndpoint::Target),
+            );
+            assert!(source.contains(&format!(
+                "edge(source(<v0>, diagram-hedge: {source_hedge}), <e{edge}>, sink(<v1>, diagram-hedge: {sink_hedge}), id: {edge}"
+            )));
+        }
         assert!(source.contains("physics-layout.render-layout("));
         assert!(source.contains("mode: \"amplitude\""));
         assert!(!source.contains("is_cut:"));
@@ -431,7 +555,7 @@ pub(crate) mod tests {
 
         // The complete topology and particle styles precede the selection
         // decoration; the same layout settings follow it.
-        let (graph_source, _) = baseline.split_once("  let config = ").unwrap();
+        let (graph_source, _) = baseline.split_once("  if not (").unwrap();
         assert!(source.starts_with(graph_source.trim_end()));
         assert!(source.contains("input: raw"));
         assert!(source.contains("config.at(\"draw\", default: (:))"));
