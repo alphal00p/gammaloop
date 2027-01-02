@@ -429,11 +429,12 @@ impl Model {
     ///
     /// A file of version 2 declares every name, each for one entry, and uses it as it is declared. No
     /// expression has a coupling: a counterterm could stand where the orders of the rule do not show
-    /// it. An index has no declared name, because a mass that is zero would be replaced in it. The other
-    /// names in propagators and in the values of form factors stay free, and so do those of indices. No
-    /// name is hidden in a number, and none gets another meaning when the model is written. A propagator
-    /// can have a number without a value, because a mass in the denominator of its numerator can become
-    /// zero.
+    /// it. An index has no declared name, because a mass that is zero would be replaced in it. In a
+    /// propagator, a name that stands directly in a slot, as in `spenso::mink(4,MV)`, is not seen. The
+    /// other names in propagators and in the values of form factors stay free, and so do those of
+    /// indices. No name is hidden in a number, and none gets another meaning when the model is written.
+    /// A propagator can have a number without a value, because a mass in the denominator of its
+    /// numerator can become zero.
     ///
     /// `parsed` has the expressions of a file of version 2 as they were parsed. They can lose a name
     /// later: a parameter that is zero takes a term away. Numbers, the fixed arguments of built-in
