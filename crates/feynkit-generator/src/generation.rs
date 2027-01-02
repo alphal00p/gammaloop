@@ -47,7 +47,10 @@ use feynkit_graph::{
 };
 #[cfg(test)]
 use feynkit_model::VertexRule;
-use feynkit_model::{Model, ModelError, Particle, ParticleId, VertexRole, VertexRuleId};
+use feynkit_model::{
+    COLOR_TENSORS, LORENTZ_TENSORS, Model, ModelError, Particle, ParticleId, VertexRole,
+    VertexRuleId,
+};
 use idenso::color::CS;
 use idenso::dirac::AGS;
 use idenso::epsilon::EPSILON_SYMBOL;
@@ -768,28 +771,8 @@ impl<'legs> NumeratorInstantiation<'legs> {
         }
         let symbol = function.get_symbol();
         let name = symbol.get_stripped_name();
-        if !Self::is_model_symbol(symbol, name)
-            || !matches!(
-                name,
-                "Identity"
-                    | "IdentityL"
-                    | "Gamma"
-                    | "Gamma5"
-                    | "ProjM"
-                    | "ProjP"
-                    | "Sigma"
-                    | "C"
-                    | "Metric"
-                    | "Epsilon"
-                    | "T"
-                    | "f"
-                    | "d"
-                    | "EpsilonBar"
-                    | "T6"
-                    | "K6"
-                    | "K6Bar"
-            )
-        {
+        // The momentum of `PSlash` is localized with it.
+        if !Self::is_model_symbol(symbol, name) || name == "PSlash" || !Self::is_tensor(name) {
             return Ok(None);
         }
 
@@ -914,7 +897,7 @@ impl<'legs> NumeratorInstantiation<'legs> {
                         .add_arg(self.bispinor(args[1].clone()))
                         .finish()
                 }),
-                "T" | "f" | "d" | "EpsilonBar" | "T6" | "K6" | "K6Bar" => {
+                name if COLOR_TENSORS.contains(&name) => {
                     Err(self.invalid_tensor(term, "a color tensor appeared in a Lorentz structure"))
                 }
                 _ => return,
@@ -1098,8 +1081,7 @@ impl<'legs> NumeratorInstantiation<'legs> {
                     })
                 }
                 "T6" | "K6" | "K6Bar" => Err(self.unsupported_tensor(term)),
-                "IdentityL" | "Gamma" | "Gamma5" | "ProjM" | "ProjP" | "Sigma" | "C" | "Metric"
-                | "PSlash" => {
+                name if LORENTZ_TENSORS.contains(&name) => {
                     Err(self.invalid_tensor(term, "a Lorentz tensor appeared in a color structure"))
                 }
                 _ => return,
@@ -1401,6 +1383,10 @@ impl<'legs> NumeratorInstantiation<'legs> {
         index.to_canonical_string()
     }
 
+    fn is_tensor(name: &str) -> bool {
+        LORENTZ_TENSORS.contains(&name) || COLOR_TENSORS.contains(&name)
+    }
+
     fn reject_residual_tensors(&self, atom: &Atom) -> Result<(), GenerationError> {
         let mut residual = None;
         let _ = atom.replace_map(|term, _, _| {
@@ -1412,29 +1398,7 @@ impl<'legs> NumeratorInstantiation<'legs> {
             };
             let symbol = function.get_symbol();
             let name = symbol.get_stripped_name();
-            if Self::is_model_symbol(symbol, name)
-                && matches!(
-                    name,
-                    "Identity"
-                        | "IdentityL"
-                        | "Gamma"
-                        | "Gamma5"
-                        | "ProjM"
-                        | "ProjP"
-                        | "Sigma"
-                        | "C"
-                        | "Metric"
-                        | "PSlash"
-                        | "Epsilon"
-                        | "T"
-                        | "f"
-                        | "d"
-                        | "EpsilonBar"
-                        | "T6"
-                        | "K6"
-                        | "K6Bar"
-                )
-            {
+            if Self::is_model_symbol(symbol, name) && Self::is_tensor(name) {
                 residual = Some(self.unsupported_tensor(term));
             }
         });
@@ -11267,6 +11231,15 @@ mod tests {
         let mut push = |list: &str, entry| {
             definition[list].as_array_mut().unwrap().push(entry);
         };
+        for (name, code) in [("g_low", 1), ("g_high", 2)] {
+            push(
+                "parameters",
+                json!({
+                    "name": name, "lhablock": "COUPLINGS", "lhacode": [code], "nature": "external",
+                    "parameter_type": "real", "value": [1.0, 0.0], "expression": null
+                }),
+            );
+        }
         push(
             "orders",
             json!({"name": "CT", "expansion_order": 99, "hierarchy": 1, "kind": "loop_counterterm"}),

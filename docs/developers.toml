@@ -769,7 +769,12 @@ anchor = "pub struct Model {"
 # Reviewed 2026-12-27: version 2 also has role and loop_order of a vertex rule and kind of a coupling order, which
 # are compared when the model is built. The architecture records them; the serialization and fingerprints of
 # version 1 models are unchanged.
-digest = "3b30fc58a6affecde65f003155a721b274e9d77e"
+# Reviewed 2026-12-31: a file of version 2 declares its names, each for one entry, and orders of a coupling has each
+# order once; model/names.rs checks the names. The architecture records it. Model ownership is unchanged, and so are the
+# serialization and fingerprints.
+# Reviewed 2026-12-31: a model of version 2 has its names without `UFO::`, and they are checked before the expressions are
+# simplified. The architecture note says so.
+digest = "d4d27d2fdd85a501aab4814e37123886d74fe06c"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"

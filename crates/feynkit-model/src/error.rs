@@ -120,6 +120,31 @@ pub enum ModelValidationError {
         name: String,
         function: &'static str,
     },
+    #[error("a {other} and a {kind} have the name '{name}': rename one of them")]
+    NameOfTwoEntries {
+        kind: EntityKind,
+        other: EntityKind,
+        name: String,
+    },
+    /// The name of an entry, or of an argument of a function.
+    #[error("{kind} '{name}': the name '{target}' {reason}")]
+    DeclaredName {
+        kind: EntityKind,
+        name: String,
+        target: String,
+        reason: &'static str,
+    },
+    #[error("`orders` of coupling '{coupling}' has the order '{order}' twice")]
+    RepeatedOrder { coupling: String, order: String },
+    /// A name, or a number, where an expression cannot have it.
+    #[error("`{field}` of {kind} '{name}' has '{target}', but {reason}")]
+    MisplacedName {
+        kind: EntityKind,
+        name: String,
+        field: &'static str,
+        target: String,
+        reason: &'static str,
+    },
     #[error(
         "`grassmann_order` of vertex rule '{rule}' must name each of its anticommuting legs once, at the positions {legs:?}, but is {order:?}"
     )]

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use miniz_oxide::inflate::decompress_to_vec_zlib;
 use serde::de::IgnoredAny;
@@ -231,7 +231,7 @@ impl Model {
         let orders: BTreeSet<_> = definition
             .couplings
             .iter()
-            .flat_map(|coupling| coupling.orders.keys())
+            .flat_map(|coupling| coupling.orders.iter().map(|(name, _)| name))
             .collect();
         definition
             .orders
@@ -366,7 +366,7 @@ impl Model {
             couplings: vec![Coupling {
                 name: "SCALAR_COUPLING".to_owned(),
                 expression: format!("-1𝑖*UFO::{coupling}"),
-                orders: BTreeMap::from([("SCALAR".to_owned(), 1)]),
+                orders: vec![("SCALAR".to_owned(), 1)],
                 value: Some(ComplexValue::new(0.0, -1.0)),
             }],
             vertex_rules: vec![VertexRule {
@@ -486,7 +486,7 @@ impl Model {
             definition.couplings.push(Coupling {
                 name: name.to_owned(),
                 expression: expression.to_owned(),
-                orders: BTreeMap::from([("QED".to_owned(), power)]),
+                orders: vec![("QED".to_owned(), power)],
                 value: Some(ComplexValue::new(0.0, value)),
             });
             definition.vertex_rules.push(VertexRule {

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
@@ -28,6 +29,7 @@ mod builtins;
 mod counterterm;
 mod format;
 mod half_edge_index;
+mod names;
 mod parameter_print;
 pub(crate) mod quantum_number;
 mod quantum_number_token;
@@ -36,6 +38,7 @@ mod tex_label;
 pub use counterterm::{OrderKind, VertexRole};
 use format::{FIRST_VERSION, Written, unless_default};
 pub use half_edge_index::{HalfEdgeIndexKind, HalfEdgeIndexSlot};
+pub use names::{COLOR_TENSORS, LORENTZ_TENSORS};
 pub use parameter_print::ParameterMathMl;
 use tex_label::TexLabel;
 
@@ -64,6 +67,33 @@ fn parse_expression(
             message,
         }
     })
+}
+
+/// The expression with `conj(x)` in the place of the UFO helper `complexconjugate(x)`, if it has the
+/// helper. A parameter of this name in an earlier model customizes the symbol too. Version 2 does not
+/// depend on that.
+fn lower_conjugate(expression: &Atom, is_first_version: bool) -> Option<Atom> {
+    let helper = Symbol::get_symbol(NamespacedSymbol::parse("UFO::complexconjugate"))?;
+    let is_customized = || {
+        helper.has_attributes()
+            || !helper.get_aliases().is_empty()
+            || !matches!(helper.get_data(), UserData::None)
+            || !helper.is_exportable()
+            // Static displays are process-local customisations that
+            // `is_exportable` deliberately ignores.
+            || helper.get_display().is_some()
+    };
+    if !expression.contains_symbol(helper) || is_first_version && is_customized() {
+        return None;
+    }
+    Some(expression.replace_map_bottom_up(|atom, _, out| {
+        if let AtomView::Fun(function) = atom
+            && function.get_symbol() == helper
+            && function.get_nargs() == 1
+        {
+            **out = Symbol::CONJ.call(function.iter().next().expect("checked conjugation arity"));
+        }
+    }))
 }
 
 /// Export an expression in the UFO interchange syntax.
@@ -163,8 +193,8 @@ pub(crate) struct LorentzStructureDefinition {
 pub(crate) struct CouplingDefinition {
     pub name: String,
     pub expression: String,
-    #[serde(with = "vectorize")]
-    pub orders: BTreeMap<String, usize>,
+    /// The entries as they are written. Two can have the same name.
+    pub orders: Vec<(String, usize)>,
     #[serde(default, with = "crate::card::optional_complex")]
     pub value: Option<ComplexValue>,
 }
@@ -1163,7 +1193,10 @@ impl Model {
         Self::with_parameter_display_transaction(|| Self::build(definition))
     }
 
-    fn build(definition: ModelDefinition) -> Result<Self, ModelError> {
+    fn build(mut definition: ModelDefinition) -> Result<Self, ModelError> {
+        if definition.schema_version != FIRST_VERSION {
+            names::remove_namespaces(&mut definition);
+        }
         let indexes = ModelIndexes::build(&definition)?;
         // Declare every parameter before parsing any expression: a parameter
         // can reference a later entry, and Symbolica fixes printers at creation.
@@ -1195,46 +1228,37 @@ impl Model {
                 }
             })?;
         }
-        // Match the UFO importer's standard helper lowering for scalar data.
-        // Explicit model functions and customized symbol definitions keep their
-        // own semantics; tensor/form-factor expressions are outside this boundary.
+        // Match the UFO importer's standard helper lowering. In version 1, explicit model functions
+        // and customized symbol definitions keep their own semantics, and only scalar data are
+        // lowered. In version 2, a function of this name is always the helper, in every expression.
+        let is_first_version = definition.schema_version == FIRST_VERSION;
         let declared_conjugate = definition.functions.iter().any(|function| {
             matches!(
                 function.name.as_str(),
                 "complexconjugate" | "UFO::complexconjugate"
             )
         });
-        let parse_scalar =
-            |kind, name: &str, field: &'static str, source: &str| -> Result<Atom, ModelError> {
-                let expression = parse_expression(kind, name, field, source)?;
-                if declared_conjugate {
-                    return Ok(expression);
-                }
-                let Some(helper) =
-                    Symbol::get_symbol(NamespacedSymbol::parse("UFO::complexconjugate"))
-                else {
-                    return Ok(expression);
-                };
-                if helper.has_attributes()
-                    || !helper.get_aliases().is_empty()
-                    || !matches!(helper.get_data(), UserData::None)
-                    || !helper.is_exportable()
-                    // Static displays are process-local customisations that
-                    // `is_exportable` deliberately ignores.
-                    || helper.get_display().is_some()
-                {
-                    return Ok(expression);
-                }
-                Ok(expression.replace_map_bottom_up(|atom, _, out| {
-                    if let AtomView::Fun(function) = atom
-                        && function.get_symbol() == helper
-                        && function.get_nargs() == 1
-                    {
-                        **out = Symbol::CONJ
-                            .call(function.iter().next().expect("checked conjugation arity"));
-                    }
-                }))
-            };
+        // The names of a file of version 2 are checked as they were parsed: at a parameter that is
+        // zero, `1+M*typo` loses one.
+        let parsed = RefCell::new(Vec::new());
+        let parse = |kind, name: &str, field: &'static str, source: &str| {
+            let read = parse_expression(kind, name, field, source)?;
+            let is_scalar = matches!(kind, EntityKind::Parameter | EntityKind::Coupling);
+            if is_first_version && (declared_conjugate || !is_scalar) {
+                return Ok::<_, ModelError>(read);
+            }
+            let lowered = lower_conjugate(&read, is_first_version);
+            if !is_first_version {
+                parsed.borrow_mut().push(names::Parsed {
+                    kind,
+                    name: name.to_owned(),
+                    field,
+                    lowered: lowered.clone(),
+                    read: read.clone(),
+                });
+            }
+            Ok(lowered.unwrap_or(read))
+        };
         let orders = definition
             .orders
             .into_iter()
@@ -1264,7 +1288,7 @@ impl Model {
                         .expression
                         .as_deref()
                         .map(|expression| {
-                            parse_scalar(
+                            parse(
                                 EntityKind::Parameter,
                                 &parameter.name,
                                 "expression",
@@ -1314,6 +1338,9 @@ impl Model {
         // Without that identity, retain the exact zero proof on the parameter.
         let has_zero = indexes.parameters.contains_key("ZERO");
         for parameter in &mut parameters {
+            if !is_first_version {
+                names::validate_zero(parameter)?;
+            }
             if !has_zero
                 && parameter.nature == ParameterNature::Internal
                 && parameter.expression.is_some()
@@ -1388,14 +1415,14 @@ impl Model {
                 Ok(Propagator {
                     name: propagator.name.clone(),
                     particle: indexes.particles[&propagator.particle],
-                    numerator: parse_expression(
+                    numerator: parse(
                         EntityKind::Propagator,
                         &propagator.name,
                         "numerator",
                         &propagator.numerator,
                     )?
                     .replace_multiple(&zero_mass_replacements),
-                    denominator: parse_expression(
+                    denominator: parse(
                         EntityKind::Propagator,
                         &propagator.name,
                         "denominator",
@@ -1412,7 +1439,7 @@ impl Model {
                 Ok(LorentzStructure {
                     name: lorentz.name.clone(),
                     spins: lorentz.spins.clone(),
-                    structure: parse_expression(
+                    structure: parse(
                         EntityKind::LorentzStructure,
                         &lorentz.name,
                         "structure",
@@ -1427,13 +1454,13 @@ impl Model {
             .map(|coupling| {
                 Ok(Coupling {
                     name: coupling.name.clone(),
-                    expression: parse_scalar(
+                    expression: parse(
                         EntityKind::Coupling,
                         &coupling.name,
                         "expression",
                         &coupling.expression,
                     )?,
-                    orders: coupling.orders.clone(),
+                    orders: coupling.orders.iter().cloned().collect(),
                     value: coupling.value,
                 })
             })
@@ -1453,7 +1480,7 @@ impl Model {
                         .color_structures
                         .iter()
                         .map(|expression| {
-                            parse_expression(
+                            parse(
                                 EntityKind::VertexRule,
                                 &vertex.name,
                                 "color_structures",
@@ -1492,7 +1519,7 @@ impl Model {
                         .expression
                         .as_deref()
                         .map(|expression| {
-                            parse_expression(
+                            parse(
                                 EntityKind::ModelFunction,
                                 &function.name,
                                 "expression",
@@ -1514,12 +1541,7 @@ impl Model {
                         .value
                         .as_deref()
                         .map(|value| {
-                            parse_expression(
-                                EntityKind::FormFactor,
-                                &form_factor.name,
-                                "value",
-                                value,
-                            )
+                            parse(EntityKind::FormFactor, &form_factor.name, "value", value)
                         })
                         .transpose()?,
                 })
@@ -1550,7 +1572,7 @@ impl Model {
         model.validate_covariant_cut_multiplets()?;
         model.validate_grassmann_orders()?;
         model.validate_counterterms()?;
-        model.validate_split_indices()?;
+        model.validate_names(&parsed.into_inner())?;
         Ok(model)
     }
 
@@ -1587,61 +1609,6 @@ impl Model {
         } else {
             Err(ModelValidationError::MissingGrassmannOrders { rules: missing }.into())
         }
-    }
-
-    /// Refuse `Bar(...)` and `Hat(...)` in structures and propagators. Other programs write the
-    /// four-dimensional and the remaining part of an index in this way. This is not the notation for
-    /// a part of an index here, so the call would be read as the name of an index, and contracted
-    /// without a split.
-    fn validate_split_indices(&self) -> Result<(), ModelError> {
-        let declared = (self.functions.iter().map(|function| &function.name))
-            .chain(self.form_factors.iter().map(|factor| &factor.name))
-            .map(|name| name.strip_prefix("UFO::").unwrap_or(name))
-            .collect::<Vec<_>>();
-        // A symbol that does not exist yet is in no expression.
-        let heads = ["Bar", "Hat"]
-            .into_iter()
-            .filter(|head| !declared.contains(head))
-            .filter_map(|head| {
-                let name = format!("UFO::{head}");
-                Some((head, Symbol::get_symbol(NamespacedSymbol::parse(&name))?))
-            })
-            .collect::<Vec<_>>();
-        if heads.is_empty() {
-            return Ok(());
-        }
-        let expressions = (self.propagators.iter())
-            .flat_map(|propagator| {
-                let parts = [&propagator.numerator, &propagator.denominator];
-                parts.map(|part| (EntityKind::Propagator, &propagator.name, part))
-            })
-            .chain(self.lorentz_structures.iter().map(|lorentz| {
-                let structure = &lorentz.structure;
-                (EntityKind::LorentzStructure, &lorentz.name, structure)
-            }))
-            .chain(self.vertex_rules.iter().flat_map(|rule| {
-                let colors = rule.color_structures.iter();
-                colors.map(|color| (EntityKind::VertexRule, &rule.name, color))
-            }));
-        for (kind, name, expression) in expressions {
-            let mut found = None;
-            expression.visitor(&mut |atom| {
-                if let AtomView::Fun(function) = atom {
-                    let symbol = function.get_symbol();
-                    found = found.or(heads.iter().find(|(_, head)| *head == symbol));
-                }
-                found.is_none()
-            });
-            if let Some((function, _)) = found {
-                return Err(ModelValidationError::SplitIndex {
-                    kind,
-                    name: name.clone(),
-                    function,
-                }
-                .into());
-            }
-        }
-        Ok(())
     }
 
     /// Physical vector PDG -> [vector, Goldstone, ghost, antighost]. Equal masses do not infer a quartet.
@@ -1776,9 +1743,10 @@ impl Model {
         Ok(expanded.into_iter().collect())
     }
 
-    /// Load a validated native model, lowering the undeclared standard unary
+    /// Load a validated native model, lowering the standard unary
     /// `UFO::complexconjugate` helper in parameter and coupling expressions to
-    /// builtin conjugation. Declared functions and customized symbols are retained.
+    /// builtin conjugation. In version 1, declared functions and customized symbols are retained. In
+    /// version 2, the helper is lowered in every expression, declared or not.
     ///
     /// The file may name the version of its format with `"schema_version"`. Versions 1 and 2 are
     /// read, and a file without the key has version 1. The model keeps its version, and
@@ -1796,6 +1764,32 @@ impl Model {
     /// - `loop_order` of a vertex rule, by default 0: the loop order of a counterterm.
     /// - `kind` of a coupling order, `"coupling"` (default) or `"loop_counterterm"`: see
     ///   [`OrderKind`].
+    ///
+    /// A file of version 2 declares the names in the expressions of its couplings, parameters and
+    /// functions, and the scalar factors of its structures. Declared are the parameters, the
+    /// functions with their arguments and the form factors, and in a function its own arguments.
+    /// The other factors of a structure are the tensors of [`LORENTZ_TENSORS`] and the momentum `P`,
+    /// or those of [`COLOR_TENSORS`] in a color structure. A built-in name such as `pi` or `sqrt`
+    /// needs no declaration, if it has a value there. An index can have every name that the file does
+    /// not declare, and the names in propagators and form factors are free. The names are those that
+    /// Symbolica leaves: while it reads an expression, it removes a term such as `0*typo`, and
+    /// `cos(arg(x))` becomes `cos(x)`.
+    ///
+    /// No expression has the name of a coupling, hides a name in a number, as `coeff(1/x)` does, or
+    /// has a built-in name behind `UFO::`. Only a propagator can have a number without a value, such
+    /// as `1/0`. Parameters, couplings, functions and form factors do not share a name. None of these
+    /// names is built in, and none has a namespace, apart from `UFO::` of a function, its arguments
+    /// and a form factor, which the model leaves out. Only a function whose `expression` is `null`
+    /// can have a built-in name, also with `UFO::` or `symbolica::`, and with the arguments of the
+    /// built-in one. An argument of a function does not end in `_`. A function or a form factor does
+    /// not have the name of a tensor or an index. A tensor and a coupling can have the same name: in
+    /// `P(1)`, `P` is the momentum. `orders` of a coupling has each order once.
+    ///
+    /// Some names have a meaning of their own. Only a parameter can have the name `ZERO`, and it is
+    /// zero. No function and no form factor has the name `Slash`, `complex` or `complexconjugate`,
+    /// but UFO's function `complexconjugate` can stand in the file, with one argument and without an
+    /// expression. If a parameter has the name `P`, no propagator can have `P` without arguments,
+    /// because that is its momentum.
     ///
     /// ```
     /// use feynkit_model::{Model, ModelError};
@@ -1818,8 +1812,10 @@ impl Model {
     /// [`ModelError::Json`] for text that is not JSON, for a value of another type, for a
     /// missing, unknown or repeated key on the model object or on one of its entries, and for a
     /// key of version 2 in a file of version 1. Returns [`ModelError::Validation`] for a missing
-    /// or wrong `grassmann_order`, and for a rule whose `role`, `loop_order` and couplings do not
-    /// agree. Other errors report inconsistent definitions and expressions that cannot be parsed.
+    /// or wrong `grassmann_order`, for a rule whose `role`, `loop_order` and couplings do not
+    /// agree, and in version 2 for a name or a number that breaks one of the rules above, and for a
+    /// repeated order of a coupling. Other errors report inconsistent definitions and expressions
+    /// that cannot be parsed.
     ///
     /// In a model that is a JSON object, the version is checked first, then the keys, then the
     /// values. A missing key is found with the values, and so is a key of version 2 in an entry
@@ -1999,7 +1995,7 @@ impl Model {
                 .map(|coupling| CouplingDefinition {
                     name: coupling.name.clone(),
                     expression: expression(&coupling.expression),
-                    orders: coupling.orders.clone(),
+                    orders: coupling.orders.clone().into_iter().collect(),
                     value: coupling.value,
                 })
                 .collect(),
@@ -3111,7 +3107,7 @@ impl ModelIndexes {
         }
 
         validate_parameters(&definition.parameters)?;
-        validate_couplings(&definition.couplings, &orders)?;
+        validate_couplings(definition, &orders)?;
         validate_particles(
             &definition.particles,
             &parameters,
@@ -3191,11 +3187,22 @@ fn validate_parameters(parameters: &[ParameterDefinition]) -> Result<(), ModelVa
 }
 
 fn validate_couplings(
-    couplings: &[CouplingDefinition],
+    definition: &ModelDefinition,
     orders: &HashMap<String, OrderId>,
 ) -> Result<(), ModelValidationError> {
-    for coupling in couplings {
-        for order in coupling.orders.keys() {
+    for coupling in &definition.couplings {
+        let mut names = BTreeSet::new();
+        for (order, _) in &coupling.orders {
+            // Version 1 reads the last of the two.
+            if !names.insert(order) && definition.schema_version != format::FIRST_VERSION {
+                return Err(ModelValidationError::RepeatedOrder {
+                    coupling: coupling.name.clone(),
+                    order: order.clone(),
+                });
+            }
+        }
+        // The first unknown order in the order of the names, however the file has them.
+        for order in names {
             reference(
                 EntityKind::Coupling,
                 &coupling.name,

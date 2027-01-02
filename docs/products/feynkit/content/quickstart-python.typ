@@ -541,6 +541,13 @@ need `coupling_sign`.
   error gives. For the rules without an order in the error, state the antiparticles, then
   the self-conjugate legs, then the particles, each kind as it stands in `particles`. Then
   `coupling_sign` is 1 for every rule, and a graph that you wrote by hand keeps its value.
+  Then follow "Version 2: declared names" below. Declare the missing names, and rename a parameter,
+  a coupling, a function or a form factor if its name is built in or two of them have it. In
+  version 1, an expression with a built-in name used the built-in symbol. Particles, orders and
+  structures can keep their names. If an expression contains a coupling, write out
+  the expression of that coupling there. Then check the orders of every coupling whose value or
+  whose structures depend on it: they are those of the complete expression. Add what is missing,
+  and make one coupling for each term if the terms have different orders.
   The converted model has another fingerprint, so graphs that were saved as JSON or as
   annotated DOT with the old model cannot be read with it.
 - A version 1 file that contains the key is refused.
@@ -656,6 +663,54 @@ assert [vertex.interaction for vertex in counterterms[0].vertices] == ["V_CT"]
   `expansion_order` of an order has no effect on a request.
 - A run has the same name and settings for a file with and without counterterm rules. Keep the
   file with the results.
+
+=== Version 2: declared names
+
+A file of version 2 declares the names in the expressions of its couplings, parameters and
+functions, and the scalar factors of its structures. Version 1 has no such check, because old files
+may contain names that nothing defines.
+
+- Such a name is a parameter, a function with its arguments, a form factor or, in the expression of
+  a function, one of its arguments.
+- The other factors of a structure are tensors with their indices. In a Lorentz structure, these are
+  `Identity`, `IdentityL`, `Gamma`, `Gamma5`, `ProjM`, `ProjP`, `Sigma`, `C`, `Metric`, `PSlash`,
+  `Epsilon` and the momentum `P`; in a color structure, `Identity`, `Epsilon`, `EpsilonBar`, `T`,
+  `f`, `d`, `T6`, `K6` and `K6Bar`.
+- A built-in name, such as `pi` or `sqrt`, needs no declaration, but it must have a value there:
+  `sqrt(2)`, not `sqrt`. Write it without `UFO::`.
+- The function `complexconjugate` of UFO is read as `conj` in every expression, and needs no
+  declaration.
+- The names in propagators and form factors are free. An index can have every name that the file
+  does not declare. A misspelled name is not found there.
+- No expression has the name of a coupling, because nothing would see the orders of that coupling
+  there. This holds for propagators, form factors and indices too. The momentum `P(1)` is not a
+  coupling `P`.
+- Each name belongs to one entry: a parameter, a coupling, a function and a form factor cannot
+  have the same name.
+- None of these four has a built-in name, such as `pi`, `gamma` or `zeta`: in an expression, that is
+  always the built-in symbol. Their names have no namespace, as in `a::b`, but a function, its
+  arguments and a form factor may have `UFO::`, which the model leaves out.
+- UFO defines `sec`, `csc`, `asec` and `acsc` with an expression. Here they are built in. Leave them
+  out, or set their `expression` to `null`. The same is true for every other built-in function in
+  `functions` that has a value, such as `tan`. Its name may have `UFO::` or `symbolica::` in front, and
+  it needs as many arguments as the built-in one. A function with the name of one without a value,
+  such as `arg`, needs another name.
+- A function or a form factor does not have the name of a tensor or an index: `P`, `idx`, `dummy` or
+  one of the tensors above. The arguments of a function differ from each other and from the
+  couplings. An argument has no built-in name, and it does not end in `_`.
+- Some names have a meaning of their own. Only a parameter can have the name `ZERO`, and it must be
+  zero. No function and no form factor has the name `Slash`, `complex` or `complexconjugate`, but the
+  function `complexconjugate` of UFO may stay in `functions`, with one argument and with
+  `expression` set to `null`. Write `1𝑖` for `complex(0,1)`. If a parameter has the name `P`, no
+  propagator can have `P` without arguments, because that is its momentum: rename the parameter.
+- Symbolica changes an expression while it reads it: a term such as `0*typo` is gone, and
+  `cos(arg(x))` is `cos(x)`. A wrong name that is lost in this way is not found.
+- `coeff(...)` is an error, because it is one number that hides the names in it. A number without a
+  value, such as `1/0`, is an error too, but not in a propagator: the numerator of a massive vector
+  in the unitary gauge has $1\/M^2$, also if a restriction sets $M = 0$.
+- `orders` of a coupling has each order once.
+- A function that the importer of a UFO model leaves as a call, for example `reglogp`, must be
+  declared in `functions`.
 
 Try the #link("guides/showcases/first-diagram/")[interactive first-diagram showcase] or choose
 a component from the #link("guides/showcases/")[notebook gallery].
