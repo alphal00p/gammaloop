@@ -812,11 +812,13 @@ fn default_index_row(name: &str) -> IndexRow {
 #[cfg(feature = "symbolica")]
 fn default_index_palette(name: &str) -> IndexPalette {
     let labels: &[&str] = match canonical_representation_name(name).as_str() {
-        "spenso::mink" | "spenso::lor" => &["mu", "nu", "rho", "sigma"],
-        "spenso::euc" | "spenso::cof" => &["i", "j", "k", "l"],
-        "spenso::bis" | "spenso::coad" => &["a", "b", "c", "d"],
+        "spenso::mink" | "spenso::lor" => &[
+            "mu", "nu", "rho", "sigma", "lambda", "tau", "kappa", "omega",
+        ],
+        "spenso::euc" | "spenso::cof" => &["i", "j", "k", "l", "m", "n", "r", "s"],
+        "spenso::bis" | "spenso::coad" => &["a", "b", "c", "d", "e", "f"],
         "spenso::spf" => &["alpha", "beta", "gamma", "delta"],
-        "spenso::cos" => &["I", "J", "K", "L"],
+        "spenso::cos" => &["I", "J", "K", "L", "M", "N", "R", "S"],
         _ => return IndexPalette::Numeric,
     };
 
@@ -2534,25 +2536,29 @@ mod shadowing_tests {
             (
                 LibraryRep::from(Minkowski {}),
                 RepresentationClass::InlineMetric,
-                &["mu", "nu", "rho", "sigma"][..],
+                &[
+                    "mu", "nu", "rho", "sigma", "lambda", "tau", "kappa", "omega",
+                ][..],
                 IndexRow::Top,
             ),
             (
                 LibraryRep::new_self_dual("euc").unwrap(),
                 RepresentationClass::SelfDual,
-                &["i", "j", "k", "l"][..],
+                &["i", "j", "k", "l", "m", "n", "r", "s"][..],
                 IndexRow::Top,
             ),
             (
                 LibraryRep::new_dual("lor").unwrap(),
                 RepresentationClass::Dualizable,
-                &["mu", "nu", "rho", "sigma"][..],
+                &[
+                    "mu", "nu", "rho", "sigma", "lambda", "tau", "kappa", "omega",
+                ][..],
                 IndexRow::Top,
             ),
             (
                 LibraryRep::new_self_dual("bis").unwrap(),
                 RepresentationClass::SelfDual,
-                &["a", "b", "c", "d"][..],
+                &["a", "b", "c", "d", "e", "f"][..],
                 IndexRow::Bottom,
             ),
             (
@@ -2564,19 +2570,19 @@ mod shadowing_tests {
             (
                 LibraryRep::new_dual("cof").unwrap(),
                 RepresentationClass::Dualizable,
-                &["i", "j", "k", "l"][..],
+                &["i", "j", "k", "l", "m", "n", "r", "s"][..],
                 IndexRow::Top,
             ),
             (
                 LibraryRep::new_self_dual("coad").unwrap(),
                 RepresentationClass::SelfDual,
-                &["a", "b", "c", "d"][..],
+                &["a", "b", "c", "d", "e", "f"][..],
                 IndexRow::Top,
             ),
             (
                 LibraryRep::new_dual("cos").unwrap(),
                 RepresentationClass::Dualizable,
-                &["I", "J", "K", "L"][..],
+                &["I", "J", "K", "L", "M", "N", "R", "S"][..],
                 IndexRow::Top,
             ),
         ];
@@ -2594,7 +2600,7 @@ mod shadowing_tests {
             .unwrap();
             assert_eq!(metadata.index_palette, expected);
             assert_eq!(
-                metadata.index_palette.resolve(5),
+                metadata.index_palette.resolve(1 + labels.len()),
                 Some(
                     IndexDisplay::symbol(labels[0])
                         .unwrap()

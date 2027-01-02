@@ -1,4 +1,5 @@
 use linnet_render_py::PyErrExt;
+use linnet_render_py::typst_export;
 use linnet_render_py::{PyDiagramView, PyRenderSettings};
 use pyo3::exceptions::PyImportError;
 use std::{collections::HashMap, ops::Deref, sync::Arc};
@@ -30,7 +31,7 @@ use spenso::{
         tags::SPENSO_TAG,
     },
     structure::{
-        TensorStructure,
+        CanonicalLayout, StructureError, TensorStructure,
         abstract_index::AbstractIndex,
         partial::{PartialIndex, PartialStructure, PartialStructureExt},
         slot::IsAbstractSlot,
@@ -54,6 +55,8 @@ use symbolica::api::python::ConvertibleToExpression;
 #[cfg(test)]
 use symbolica::{atom::FunctionBuilder, domains::float::Complex as SymComplex};
 
+use crate::display::DisplaySettings;
+use crate::display::network::NetworkDisplay;
 use crate::{display, expression::TensorExpression, library::SpensorFunctionLibrary};
 use idenso::tensor::{
     SymbolicTensor,
@@ -231,9 +234,23 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ReplacementCondition {
 #[cfg(feature = "python-stubs")]
 pyo3_stub_gen::impl_stub_type!(ReplacementCondition = PythonPatternRestriction | PythonCondition);
 
-fn non_scalar_zero_network(value: &SymbolicTensor<PartialStructure>) -> Option<ParsingNet> {
+/// The network of one stored `tensor`, whose slots were written in the logical order
+/// of `layout` rather than in that of the storage axes.
+fn stored_tensor_network(
+    tensor: MixedTensor<f64, ShadowedStructure<AbstractIndex>>,
+    layout: &CanonicalLayout,
+) -> Result<ParsingNet, StructureError> {
+    let mut network = ParsingNet::from_tensor(tensor);
+    let leaf = network.graph.graph.node_id(network.graph.head());
+    network.graph.set_logical_layout(leaf, layout)?;
+    Ok(network)
+}
+
+fn non_scalar_zero_network(
+    value: &SymbolicTensor<PartialStructure>,
+) -> Result<Option<ParsingNet>, StructureError> {
     if !value.expression().as_view().is_zero() || value.is_scalar() {
-        return None;
+        return Ok(None);
     }
 
     let dummies = std::cell::OnceCell::new();
@@ -251,13 +268,12 @@ fn non_scalar_zero_network(value: &SymbolicTensor<PartialStructure>) -> Option<P
             )),
         })
         .collect();
-    let structure: ShadowedStructure<AbstractIndex> = value
+    let (structure, layout) = value
         .structure()
         .materialize_open_ports(&replacements)
-        .into_canonical()
-        .into();
-    let zero = SparseTensor::empty(structure, 0.0);
-    Some(Network::from_tensor(MixedTensor::from(zero)))
+        .into_parts();
+    let zero = SparseTensor::empty(ShadowedStructure::from(structure), 0.0);
+    stored_tensor_network(MixedTensor::from(zero), &layout).map(Some)
 }
 
 fn network_from_tensor_expression(
@@ -270,7 +286,7 @@ fn network_from_tensor_expression(
         let materialized = structure.materialized().map_err(composition_error)?;
         let descriptor = TensorExpression::descriptor_name(&expression)
             .map(|name| (name, TensorExpression::descriptor_args(&expression)));
-        if let Some(network) = non_scalar_zero_network(&materialized) {
+        if let Some(network) = non_scalar_zero_network(&materialized)? {
             return Ok(SpensoNet {
                 network,
                 structure,
@@ -548,8 +564,10 @@ impl SpensoNet {
             .descriptor
             .reindex_interface_ports(&replacements)
             .map_err(composition_error)?;
+        let network = stored_tensor_network(value.tensor, value.descriptor.structure().layout())
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
         let network = Self {
-            network: Network::from_tensor(value.tensor),
+            network,
             materialized,
             structure: value.descriptor,
             descriptor: value
@@ -1598,11 +1616,20 @@ impl SpensoNet {
     /// >>> from symbolica.community.tensor import TensorNetwork
     /// >>> network = TensorNetwork(tensor)
     /// >>> output = network.to_linnest()
+    /// >>> output = network.to_linnest(show_half_edge_index=True)
     ///
     /// Parameters
     /// ----------
     /// config : RenderSettings, optional
     ///     Graph layout and rendering options. Omit for the standard network view.
+    /// settings : DisplaySettings, optional
+    ///     Tensor notation of the nodes and of the index of every tensor slot. Among
+    ///     others, index_style selects the index labels and show_dimensions adds the
+    ///     representation and dimension to them. Defaults to DisplaySettings().
+    /// show_half_edge_index : bool, optional
+    ///     Label every half-edge with its ID h_k, on tensor slots and on
+    ///     expression dependencies. The label of a tensor slot stays in the middle
+    ///     of its edge. Defaults to False.
     ///
     /// Returns
     /// -------
@@ -1615,11 +1642,19 @@ impl SpensoNet {
     /// symbolic computation in tensor notation, use formatted() or to_svg().
     /// Graph geometry is drawn in Rust. Static exports reuse completed measurements,
     /// otherwise use optional Typst or estimated MathML label sizes.
-    #[pyo3(signature = (*, config=None))]
-    fn to_linnest(&self, py: Python<'_>, config: Option<&PyRenderSettings>) -> PyResult<String> {
-        Ok(linnet_render_py::typst_export::svg_source(
-            &self.render_graph(py, config)?.outlined(py)?.to_svg()?,
-        ))
+    ///
+    /// Raises ValueError for invalid settings.
+    #[pyo3(signature = (*, config=None, settings=None, show_half_edge_index=false))]
+    fn to_linnest(
+        &self,
+        py: Python<'_>,
+        config: Option<&PyRenderSettings>,
+        settings: Option<PyRef<'_, DisplaySettings>>,
+        show_half_edge_index: bool,
+    ) -> PyResult<String> {
+        let display = NetworkDisplay::new(settings.as_deref(), show_half_edge_index)?;
+        let drawing = self.render_graph(py, config, &display)?;
+        Ok(typst_export::svg_source(&drawing.outlined(py)?.to_svg()?))
     }
 
     /// Render a displayable snapshot of the current network graph.
@@ -1634,11 +1669,20 @@ impl SpensoNet {
     /// >>> from symbolica.community.tensor import TensorNetwork
     /// >>> network = TensorNetwork(tensor)
     /// >>> output = network.render()
+    /// >>> output = network.render(show_half_edge_index=True)
     ///
     /// Parameters
     /// ----------
     /// config : RenderSettings, optional
     ///     Graph layout and rendering options. Omit for the standard network view.
+    /// settings : DisplaySettings, optional
+    ///     Tensor notation of the nodes and of the index of every tensor slot. Among
+    ///     others, index_style selects the index labels and show_dimensions adds the
+    ///     representation and dimension to them. Defaults to DisplaySettings().
+    /// show_half_edge_index : bool, optional
+    ///     Label every half-edge with its ID h_k, on tensor slots and on
+    ///     expression dependencies. The label of a tensor slot stays in the middle
+    ///     of its edge. Defaults to False.
     ///
     /// Returns
     /// -------
@@ -1651,13 +1695,21 @@ impl SpensoNet {
     /// symbolic computation in tensor notation, use formatted() or to_svg().
     /// Graph geometry is drawn in Rust. Static exports reuse completed measurements,
     /// otherwise use optional Typst or estimated MathML label sizes.
-    #[pyo3(signature = (*, config=None))]
-    fn render(&self, py: Python<'_>, config: Option<&PyRenderSettings>) -> PyResult<PyDiagramView> {
-        let drawing = self
-            .render_graph(py, config)?
-            .map_svg(|svg| display::network::svg_theme(&svg))?;
-        let html = display::network::html("<!--linnet-svg-0-->", &self.status());
-        Ok(drawing.with_html(html))
+    ///
+    /// The two tensors of a contraction own dual slots. Hovering or selecting a
+    /// half-edge names its node and slot position there, and the index,
+    /// representation, dimension, duality and metric of its own slot, whichever
+    /// labels are shown. Raises ValueError for invalid settings.
+    #[pyo3(signature = (*, config=None, settings=None, show_half_edge_index=false))]
+    fn render(
+        &self,
+        py: Python<'_>,
+        config: Option<&PyRenderSettings>,
+        settings: Option<PyRef<'_, DisplaySettings>>,
+        show_half_edge_index: bool,
+    ) -> PyResult<PyDiagramView> {
+        let display = NetworkDisplay::new(settings.as_deref(), show_half_edge_index)?;
+        self.render_view(py, config, &display)
     }
 
     /// Produce compact plain-text tensor notation.
@@ -1697,7 +1749,7 @@ impl SpensoNet {
     fn format_tensor(
         &self,
         show_dimensions: Option<bool>,
-        settings: Option<PyRef<'_, display::DisplaySettings>>,
+        settings: Option<PyRef<'_, DisplaySettings>>,
     ) -> PyResult<String> {
         let settings = display::resolved_settings(show_dimensions, settings.as_deref());
         display::validate_plain_source_settings(&settings)?;
@@ -1746,7 +1798,7 @@ impl SpensoNet {
     fn to_typst(
         &self,
         show_dimensions: Option<bool>,
-        settings: Option<PyRef<'_, display::DisplaySettings>>,
+        settings: Option<PyRef<'_, DisplaySettings>>,
     ) -> PyResult<String> {
         let settings = display::resolved_settings(show_dimensions, settings.as_deref());
         display::validate_typst_source_settings(&settings)?;
@@ -1796,7 +1848,7 @@ impl SpensoNet {
         &self,
         py: Python<'_>,
         show_dimensions: Option<bool>,
-        settings: Option<PyRef<'_, display::DisplaySettings>>,
+        settings: Option<PyRef<'_, DisplaySettings>>,
         notation_source: Option<String>,
     ) -> PyResult<PythonFormattedOutput> {
         display::reject_html_notation(notation_source.as_deref())?;
@@ -1829,11 +1881,23 @@ impl SpensoNet {
     /// >>> from symbolica.community.tensor import TensorNetwork
     /// >>> network = TensorNetwork(tensor)
     /// >>> output = network.to_html()
+    /// >>> output = network.to_html(show_half_edge_index=True)
     ///
     /// Parameters
     /// ----------
     /// config : RenderSettings, optional
     ///     Graph layout and rendering options. Omit for the standard network view.
+    /// browser : {'chromium'} or None, optional
+    ///     Measure the labels in headless Chromium. None uses optional Typst or
+    ///     estimated label sizes.
+    /// settings : DisplaySettings, optional
+    ///     Tensor notation of the nodes and of the index of every tensor slot. Among
+    ///     others, index_style selects the index labels and show_dimensions adds the
+    ///     representation and dimension to them. Defaults to DisplaySettings().
+    /// show_half_edge_index : bool, optional
+    ///     Label every half-edge with its ID h_k, on tensor slots and on
+    ///     expression dependencies. The label of a tensor slot stays in the middle
+    ///     of its edge. Defaults to False.
     ///
     /// Returns
     /// -------
@@ -1846,14 +1910,24 @@ impl SpensoNet {
     /// symbolic computation in tensor notation, use formatted() or to_svg().
     /// Graph geometry is drawn in Rust. Static exports reuse completed measurements,
     /// otherwise use optional Typst or estimated MathML label sizes.
-    #[pyo3(signature = (*, config=None, browser=None))]
+    ///
+    /// The two tensors of a contraction own dual slots. Hovering or selecting a
+    /// half-edge names its node and slot position there, and the index,
+    /// representation, dimension, duality and metric of its own slot, whichever
+    /// labels are shown. Raises ValueError for invalid settings.
+    #[pyo3(signature = (*, config=None, browser=None, settings=None, show_half_edge_index=false))]
     fn to_html(
         &self,
         py: Python<'_>,
         config: Option<&PyRenderSettings>,
         browser: Option<&str>,
+        settings: Option<PyRef<'_, DisplaySettings>>,
+        show_half_edge_index: bool,
     ) -> PyResult<String> {
-        self.render(py, config)?.snapshot(py, browser)?.to_html()
+        let display = NetworkDisplay::new(settings.as_deref(), show_half_edge_index)?;
+        self.render_view(py, config, &display)?
+            .snapshot(py, browser)?
+            .to_html()
     }
 
     /// Render static mathematical tensor notation to SVG.
@@ -1901,7 +1975,7 @@ impl SpensoNet {
         &self,
         py: Python<'_>,
         show_dimensions: Option<bool>,
-        settings: Option<PyRef<'_, display::DisplaySettings>>,
+        settings: Option<PyRef<'_, DisplaySettings>>,
         notation_source: Option<String>,
     ) -> PyResult<String> {
         let settings = display::resolved_settings(show_dimensions, settings.as_deref());
@@ -1914,7 +1988,8 @@ impl SpensoNet {
     }
 
     fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        self.render(py, None)?._mime_(py)
+        self.render_view(py, None, &NetworkDisplay::default())?
+            ._mime_(py)
     }
 
     #[pyo3(signature = (include=None, exclude=None))]
@@ -1924,7 +1999,7 @@ impl SpensoNet {
         include: Option<Vec<String>>,
         exclude: Option<Vec<String>>,
     ) -> PyResult<Py<PyAny>> {
-        self.render(py, None)?
+        self.render_view(py, None, &NetworkDisplay::default())?
             ._repr_mimebundle_(py, include, exclude)
     }
 
@@ -3384,13 +3459,42 @@ mod tests {
         )
         .unwrap();
 
-        let network = non_scalar_zero_network(&value).unwrap();
+        let network = non_scalar_zero_network(&value).unwrap().unwrap();
         assert!(network.state.is_tensor());
         assert_eq!(network.store.tensors.len(), 1);
         let slots = network.store.tensors[0].external_structure();
         assert_eq!(slots.len(), 2);
         assert!(slots.iter().any(|slot| slot.aind == explicit));
         assert_eq!(network.graph.dangling_indices().len(), 2);
+    }
+
+    /// Storage sorts the slots of a tensor, while its leaf keeps the order they
+    /// were written in, for stored data as for a zero that only declares them.
+    #[test]
+    fn stored_tensor_leaves_keep_the_written_slot_order() {
+        initialize();
+        Python::initialize();
+        let representation = ExtendibleReps::EUCLIDEAN.new_rep(Dimension::Concrete(2));
+        for written in [[9, 2], [2, 9]] {
+            let slots = written.map(|index| {
+                representation.slot(PartialIndex::Explicit(AbstractIndex::Normal(index)))
+            });
+            let zero = SymbolicTensor::new(Atom::Zero, PartialStructure::from_logical_slots(slots))
+                .unwrap();
+            let (descriptor, name) = tensor_descriptor("network_written_slot_order", slots);
+            let stored = SpensoNet::from_tensor(data_tensor(descriptor, name)).unwrap();
+            for network in [
+                non_scalar_zero_network(&zero).unwrap().unwrap(),
+                stored.network,
+            ] {
+                let leaf = network.graph.graph.node_id(network.graph.head());
+                let logical = network.graph.logical_slots(leaf).unwrap();
+                assert_eq!(
+                    logical.iter().map(|slot| slot.aind).collect::<Vec<_>>(),
+                    written.map(AbstractIndex::Normal)
+                );
+            }
+        }
     }
 
     #[test]

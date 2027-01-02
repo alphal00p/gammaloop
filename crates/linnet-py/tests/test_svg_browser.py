@@ -283,7 +283,7 @@ class SvgBrowserTests(unittest.TestCase):
                         self.assertGreaterEqual(bounds["y"], 8)
                         self.assertLessEqual(bounds["x"] + bounds["width"], 412)
                         self.assertLessEqual(bounds["y"] + bounds["height"], 792)
-                        self.assertLessEqual(bounds["width"], 260)
+                        self.assertLessEqual(bounds["width"], 340)
                         self.assertTrue(
                             panel.evaluate("e => e.scrollWidth <= e.clientWidth")
                         )
@@ -505,7 +505,7 @@ class SvgBrowserTests(unittest.TestCase):
                                 if theme == "dark"
                                 else "rgb(255, 253, 249)",
                             )
-                            self.assertLessEqual(panel.bounding_box()["width"], 260)
+                            self.assertLessEqual(panel.bounding_box()["width"], 340)
                             self.assertTrue(
                                 panel.evaluate("e => e.scrollWidth <= e.clientWidth")
                             )

@@ -1,5 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Marks the hit box of a half-edge label among the links of its half-edge.
+const HALF_EDGE_TARGET: &str = "data-linnet-half-edge-target";
+
 impl super::Scene {
     /// Decorate only the identity links emitted by Linnest, leaving its drawing intact.
     pub fn interactive_svg(svg: &str) -> Result<String, String> {
@@ -35,16 +38,23 @@ impl super::Scene {
         let mut details = BTreeMap::new();
         let mut detail_table: Vec<String> = Vec::new();
         let mut detail_indices: BTreeMap<String, usize> = BTreeMap::new();
-        for node in root.descendants().filter(|node| node.has_tag_name("a")) {
-            let Some(href) = node
-                .attribute("href")
-                .or_else(|| node.attribute(("http://www.w3.org/1999/xlink", "href")))
-            else {
-                continue;
-            };
-            let Some(identity) = href.strip_prefix("#linnet-") else {
-                continue;
-            };
+        let links: Vec<_> = root
+            .descendants()
+            .filter(|node| node.has_tag_name("a"))
+            .filter_map(|node| {
+                let href = node
+                    .attribute("href")
+                    .or_else(|| node.attribute(("http://www.w3.org/1999/xlink", "href")))?;
+                Some((node, href, href.strip_prefix("#linnet-")?))
+            })
+            .collect();
+        // The label of a half-edge follows its hit regions but takes the focus.
+        let labelled: BTreeSet<_> = links
+            .iter()
+            .filter(|(node, ..)| node.has_attribute(HALF_EDGE_TARGET))
+            .map(|(_, _, identity)| identity.split_once('?').map_or(*identity, |(id, _)| id))
+            .collect();
+        for (node, href, identity) in links {
             let (identity, detail) = identity.split_once('?').unwrap_or((identity, "{}"));
             let Some((kind, id)) = identity.split_once('-') else {
                 continue;
@@ -85,7 +95,10 @@ impl super::Scene {
                     .replace('>', "&gt;");
                 (title, detail_attr, detail_raw)
             });
-            let tabindex = if !node.has_attribute("data-linnet-carrier") && seen.insert(identity) {
+            let is_label = node.has_attribute(HALF_EDGE_TARGET);
+            let focusable = !node.has_attribute("data-linnet-carrier")
+                && (is_label || !labelled.contains(identity));
+            let tabindex = if focusable && seen.insert(identity) {
                 0
             } else {
                 -1
@@ -121,7 +134,9 @@ impl super::Scene {
                         " role=\"button\" tabindex=\"{tabindex}\" aria-label=\"{title}\" aria-pressed=\"false\" data-linnet-kind=\"{kind}\" data-linnet-id=\"{id}\" data-linnet-detail-ref=\"{ref_idx}\""
                     ),
                 );
-                if tabindex == 0 {
+                // The sampled hit targets of one identity share its first tooltip;
+                // a half-edge label always names its half-edge itself.
+                if tabindex == 0 || is_label {
                     opening.push_str(&format!("<title>{title}</title>"));
                 }
             } else {
@@ -142,20 +157,17 @@ impl super::Scene {
         edits.push((start..start, " data-linnet-interactive=\"true\"".to_owned()));
         if dedup_details && !detail_table.is_empty() {
             let end = root.range().end - "</svg>".len();
-            let mut table_json = String::from("[");
-            for (idx, item) in detail_table.iter().enumerate() {
-                if idx > 0 {
-                    table_json.push(',');
-                }
-                table_json.push_str(item);
-            }
-            table_json.push(']');
-            // Escape `</` and `]]>` defensively so raw JSON can never close the element.
-            let safe_json = table_json.replace("</", "<\\/").replace("]]>", "]]\\>");
+            // JSON holds these characters only inside strings. Escaped there, no
+            // text can close the element or break the XML, in SVG and HTML alike,
+            // and `JSON.parse` still reads the original text.
+            let table_json = format!("[{}]", detail_table.join(","))
+                .replace('&', "\\u0026")
+                .replace('<', "\\u003c")
+                .replace('>', "\\u003e");
             edits.push((
                 end..end,
                 format!(
-                    "<script type=\"application/json\" data-linnet-details=\"true\">{safe_json}</script>"
+                    "<script type=\"application/json\" data-linnet-details=\"true\">{table_json}</script>"
                 ),
             ));
         }
@@ -188,7 +200,9 @@ impl super::Scene {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Scene;
+    use super::super::{output, Scene};
+    use roxmltree::Document;
+    use serde_json::{json, Value};
 
     #[test]
     fn repeated_targets_retain_exact_markup_and_identity_focus_order() {
@@ -235,12 +249,90 @@ mod tests {
         assert_eq!(Scene::interactive_svg(&source).unwrap(), expected);
     }
 
+    /// The compact transport gives sampled targets of one identity a single
+    /// tooltip, but a half-edge label always has its own. The label also takes
+    /// the focus, although it follows the hit regions of its half-edge.
+    #[test]
+    fn half_edge_labels_keep_their_tooltip_in_compact_transport() {
+        let link = "#linnet-halfedge-4?{&quot;summary&quot;:&quot;g · source · μ, a&quot;}";
+        let source = format!(
+            r#"<svg><a href="{link}"><path/></a><a href="{link}"><path/></a><a href="{link}" data-linnet-half-edge-target="source"><rect/></a></svg>"#
+        );
+        let compact = Scene::interactive_svg_widget(&source).unwrap();
+        let document = Document::parse(&compact).unwrap();
+        let anchors: Vec<_> = document
+            .descendants()
+            .filter(|node| node.has_tag_name("a"))
+            .map(|anchor| {
+                let title = anchor.children().find(|child| child.has_tag_name("title"));
+                (
+                    anchor.attribute("tabindex").unwrap(),
+                    anchor.attribute("data-linnet-half-edge-target"),
+                    title.and_then(|title| title.text()),
+                )
+            })
+            .collect();
+        let title = Some("Half-edge 4 · g · source · μ, a");
+        assert_eq!(
+            anchors,
+            [
+                ("-1", None, None),
+                ("-1", None, None),
+                ("0", Some("source"), title),
+            ]
+        );
+    }
+
+    /// The compact detail table stays valid XML and valid JSON, and returns
+    /// every detail exactly, whatever markup its text contains.
+    #[test]
+    fn compact_details_escape_markup_and_round_trip() {
+        let details = [
+            json!({
+                "summary": "a & b &amp; <math><mi>x</mi></math>",
+                "properties": [["Index", "</script><script>alert(1)</script>"]],
+            }),
+            json!({"summary": "]]> <!-- \\u003c \\ \" ' \n μ", "<key>&": "<![CDATA[x]]>"}),
+        ];
+        let anchors: String = (details.iter().enumerate())
+            .map(|(id, detail)| {
+                let link = output::xml_escape(&format!("#linnet-edge-{id}?{detail}"));
+                format!(r#"<a href="{link}"><path/></a>"#)
+            })
+            .collect();
+        let source = format!("<svg>{anchors}</svg>");
+        let compact = Scene::interactive_svg_widget(&source).unwrap();
+
+        let document = Document::parse(&compact).unwrap();
+        let table = document
+            .descendants()
+            .find(|node| node.has_attribute("data-linnet-details"))
+            .unwrap();
+        assert_eq!(table.children().count(), 1, "the table is one text node");
+        let text = table.text().unwrap();
+        for markup in ["&", "<", ">"] {
+            assert!(!text.contains(markup), "{markup} in {text}");
+        }
+        // HTML parsers read the raw text of the element, without entities.
+        assert!(compact.contains(&format!(">{text}</script>")));
+        assert_eq!(
+            serde_json::from_str::<Vec<Value>>(text).unwrap(),
+            details,
+            "{text}"
+        );
+        let references: Vec<_> = document
+            .descendants()
+            .filter_map(|node| node.attribute("data-linnet-detail-ref"))
+            .collect();
+        assert_eq!(references, ["0", "1"]);
+    }
+
     #[test]
     fn unrelated_links_and_xml_errors_are_unchanged() {
         let source = r##"<svg><a href="https://example.com"><path/></a><a href="#linnet-other-2"/><a href="#linnet-edge-x"/><a href="#linnet-node-"/></svg>"##;
         assert_eq!(Scene::interactive_svg(source).unwrap(), source);
         let invalid = "<svg><a></svg>";
-        let error = roxmltree::Document::parse(invalid).unwrap_err();
+        let error = Document::parse(invalid).unwrap_err();
         assert_eq!(
             Scene::interactive_svg(invalid).unwrap_err(),
             format!("invalid Typst SVG: {error}"),

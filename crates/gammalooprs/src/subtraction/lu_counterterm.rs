@@ -72,7 +72,8 @@ use crate::{
     },
     subtraction::{
         DamperNumber, RstarTDependenceEvaluator, RstarTDependenceInput, ThresholdDamperProfile,
-        evaluate_integrated_ct_normalisation, evaluate_integrated_ct_normalisation_dual,
+        comoving_ray, evaluate_integrated_ct_normalisation,
+        evaluate_integrated_ct_normalisation_dual,
         overlap_subspace::{self, OverlapGroup, OverlapInput, OverlapKinematics, OverlapStructure},
     },
     utils::{
@@ -1962,8 +1963,14 @@ impl<T: FloatLike> LUCTKinematicPoint<T> {
         }
     }
 
-    pub fn non_dual_cut_params(&self) -> LUParams<T> {
-        self.lu_cut_parameter_cache[0].clone()
+    /// The LU rescaling `t*` of the representative sample.
+    fn t_star(&self) -> &F<T> {
+        match &self.lu_cut_parameter_cache[0].tstar {
+            DualOrNot::NonDual(t_star) => t_star,
+            DualOrNot::Dual(_) => {
+                unreachable!("representative LU cut parameters must stay non-dual")
+            }
+        }
     }
 
     pub fn cut_params_for_order(&self, order: usize) -> &LUParams<T> {
@@ -2704,6 +2711,9 @@ impl LUCounterTerm {
                             .iter()
                             .filter_map(|&id| local_id(id))
                             .collect();
+                        // These groups only dispatch the counterterms of this cut and may be nested
+                        // or equal. The weights normalize over the maximal groups of the complete
+                        // solve group in `contexts`, with the surfaces of all cuts.
                         structure.overlap_groups.push(OverlapGroup {
                             existing_esurfaces: members,
                             complement,
@@ -4121,10 +4131,17 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
         let radius = shifted_loop_momenta
             .hyper_radius_squared(subspace.as_subspace_simple())
             .sqrt();
+        let external_shift = transformed_kinematic_point
+            .unrescaled_sample()
+            .external_shift(
+                &self.graph.loop_momentum_basis,
+                subspace.get_lmb(self.all_lmbs),
+            );
         OverlapBuilder {
             counterterm_builder: self,
             subspace,
             center,
+            external_shift,
             shifted_loop_momenta,
             radius,
             transformed_kinematic_point,
@@ -4140,6 +4157,9 @@ struct OverlapBuilder<'a, T: FloatLike> {
     /// Canonical identity-frame centers are promoted exactly and rotated natively
     /// once; only active coordinates move to this threshold's native parent LMB.
     center: LoopMomenta<F<T>>,
+    /// The external momentum of the defining edges of the native parent LMB, see
+    /// [`comoving_ray`].
+    external_shift: LoopMomenta<F<T>>,
     shifted_loop_momenta: LoopMomenta<F<T>>,
     radius: F<T>,
     transformed_kinematic_point: &'a LUCTKinematicPoint<T>,
@@ -4329,24 +4349,19 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
         }
 
         let alpha_t_dependence = if rstar_t_dependence_evaluator.supports_t_derivatives() {
-            let t_star = match &self
-                .overlap_builder
-                .transformed_kinematic_point
-                .non_dual_cut_params()
-                .tstar
-            {
-                DualOrNot::NonDual(t_star) => t_star.clone(),
-                DualOrNot::Dual(_) => {
-                    unreachable!("representative LU cut parameters must stay non-dual")
-                }
-            };
+            let t_star = self.overlap_builder.transformed_kinematic_point.t_star();
+            if t_star.is_nan() || t_star.is_infinite() || t_star <= &zero {
+                warn!(%t_star, "raised LU cut requires a finite positive rescaling");
+                return None;
+            }
 
             Some(
                 rstar_t_dependence_evaluator.evaluate_alpha(
                     RstarTDependenceInput {
-                        t_star: &t_star,
+                        t_star,
                         alpha: &alpha,
                         overlap_center: &self.overlap_builder.center,
+                        external_shift: &self.overlap_builder.external_shift,
                         subspace,
                         unrescaled_momentum_sample: self
                             .overlap_builder
@@ -4488,6 +4503,7 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             dual_loop_momenta.clone(),
             self.truncated_alpha_solution(order),
             source_sample.external_moms(),
+            (order > 0).then_some(0),
             None,
         )
     }
@@ -4521,6 +4537,7 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             dual_loop_momenta,
             self.embedded_truncated_alpha_solution(cut_cff_index),
             source_sample.external_moms(),
+            t_variable,
             threshold_variable,
         )
     }
@@ -4530,11 +4547,11 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
         mut dual_loop_momenta: LoopMomenta<HyperDual<F<T>>>,
         mut alpha: HyperDual<F<T>>,
         source_externals: &ExternalFourMomenta<F<T>>,
+        t_variable: Option<usize>,
         threshold_variable: Option<usize>,
     ) -> DualRstarGeometry<T> {
-        let representative = self
-            .esurface_ct_builder
-            .overlap_builder
+        let overlap_builder = self.esurface_ct_builder.overlap_builder;
+        let representative = overlap_builder
             .transformed_kinematic_point
             .representative_sample();
         // Higher-order packets retain their derivatives at the exact physical
@@ -4548,13 +4565,20 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             momentum.py.values[0] = base.py.clone();
             momentum.pz.values[0] = base.pz.clone();
         }
-        let center = dualize_loop_momenta(&alpha, &self.esurface_ct_builder.overlap_builder.center);
+        // The same ray as in the solve of `alpha(t)`.
+        let [shifted_momenta, center] = comoving_ray(
+            &dual_loop_momenta,
+            &overlap_builder.center,
+            &overlap_builder.external_shift,
+            t_variable.map(|t_variable| {
+                (
+                    t_variable,
+                    overlap_builder.transformed_kinematic_point.t_star(),
+                )
+            }),
+            self.subspace(),
+        );
         let external_moms = dualize_external_momenta(&alpha, source_externals);
-        let shifted_momenta = dual_loop_momenta
-            .iter()
-            .zip(center.iter())
-            .map(|(momentum, center)| momentum.clone() - center.clone())
-            .collect::<LoopMomenta<_>>();
         let radius = dual_shifted_radius(&shifted_momenta, self.subspace());
         let mut radius_star = alpha.clone() * &radius;
         // Threshold derivatives remain derivatives in physical r*, not alpha.
@@ -4605,50 +4629,49 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
     fn non_dual_multichanneling_factor(&self, rstar_sample: &MomentumSample<T>) -> Complex<F<T>> {
         let builder = self.esurface_ct_builder.overlap_builder;
         let group = builder.shared_group;
+        // A single center takes everything, whatever the values of the surfaces.
+        if group.overlap.overlap_groups.len() == 1 {
+            return Complex::new_re(rstar_sample.one());
+        }
         let native_lmb = self
             .subspace()
             .get_lmb(builder.counterterm_builder.all_lmbs);
         let group_lmb = group.subspace.get_lmb(builder.counterterm_builder.all_lmbs);
         let active_sample = rstar_sample.lmb_transform(native_lmb, group_lmb);
-        let values: Vec<_> = group
-            .thresholds
-            .iter_enumerated()
-            .map(|(id, surface)| {
+        let values = group
+            .overlap
+            .existing_esurfaces
+            .iter()
+            .map(|&id| {
                 let mut momenta = group.kinematics[id.0].loop_moms().clone();
                 for index in group.subspace.iter_lmb_indices() {
                     momenta[index] = active_sample.loop_moms()[index].clone();
                 }
-                surface
-                    .compute_from_momenta(
-                        group_lmb,
-                        builder.counterterm_builder.real_mass_vector,
-                        &momenta,
-                        group.kinematics[id.0].external_moms(),
-                    )
-                    .powi(group.prefactor_power as i32)
+                group.thresholds[id].compute_from_momenta(
+                    group_lmb,
+                    builder.counterterm_builder.real_mass_vector,
+                    &momenta,
+                    group.kinematics[id.0].external_moms(),
+                )
             })
             .collect();
-        let weights = group
-            .overlap
-            .overlap_groups
-            .iter()
-            .map(|center| {
-                center
-                    .complement
-                    .iter()
-                    .map(|id| &values[group.overlap.existing_esurfaces[*id].0])
-                    .fold(rstar_sample.one(), |weight, value| weight * value)
-            })
-            .collect_vec();
-        let denominator = weights
-            .iter()
-            .fold(rstar_sample.zero(), |sum, value| sum + value);
-        Complex::new_re(weights[builder.shared_center].clone() / denominator)
+        Complex::new_re(OverlapGroup::multichanneling_weight(
+            &group.overlap.overlap_groups,
+            builder.shared_center,
+            &values,
+            group.prefactor_power,
+            &rstar_sample.one(),
+        ))
     }
 
     fn dual_multichanneling_factor(&self, geometry: &DualRstarGeometry<T>) -> HyperDual<F<T>> {
         let builder = self.esurface_ct_builder.overlap_builder;
         let group = builder.shared_group;
+        let one = new_constant(&geometry.radius, &geometry.radius.values[0].one());
+        // A single center takes everything, whatever the values of the surfaces.
+        if group.overlap.overlap_groups.len() == 1 {
+            return one;
+        }
         let native_lmb = self
             .subspace()
             .get_lmb(builder.counterterm_builder.all_lmbs);
@@ -4663,9 +4686,10 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 .rstar_loop_momenta
                 .lmb_transform(native_lmb, group_lmb, &external_spatial);
         let values = group
-            .thresholds
-            .iter_enumerated()
-            .map(|(id, surface)| {
+            .overlap
+            .existing_esurfaces
+            .iter()
+            .map(|&id| {
                 let sample = &group.kinematics[id.0];
                 // The target cut's complement carries its live LU-t derivatives.
                 // Other cuts' already-solved data are constants for this residue;
@@ -4683,34 +4707,21 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 for index in group.subspace.iter_lmb_indices() {
                     momenta[index] = current[index].clone();
                 }
-                let value = surface.compute_from_dual_momenta(
+                group.thresholds[id].compute_from_dual_momenta(
                     group_lmb,
                     builder.counterterm_builder.real_mass_vector,
                     &momenta,
                     &externals,
-                );
-                (0..group.prefactor_power).fold(
-                    new_constant(&value, &value.values[0].one()),
-                    |product, _| product * &value,
                 )
             })
-            .collect_vec();
-        let one = new_constant(&geometry.radius, &geometry.radius.values[0].one());
-        let zero = new_constant(&geometry.radius, &geometry.radius.values[0].zero());
-        let weights = group
-            .overlap
-            .overlap_groups
-            .iter()
-            .map(|center| {
-                center
-                    .complement
-                    .iter()
-                    .map(|id| &values[group.overlap.existing_esurfaces[*id].0])
-                    .fold(one.clone(), |weight, value| weight * value)
-            })
-            .collect_vec();
-        let denominator = weights.iter().fold(zero, |sum, value| sum + value);
-        weights[builder.shared_center].clone() / denominator
+            .collect();
+        OverlapGroup::multichanneling_weight(
+            &group.overlap.overlap_groups,
+            builder.shared_center,
+            &values,
+            group.prefactor_power,
+            &one,
+        )
     }
 
     /// The settings-dependent damper profile of this solution's projections at LU derivative order

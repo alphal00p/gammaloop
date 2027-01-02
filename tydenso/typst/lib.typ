@@ -180,14 +180,14 @@
 ) { "bottom" } else { "top" }
 
 #let _builtin-representation-index-palettes = (
-  "spenso::mink": ("mu", "nu", "rho", "sigma"),
-  "spenso::euc": ("i", "j", "k", "l"),
-  "spenso::lor": ("mu", "nu", "rho", "sigma"),
-  "spenso::bis": ("a", "b", "c", "d"),
+  "spenso::mink": ("mu", "nu", "rho", "sigma", "lambda", "tau", "kappa", "omega"),
+  "spenso::euc": ("i", "j", "k", "l", "m", "n", "r", "s"),
+  "spenso::lor": ("mu", "nu", "rho", "sigma", "lambda", "tau", "kappa", "omega"),
+  "spenso::bis": ("a", "b", "c", "d", "e", "f"),
   "spenso::spf": ("alpha", "beta", "gamma", "delta"),
-  "spenso::cof": ("i", "j", "k", "l"),
-  "spenso::coad": ("a", "b", "c", "d"),
-  "spenso::cos": ("I", "J", "K", "L"),
+  "spenso::cof": ("i", "j", "k", "l", "m", "n", "r", "s"),
+  "spenso::coad": ("a", "b", "c", "d", "e", "f"),
+  "spenso::cos": ("I", "J", "K", "L", "M", "N", "R", "S"),
 )
 
 #let _default-representation-indices(name, namespace) = {
@@ -1171,32 +1171,35 @@
 
 /// Construct a Minkowski representation.
 ///
-/// Integer slots cycle through `mu`, `nu`, `rho`, and `sigma`. This is a
-/// self-dual inline-metric representation whose indices print on the top row.
+/// Integer slots cycle through `mu`, `nu`, `rho`, `sigma`, `lambda`, `tau`,
+/// `kappa`, and `omega`. This is a self-dual inline-metric representation whose
+/// indices print on the top row.
 ///
 /// -> dictionary
 #let mink(dimension) = (_default-engine().mink)(dimension)
 
 /// Construct a Euclidean representation.
 ///
-/// Integer slots cycle through `i`, `j`, `k`, and `l`. This representation is
-/// self-dual and prints its indices on the top row.
+/// Integer slots cycle through `i`, `j`, `k`, `l`, `m`, `n`, `r`, and `s`. This
+/// representation is self-dual and prints its indices on the top row.
 ///
 /// -> dictionary
 #let euc(dimension) = (_default-engine().euc)(dimension)
 
 /// Construct a Lorentz representation.
 ///
-/// Integer slots cycle through `mu`, `nu`, `rho`, and `sigma`. Base indices
-/// print on the top row and dual indices on the bottom row.
+/// Integer slots cycle through `mu`, `nu`, `rho`, `sigma`, `lambda`, `tau`,
+/// `kappa`, and `omega`. Base indices print on the top row and dual indices on
+/// the bottom row.
 ///
 /// -> dictionary
 #let lor(dimension) = (_default-engine().lor)(dimension)
 
 /// Construct a bispinor representation.
 ///
-/// Integer slots cycle through `a`, `b`, `c`, and `d`. The representation is
-/// self-dual and conventionally prints all of its indices on the bottom row.
+/// Integer slots cycle through `a`, `b`, `c`, `d`, `e`, and `f`. The
+/// representation is self-dual and conventionally prints all of its indices on
+/// the bottom row.
 ///
 /// -> dictionary
 #let bis(dimension) = (_default-engine().bis)(dimension)
@@ -1211,24 +1214,24 @@
 
 /// Construct a color-fundamental representation.
 ///
-/// Integer slots cycle through `i`, `j`, `k`, and `l`. Base indices print on
-/// the top row and dual indices on the bottom row.
+/// Integer slots cycle through `i`, `j`, `k`, `l`, `m`, `n`, `r`, and `s`. Base
+/// indices print on the top row and dual indices on the bottom row.
 ///
 /// -> dictionary
 #let cof(dimension) = (_default-engine().cof)(dimension)
 
 /// Construct a color-adjoint representation.
 ///
-/// Integer slots cycle through `a`, `b`, `c`, and `d`. This representation is
-/// self-dual and prints its indices on the top row.
+/// Integer slots cycle through `a`, `b`, `c`, `d`, `e`, and `f`. This
+/// representation is self-dual and prints its indices on the top row.
 ///
 /// -> dictionary
 #let coad(dimension) = (_default-engine().coad)(dimension)
 
 /// Construct a color-sextet representation.
 ///
-/// Integer slots cycle through `I`, `J`, `K`, and `L`. Base indices print on
-/// the top row and dual indices on the bottom row.
+/// Integer slots cycle through `I`, `J`, `K`, `L`, `M`, `N`, `R`, and `S`. Base
+/// indices print on the top row and dual indices on the bottom row.
 ///
 /// -> dictionary
 #let cos(dimension) = (_default-engine().cos)(dimension)
