@@ -888,6 +888,9 @@ pub struct Model {
     vertex_rules: Vec<VertexRule>,
     functions: Vec<ModelFunction>,
     form_factors: Vec<ModelFormFactor>,
+    /// Parameters that are zero by their definition. A card with another value would contradict it,
+    /// and a mass or chemical potential among them is `ZERO` in the lines already.
+    zero_parameters: BTreeSet<String>,
     indexes: ModelIndexes,
     parameter_symbols: OnceLock<Vec<Symbol>>,
     coupling_symbols: OnceLock<Vec<Symbol>>,
@@ -1310,6 +1313,7 @@ impl Model {
             vertex_rules,
             functions,
             form_factors,
+            zero_parameters,
             indexes,
             parameter_symbols: OnceLock::new(),
             coupling_symbols: OnceLock::new(),
@@ -2369,7 +2373,7 @@ impl Model {
                         self.indexes.parameters.get(name).copied().ok_or_else(|| {
                             ModelError::UnknownCardParameter { name: name.clone() }
                         })?;
-                    if self.parameters[index.index()].is_zero() {
+                    if self.zero_parameters.contains(name) {
                         if value.re != 0.0 || value.im != 0.0 {
                             return Err(ModelError::ExactZeroCardParameter { name: name.clone() });
                         }
@@ -3891,6 +3895,144 @@ mod tests {
             massless.parameter("ZERO").unwrap().value,
             Some(ComplexValue::new(0.0, 0.0))
         );
+    }
+
+    /// The definition of `model_json` with its exact zero called `zero` and a pair `c`, `c~` whose
+    /// `roles` are the internal parameter `alias`.
+    fn definition_with_alias(zero: &str, roles: &[&str], expression: &str) -> Value {
+        let source = model_json("GC1").replace("\"ZERO\"", &format!("\"{zero}\""));
+        let mut definition: Value = serde_json::from_str(&source).unwrap();
+        definition["parameters"][0]["expression"] = json!("0");
+        let mut alias = definition["parameters"][2].clone();
+        alias["name"] = json!("alias");
+        alias["value"] = Value::Null;
+        alias["expression"] = json!(expression);
+        definition["parameters"].as_array_mut().unwrap().push(alias);
+        for (pdg_code, name, antiname) in [(2, "c", "c~"), (-2, "c~", "c")] {
+            let mut particle = definition["particles"][0].clone();
+            particle["pdg_code"] = json!(pdg_code);
+            particle["name"] = json!(name);
+            particle["antiname"] = json!(antiname);
+            particle["color"] = json!(8);
+            particle["goldstoneboson"] = json!(false);
+            particle["propagator"] = Value::Null;
+            for role in roles {
+                particle[role] = json!("alias");
+            }
+            let particles = definition["particles"].as_array_mut().unwrap();
+            particles.push(particle);
+        }
+        definition
+    }
+
+    fn card_with(name: &str, value: f64) -> ParameterCard {
+        ParameterCard::from_iter([(name.to_owned(), ComplexValue::new(value, 0.0))])
+    }
+
+    /// The model, and the one that each way of building it again gives.
+    fn rebuilt(model: Model) -> [(&'static str, Model); 7] {
+        let json = model.to_json().unwrap();
+        let bytes = bincode::encode_to_vec(&model, bincode::config::standard()).unwrap();
+        let (decoded, _) = bincode::decode_from_slice(&bytes, bincode::config::standard()).unwrap();
+        let mut simplified = model.clone();
+        simplified.simplify_zero_values().unwrap();
+        let mass = model.parameter_id("mass").unwrap();
+        [
+            ("from JSON", Model::from_json(&json).unwrap()),
+            ("from bytes", decoded),
+            ("restricted", model.with_restriction(None).unwrap()),
+            ("simplified", simplified),
+            ("massless", model.with_zero_parameters([mass]).unwrap()),
+            ("sector", model.qcd_sector([]).unwrap()),
+            ("as built", model),
+        ]
+    }
+
+    fn assert_card_rejected(mut model: Model, name: &str, case: &str) {
+        assert!(model.particle("c").is_ok(), "{case}");
+        let before = model.to_json().unwrap();
+        let card = card_with(name, 1.0);
+        let bound = model.scalar_bindings(Some(&card), &BTreeMap::new());
+        let applied = model.apply_parameter_card(&card);
+        for result in [bound.map(drop), applied] {
+            let Err(ModelError::ExactZeroCardParameter { name: rejected }) = result else {
+                panic!("{case}: {result:?}");
+            };
+            assert_eq!(rejected, name, "{case}");
+        }
+        assert_eq!(model.to_json().unwrap(), before, "{case}");
+        model.apply_parameter_card(&card_with(name, 0.0)).unwrap();
+    }
+
+    #[test]
+    fn parameter_cards_reject_nonzero_values_for_zeros_by_definition() {
+        // Without a role, nothing in the model uses `alias`.
+        let roles: [&[&str]; 6] = [
+            &["mass"],
+            &["chemical_potential"],
+            &["width"],
+            &["mass", "width"],
+            &["chemical_potential", "width"],
+            &[],
+        ];
+        let zeros = [
+            ("ZERO", "0"),
+            ("ZERO", "ZERO"),
+            ("ZERO", "2*ZERO"),
+            ("NIL", "0"),
+            ("NIL", "NIL"),
+            ("NIL", "2*NIL"),
+        ];
+        for (zero, expression) in zeros {
+            for roles in roles {
+                let case = format!("{roles:?} {expression} beside {zero}");
+                let definition = definition_with_alias(zero, roles, expression);
+                let model = Model::from_json(&definition.to_string()).unwrap();
+                for name in ["c", "c~"] {
+                    let particle = model.particle(name).unwrap();
+                    for (role, id) in [
+                        ("mass", Some(particle.mass)),
+                        ("chemical_potential", particle.chemical_potential),
+                    ] {
+                        let folded =
+                            id.is_some_and(|id| model.parameter_by_id(id).unwrap().is_zero());
+                        assert_eq!(folded, roles.contains(&role), "{case}: {role} of {name}");
+                    }
+                }
+                // With `ZERO`, the expression stays as it is, and so the identity of the model.
+                let kept = if zero == "ZERO" { expression } else { "0" };
+                let kept = parse_expression(EntityKind::Parameter, "alias", "expression", kept);
+                let alias = model.parameter("alias").unwrap();
+                assert_eq!(alias.expression, Some(kept.unwrap()), "{case}");
+                for (how, model) in rebuilt(model) {
+                    assert_card_rejected(model, "alias", &format!("{case}, {how}"));
+                }
+            }
+        }
+
+        // The mass is zero because the width is.
+        let mut definition = definition_with_alias("ZERO", &["width"], "2*ZERO");
+        let mut mass = definition["parameters"][3].clone();
+        mass["name"] = json!("twice_alias");
+        mass["expression"] = json!("2*alias");
+        definition["parameters"].as_array_mut().unwrap().push(mass);
+        for particle in [1, 2] {
+            definition["particles"][particle]["mass"] = json!("twice_alias");
+        }
+        for name in ["alias", "twice_alias"] {
+            for (how, model) in rebuilt(Model::from_json(&definition.to_string()).unwrap()) {
+                assert_card_rejected(model, name, &format!("a mass through a width, {how}"));
+            }
+        }
+
+        // A mass with a value takes the value of a card.
+        let definition = definition_with_alias("ZERO", &["mass"], "2*mass");
+        let mut model = Model::from_json(&definition.to_string()).unwrap();
+        model
+            .apply_parameter_card(&card_with("alias", 1.0))
+            .unwrap();
+        let value = model.parameter("alias").unwrap().value;
+        assert_eq!(value, Some(ComplexValue::new(1.0, 0.0)));
     }
 
     #[test]

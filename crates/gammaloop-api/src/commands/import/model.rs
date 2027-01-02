@@ -895,6 +895,60 @@ mod tests {
         Ok(())
     }
 
+    /// A graph file records the fingerprint of its model, which covers the expressions of the
+    /// parameters. If reading `sm-default` gives another one, every graph exported from it before
+    /// is refused, so the cure is not a new fingerprint in this file.
+    #[test]
+    fn sm_default_has_the_fingerprint_of_its_exported_graphs() -> Result<()> {
+        test_initialise()?;
+        let mut state = State::new_test();
+        ImportModel {
+            path: "sm-default".into(),
+            simplify_model: true,
+        }
+        .run(&mut state)?;
+        let fingerprint = state.model.structure_fingerprint().to_string();
+        let graph = test_workspace_root().join("tests/resources/graphs/addbar.dot");
+        let recorded = format!("model_fingerprint = \"{fingerprint}\"");
+        assert!(fs::read_to_string(graph)?.contains(&recorded), "{recorded}");
+        Ok(())
+    }
+
+    /// The import builds the model again when the particle has `ZERO` as its mass already.
+    #[test]
+    fn imported_models_reject_card_values_for_zeros_by_definition() -> Result<()> {
+        test_initialise()?;
+        let assets = test_workspace_root().join("assets/models/json/scalars");
+        let root = tempdir()?;
+        let path = root.path().join("scalars_2p_3p.json");
+        // `width_scalar_1` is `ZERO` in this model. Here it is the mass of the particle as well.
+        let model = fs::read_to_string(assets.join("scalars_2p_3p.json"))?;
+        let [mass, width] = ["mass", "width"].map(|name| format!(r#""mass": "{name}_scalar_1""#));
+        assert_eq!(model.matches(&mass).count(), 1);
+        fs::write(&path, model.replace(&mass, &width))?;
+        let card = fs::read_to_string(assets.join("restrict_default.json"))?;
+        let mut card: serde_json::Value = serde_json::from_str(&card)?;
+        for simplify_model in [false, true] {
+            let mut import = |value: f64| {
+                card["width_scalar_1"] = serde_json::json!([value, 0.0]);
+                fs::write(root.path().join("restrict_default.json"), card.to_string())?;
+                let path = path.clone();
+                ImportModel {
+                    path,
+                    simplify_model,
+                }
+                .run(&mut State::new_test())
+            };
+            import(0.0)?;
+            let error = import(0.1).expect_err("the width is zero").to_string();
+            assert!(
+                error.contains("exact-zero parameter 'width_scalar_1'"),
+                "{error}"
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn rejected_model_import_preserves_committed_parameter_displays() -> Result<()> {
         test_initialise()?;
