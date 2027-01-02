@@ -153,7 +153,11 @@ anchor = "fn load_selected_at_revision("
 # retires the `idenso::cooked_dimension_v1_*` encodings and persists native composite and slice
 # slot dimensions; version 33 keeps version 32's `integrand/format.toml` LU threshold helper
 # layout tag, and architecture-current documents rejecting states through version 32.
-digest = "c3b004597991c70d7e02fe82077579fc4e8db2c6"
+# Reviewed 2026-12-31 (pending owner confirmation): bumped state manifest version to 34 because
+# amplitude threshold overlap groups no longer persist evaluators of their multichannel weights;
+# version 34 keeps version 32's `integrand/format.toml` LU threshold helper layout tag, and
+# architecture-current documents rejecting states through version 33. Load order is unchanged.
+digest = "366caaf912597a436051cfb369db4e6adf76fd0f"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
