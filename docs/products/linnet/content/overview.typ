@@ -70,7 +70,7 @@ The Rust package can be added directly from crates.io:
 // docs-example: syntax
 ```toml
 [dependencies]
-linnet = "0.17"
+linnet = "0.18"
 ```
 
 Programmatic construction uses `HedgeGraphBuilder`. DOT support provides a convenient

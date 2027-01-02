@@ -52,7 +52,7 @@ library determine the inferred network.
 // docs-example: syntax
 ```toml
 [dependencies]
-spenso = "0.6"
+spenso = "0.7"
 ```
 
 Enable `symbolica` only when Symbolica-backed parsing or symbolic operations are needed. It

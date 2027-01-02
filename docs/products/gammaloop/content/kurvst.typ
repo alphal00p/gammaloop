@@ -4,9 +4,9 @@
 #let kurvst = [
 = Kurvst curve and path API
 
-Kurvst is GammaLoop's Typst-facing WebAssembly layer for Bezier and Hobby paths,
-arc-length trimming, sampled path patterns, parallel curves, and CeTZ conversion.
-This page embeds the complete maintained Kurvst manual used by the drawing pipeline.
+Kurvst wraps Rust's #link("https://github.com/linebender/kurbo")[Kurbo] 2D curve
+geometry library in WebAssembly for Typst and CeTZ. The full Kurvst manual below
+covers the path operations and patterns used in GammaLoop diagrams.
 
 #boundary("Geometry rather than topology", [
   Kurvst transforms curve geometry. Linnet and Linnest own graph topology and layout;

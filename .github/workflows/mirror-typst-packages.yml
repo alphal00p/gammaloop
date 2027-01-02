@@ -1,64 +1,230 @@
 name: Mirror Typst packages
 
+# The stage job, which holds no mirror credentials, checks the inputs and stages
+# the standalone Kurvst and Linnest packages. On a branch other than main the run
+# ends there, as a preview whose artifact holds the snapshots. On main, the
+# mirror job then pushes the snapshots to the mirrors, unless main has newer
+# ones, or only tags them for a release. It checks the downloaded snapshots
+# against the digest that the stage job reported before it checks out a mirror,
+# and runs no code of the packages.
+
 on:
   push:
     branches:
       - main
+    # MIRRORED_PATHS below lists the same paths.
     paths:
+      - '.github/scripts/typst_packages.py'
       - '.github/workflows/mirror-typst-packages.yml'
       - 'crates/kurvst/typst/**'
       - 'crates/linnest/typst/**'
   workflow_dispatch:
+    inputs:
+      tag_packages:
+        description: >-
+          Released packages to tag vVERSION in their mirrors, separated by spaces;
+          dispatch on main with source_commit and release_tag. Leave blank to mirror
+          main, or to preview the snapshots of another branch.
+        required: false
+        default: ''
+        type: string
+      source_commit:
+        description: >-
+          Full ID of the release commit on main whose snapshots tag_packages tags.
+          Leave blank to use the commit that the workflow runs on.
+        required: false
+        default: ''
+        type: string
+      release_tag:
+        description: Release tag that must point to source_commit, such as v0.3.5
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: mirror-typst-packages-${{ github.ref }}
+  # Each commit has its own group so a rerun of an older commit cannot displace
+  # a pending run for a newer commit on main.
+  group: mirror-typst-packages-${{ github.ref }}-${{ inputs.source_commit || github.sha }}
   cancel-in-progress: false
 
 jobs:
-  mirror:
+  stage:
+    name: Stage standalone packages
     if: github.repository == 'alphal00p/gammaloop'
-    name: Mirror standalone packages
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      source_commit: ${{ steps.source.outputs.commit }}
+      tag_packages: ${{ steps.source.outputs.tag_packages }}
+      snapshots_sha256: ${{ steps.snapshots.outputs.sha256 }}
     steps:
-      - name: Check out GammaLoop
-        uses: actions/checkout@v7
+      - name: Check out the workflow's scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.ref_name }}
+          # The triggering commit, which a branch named like a tag cannot shadow.
+          ref: ${{ github.sha }}
+          path: tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Check out GammaLoop
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
           path: source
+          # A release snapshot is checked against the history of main.
+          fetch-depth: ${{ inputs.source_commit != '' && '0' || '1' }}
           persist-credentials: false
 
       - id: source
-        name: Record source revision
-        run: echo "sha=$(git -C source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - id: target
-        name: Select mirror branch
+        name: Select the source commit
         shell: bash
         env:
-          SOURCE_BRANCH: ${{ github.ref_name }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          TAG_PACKAGES: ${{ inputs.tag_packages }}
         run: |
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
-            branch=main
-          else
-            branch="mirror-test/$SOURCE_BRANCH"
+          set -euo pipefail
+          if [ -z "$TAG_PACKAGES" ]; then
+            if [ -n "$SOURCE_COMMIT" ] || [ -n "$RELEASE_TAG" ]; then
+              # The mirror branches follow the head of main.
+              echo '::error::source_commit and release_tag select a release snapshot; pass tag_packages'
+              exit 1
+            fi
+            echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          # A release names all its packages, including those without a mirror.
+          if [[ "$TAG_PACKAGES" == *$'\n'* || "$TAG_PACKAGES" == *$'\r'* ]]; then
+            echo '::error::tag_packages must be a single line of space-separated package names'
+            exit 1
+          fi
+          output="$(python3 tools/.github/scripts/typst_packages.py list)"
+          mapfile -t known <<< "$output"
+          read -r -a packages <<< "$TAG_PACKAGES"
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo '::error::tag_packages names no package'
+            exit 1
+          fi
+          for package in "${packages[@]}"; do
+            if [[ " ${known[*]} " != *" $package "* ]]; then
+              echo "::error::tag_packages names the unknown package $package; choose from ${known[*]}"
+              exit 1
+            fi
+          done
+          if [ "$GITHUB_REF" != refs/heads/main ] || [ -z "$SOURCE_COMMIT" ] || [ -z "$RELEASE_TAG" ]; then
+            echo '::error::tag_packages tags a release; dispatch the workflow on main with its source_commit and release_tag'
+            exit 1
+          fi
+          if [[ ! "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::source_commit must be a full commit ID, found $SOURCE_COMMIT"
+            exit 1
+          fi
+          # Only reviewed commits reach the mirrors.
+          git -C source fetch --quiet --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          if ! git -C source merge-base --is-ancestor "$SOURCE_COMMIT" refs/remotes/origin/main; then
+            echo "::error::$SOURCE_COMMIT is not on main"
+            exit 1
+          fi
+          if [[ "$RELEASE_TAG" == -* ]] || ! git check-ref-format "refs/tags/$RELEASE_TAG"; then
+            echo "::error::$RELEASE_TAG is not a tag name"
+            exit 1
+          fi
+          git -C source fetch --quiet --no-tags origin "+refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          tagged="$(git -C source rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}" || true)"
+          if [ "$tagged" != "$SOURCE_COMMIT" ]; then
+            echo "::error::$RELEASE_TAG points to $tagged, not $SOURCE_COMMIT"
+            exit 1
+          fi
+          git -C source -c advice.detachedHead=false checkout --quiet "$SOURCE_COMMIT"
+          {
+            echo "commit=$SOURCE_COMMIT"
+            echo "tag_packages=${packages[*]}"
+          } >> "$GITHUB_OUTPUT"
 
+      - id: snapshots
+        name: Stage package snapshots
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir snapshots
+          for package in kurvst linnest; do
+            rsync \
+              --archive \
+              --exclude='.git/' \
+              "source/crates/$package/typst/" \
+              "snapshots/$package/"
+            # The monorepo uses sibling source imports; a standalone package
+            # imports the matching mirrored package from @local instead.
+            python3 tools/.github/scripts/typst_packages.py rewrite-imports \
+              --root source \
+              --package "$package" \
+              --namespace local \
+              --directory "snapshots/$package"
+          done
+          # An artifact drops file modes, which the archive keeps, so that its
+          # digest covers them as well as the names and contents of all files.
+          archive="$RUNNER_TEMP/snapshots.tar"
+          tar --create --file "$archive" \
+            --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+            --directory snapshots kurvst linnest
+          tar --list --verbose --file "$archive"
+          digest="$(sha256sum "$archive")"
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the staged snapshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: typst-mirror-snapshots
+          path: ${{ runner.temp }}/snapshots.tar
+          if-no-files-found: error
+
+  mirror:
+    name: Mirror standalone packages
+    needs: stage
+    if: github.repository == 'alphal00p/gammaloop' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # The environment, restricted to main, guards the token that pushes to the
+    # mirrors.
+    environment: typst-mirror
+    steps:
       - name: Require mirror credentials
+        shell: bash
         env:
           TOKEN: ${{ secrets.TYPST_MIRROR_TOKEN }}
         run: |
           if [ -z "$TOKEN" ]; then
-            echo '::error::TYPST_MIRROR_TOKEN must have Contents: read and write access to lcnbr/kurvst and lcnbr/linnest'
+            echo '::error::Set the TYPST_MIRROR_TOKEN secret of the typst-mirror environment to a token with Contents: read and write access to lcnbr/kurvst and lcnbr/linnest'
             exit 1
           fi
 
+      - name: Download the staged snapshots
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: typst-mirror-snapshots
+          path: ${{ runner.temp }}/staged
+
+      - name: Verify the snapshots
+        shell: bash
+        env:
+          SNAPSHOTS_SHA256: ${{ needs.stage.outputs.snapshots_sha256 }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/staged/snapshots.tar"
+          digest="$(sha256sum "$archive")"
+          if [ "${digest%% *}" != "$SNAPSHOTS_SHA256" ]; then
+            echo "::error::the downloaded snapshots have the digest ${digest%% *}, not $SNAPSHOTS_SHA256"
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/snapshots"
+          tar --extract --file "$archive" --directory "$RUNNER_TEMP/snapshots"
+
       - name: Check out Kurvst mirror
-        uses: actions/checkout@v7
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: lcnbr/kurvst
           ref: main
@@ -66,63 +232,59 @@ jobs:
           token: ${{ secrets.TYPST_MIRROR_TOKEN }}
 
       - name: Check out Linnest mirror
-        uses: actions/checkout@v7
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: lcnbr/linnest
           ref: main
           path: mirrors/linnest
           token: ${{ secrets.TYPST_MIRROR_TOKEN }}
 
-      - name: Check out mirror test branches
-        if: steps.target.outputs.branch != 'main'
+      - name: Update the mirror checkouts
         shell: bash
-        env:
-          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
         run: |
           set -euo pipefail
           for package in kurvst linnest; do
             mirror="mirrors/$package"
-            if git -C "$mirror" ls-remote --exit-code --heads origin "$TARGET_BRANCH" >/dev/null; then
-              git -C "$mirror" fetch origin "$TARGET_BRANCH"
-              git -C "$mirror" switch --force-create "$TARGET_BRANCH" FETCH_HEAD
-            else
-              git -C "$mirror" switch --create "$TARGET_BRANCH"
-            fi
-          done
-
-      - name: Stage package snapshots
-        shell: bash
-        run: |
-          set -euo pipefail
-          for package in kurvst linnest; do
             rsync \
               --archive \
               --checksum \
               --delete \
               --exclude='.git/' \
-              "source/crates/$package/typst/" \
-              "mirrors/$package/"
+              "$RUNNER_TEMP/snapshots/$package/" \
+              "$mirror/"
+            git -C "$mirror" config user.name 'github-actions[bot]'
+            git -C "$mirror" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           done
 
-          # The monorepo uses a sibling source import; the standalone package
-          # resolves the matching mirrored Kurvst package instead.
-          kurvst_version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' source/crates/kurvst/typst/typst.toml)
-          test -n "$kurvst_version"
-          sed -i \
-            "s|\"../../../kurvst/typst/src/lib.typ\"|\"@local/kurvst:$kurvst_version\"|" \
-            mirrors/linnest/src/curve.typ
-          grep -Fqx \
-            "#import \"@local/kurvst:$kurvst_version\": *" \
-            mirrors/linnest/src/curve.typ
-
       - name: Push mirror snapshots
+        if: inputs.tag_packages == ''
         shell: bash
         env:
           SOURCE_REPOSITORY: ${{ github.repository }}
-          SOURCE_SHA: ${{ steps.source.outputs.sha }}
-          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
+          SOURCE_SHA: ${{ needs.stage.outputs.source_commit }}
+          MIRRORED_PATHS: |
+            .github/scripts/typst_packages.py
+            .github/workflows/mirror-typst-packages.yml
+            crates/kurvst/typst/**
+            crates/linnest/typst/**
         run: |
           set -euo pipefail
+          # A rerun keeps its original commit, whose snapshots may be older than
+          # the published ones. Commits on main that leave these paths alone start
+          # no run of their own, so compare the paths rather than the commit IDs.
+          # This job checks, since a rerun of it alone reuses the stage job.
+          history="$RUNNER_TEMP/gammaloop.git"
+          git init --quiet --bare "$history"
+          git -C "$history" remote add origin "$GITHUB_SERVER_URL/$SOURCE_REPOSITORY"
+          git -C "$history" fetch --quiet --no-tags --depth=1 --filter=blob:none \
+            origin "$SOURCE_SHA" '+refs/heads/main:refs/remotes/origin/main'
+          mapfile -t paths <<< "${MIRRORED_PATHS%$'\n'}"
+          changed="$(git -C "$history" diff --name-only --no-renames \
+            "$SOURCE_SHA" refs/remotes/origin/main -- "${paths[@]}")"
+          if [ -n "$changed" ]; then
+            echo "::notice::main has newer Typst packages than $SOURCE_SHA; leaving the mirrors to the run of the newer commit"
+            exit 0
+          fi
           for package in kurvst linnest; do
             mirror="mirrors/$package"
             git -C "$mirror" add --all
@@ -131,10 +293,45 @@ jobs:
               continue
             fi
 
-            git -C "$mirror" config user.name 'github-actions[bot]'
-            git -C "$mirror" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git -C "$mirror" commit \
               -m "mirror from $SOURCE_REPOSITORY@${SOURCE_SHA:0:12}" \
               -m "Source: https://github.com/$SOURCE_REPOSITORY/commit/$SOURCE_SHA"
-            git -C "$mirror" push origin "HEAD:$TARGET_BRANCH"
+            git -C "$mirror" push origin HEAD:refs/heads/main
+          done
+
+      - name: Tag released snapshots
+        # A release snapshot is only tagged; the mirror branches keep following main.
+        if: inputs.tag_packages != ''
+        shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ needs.stage.outputs.source_commit }}
+          TAG_PACKAGES: ${{ needs.stage.outputs.tag_packages }}
+        run: |
+          set -euo pipefail
+          for package in kurvst linnest; do
+            if [[ " $TAG_PACKAGES " != *" $package "* ]]; then
+              continue
+            fi
+            mirror="mirrors/$package"
+            version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["version"])' "$mirror/typst.toml")"
+            tag="v$version"
+            # The release snapshot builds on the mirror branch without moving it.
+            git -C "$mirror" add --all
+            if ! git -C "$mirror" diff --cached --quiet; then
+              git -C "$mirror" commit \
+                -m "$package $version from $SOURCE_REPOSITORY@${SOURCE_SHA:0:12}" \
+                -m "Source: https://github.com/$SOURCE_REPOSITORY/commit/$SOURCE_SHA"
+            fi
+            if git -C "$mirror" ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+              git -C "$mirror" fetch --force origin "refs/tags/$tag:refs/tags/$tag"
+              if [ "$(git -C "$mirror" rev-parse "$tag^{tree}")" != "$(git -C "$mirror" rev-parse 'HEAD^{tree}')" ]; then
+                echo "::error::$package mirror tag $tag holds other contents; advance the $package version"
+                exit 1
+              fi
+              echo "$package mirror already tags $tag"
+              continue
+            fi
+            git -C "$mirror" tag -a "$tag" -m "$package $version"
+            git -C "$mirror" push origin "refs/tags/$tag"
           done

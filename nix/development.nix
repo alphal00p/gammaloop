@@ -128,22 +128,9 @@
     pkgs.stdenv.cc.cc.lib
     pkgs.gcc.cc.lib
   ];
-  # This independent workspace has its own lockfile. Keep the same exact-rev
-  # archive substitution used by the main workspace's vendor expression.
+  # This independent workspace has its own lockfile.
   hostVendor = craneLib.vendorCargoDeps {
     cargoLock = workspaceRoot + "/${hostRoot}/Cargo.lock";
-    overrideVendorGitCheckout = packages: drv:
-      if lib.any (dependency: dependency.name == "symbolica-typst-plugin") packages
-      then
-        drv.overrideAttrs (_: {
-          src = builtins.fetchTree {
-            type = "github";
-            owner = "symbolica-dev";
-            repo = "symbolica-typst-plugin";
-            rev = lib.last (lib.splitString "#" (builtins.head packages).source);
-          };
-        })
-      else drv;
   };
   commonArgs =
     workspace.commonArgs
@@ -271,7 +258,11 @@
       (workspaceRoot + "/docs/api/python/spynso3.pyi")
       (workspaceRoot + "/crates/linnet-py/python")
     ]
-    ++ lib.optional (!isHost) (workspaceRoot + "/README.md")
+    # Maturin reads the readme and license files named in the project metadata.
+    ++ lib.optionals (!isHost) [
+      (workspaceRoot + "/README.md")
+      (workspaceRoot + "/LICENSE")
+    ]
   );
   wheelArgs =
     commonArgs

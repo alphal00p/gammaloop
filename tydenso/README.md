@@ -16,14 +16,14 @@ just tydenso::manual
 
 The interop tests require `TYMBOLICA_CHECKOUT` to point to
 [`symbolica-dev/symbolica-typst-plugin`](https://github.com/symbolica-dev/symbolica-typst-plugin) at Git HEAD
-`57b7455b37c30f4f87353c0073e49f5225e937ab`, the exact Symbolica Typst plugin revision pinned
-by the nested Rust workspace. The check uses Nix to rebuild its combined algebra and integration engine
-in a temporary copy. GammaLoop, Tydenso and the Typst plugin resolve Symbolica, Numerica and Graphica
-`3.0.1` from the official community revision selected in the root `Cargo.lock`,
+`442dffba00638a8f777933d3906167fd9af3cc61`, the source of the crates.io release
+`symbolica-typst-plugin` 0.1.0 resolved by the nested Rust workspace. The check uses Nix to rebuild its combined algebra and integration engine
+in a temporary copy. GammaLoop, Tydenso and the Typst plugin resolve Symbolica 3.1.0, Numerica 3.1.0
+and Graphica 3.0.1 from crates.io, as selected in the root `Cargo.lock`,
 so their Atom payload formats agree.
 It preserves the checkout and reuses compiled dependencies in
-`target/tymbolica` at the repository root. The Rust payload dependency comes
-from the same pinned Git revision.
+`target/tymbolica` at the repository root. The Rust payload dependency is the
+crates.io release built from that revision.
 
 See the [Tydenso manual source](typst/manual.typ) for the public Typst interface.
 

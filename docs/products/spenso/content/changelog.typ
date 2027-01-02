@@ -4,8 +4,9 @@
 = Version history
 
 #release-note([
-  This version of Spenso is 0.6.0, but the published changelog currently ends at 0.5.6. Release
-  notes for 0.6.0 are not yet available, so the history below is incomplete for that version.
+  This version of Spenso is 0.7.0, but the published changelog currently ends at 0.5.6. Release
+  notes for 0.6.0 and 0.7.0 are not yet available, so the history below is incomplete for those
+  versions.
   `spenso-macros`, `spenso-hep-lib`, and `spynso3` have independent versions and changelogs.
 ])
 
@@ -29,6 +30,6 @@ feature flags, and Python signatures for every component used by the application
 == Reproducibility record
 
 For reproducible upgrades, record the versions of Spenso and every companion component used by
-the application. Do not assume that changes between 0.5.6 and 0.6.0 are fully represented in
+the application. Do not assume that changes between 0.5.6 and 0.7.0 are fully represented in
 the available notes.
 ]

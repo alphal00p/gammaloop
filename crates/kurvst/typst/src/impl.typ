@@ -57,15 +57,11 @@
 /// A smooth sinusoidal path pattern.
 ///
 /// ```example
-/// #let pattern = kurvst.wave(samples-per-period: 24)
-/// #let points = pattern.points.map(point => (
-///   point.at * 3.1 + point.x * 0.18,
-///   1 + point.y * 0.32,
-/// ))
-/// #native-scene({
-///   native-polyline(((0.0, 1.0), (3.15, 1.0)), stroke: rgb("#bbbbbb") + 0.35pt)
-///   native-polyline(points, stroke: rgb("#1b7f4c") + 0.75pt)
-/// })
+/// #let path = kurvst.pattern(
+///   rail, pattern: kurvst.wave(samples-per-period: 24),
+///   amplitude: 0.32, wavelength: 3,
+/// )
+/// >>>#sketch(path, guide: rail)
 /// ```
 ///
 /// -> dictionary
@@ -79,15 +75,11 @@
 /// A straight-segment triangular path pattern.
 ///
 /// ```example
-/// #let pattern = kurvst.zigzag()
-/// #let points = pattern.points.map(point => (
-///   point.at * 3.1 + point.x * 0.18,
-///   1 + point.y * 0.32,
-/// ))
-/// #native-scene({
-///   native-polyline(((0.0, 1.0), (3.15, 1.0)), stroke: rgb("#bbbbbb") + 0.35pt)
-///   native-polyline(points, stroke: rgb("#1b7f4c") + 0.75pt)
-/// })
+/// #let path = kurvst.pattern(
+///   rail, pattern: kurvst.zigzag(),
+///   amplitude: 0.32, wavelength: 3,
+/// )
+/// >>>#sketch(path, guide: rail)
 /// ```
 ///
 /// -> dictionary
@@ -106,15 +98,11 @@
 /// A smooth coil path pattern.
 ///
 /// ```example
-/// #let pattern = kurvst.coil(samples-per-period: 24, longitudinal-scale: 1.6)
-/// #let points = pattern.points.map(point => (
-///   point.at * 3.1 + point.x * 0.18,
-///   1 + point.y * 0.32,
-/// ))
-/// #native-scene({
-///   native-polyline(((0.0, 1.0), (3.15, 1.0)), stroke: rgb("#bbbbbb") + 0.35pt)
-///   native-polyline(points, stroke: rgb("#1b7f4c") + 0.75pt)
-/// })
+/// #let path = kurvst.pattern(
+///   rail, pattern: kurvst.coil(samples-per-period: 24, longitudinal-scale: 1.6),
+///   amplitude: 0.32, wavelength: 0.6,
+/// )
+/// >>>#sketch(path, guide: rail)
 /// ```
 ///
 /// -> dictionary
@@ -347,18 +335,6 @@
 /// -> dictionary
 #let path(..parts) = from-elements(_append-elements((), parts.pos()))
 
-/// Return a path with additional fragments or elements appended.
-///
-/// If an appended fragment starts with a `move` at the current endpoint (up to
-/// floating-point noise), the `move` is skipped. If it starts elsewhere, the
-/// `move` begins a new subpath.
-///
-/// -> dictionary
-#let append(path, ..parts) = from-elements(_append-elements(
-  _elements(path),
-  parts.pos(),
-))
-
 /// Build a straight-line path fragment.
 ///
 /// -> dictionary
@@ -485,6 +461,18 @@
 /// `move`, `line`, `quad`, `cubic`, and `close`.
 /// -> array
 #let elements(path) = _elements(path)
+
+/// Return a path with additional fragments or elements appended.
+///
+/// If an appended fragment starts with a `move` at the current endpoint (up to
+/// floating-point noise), the `move` is skipped. If it starts elsewhere, the
+/// `move` begins a new subpath.
+///
+/// -> dictionary
+#let append(path, ..parts) = from-elements(_append-elements(
+  _elements(path),
+  parts.pos(),
+))
 
 /// Return the points visited by a Kurvst path's command stream.
 ///
@@ -745,10 +733,7 @@
 /// ```example
 /// #let base = kurvst.from-cubic(demo-segment)
 /// #let trimmed = kurvst.trim(base, start-outset: 0.35, end-outset: 0.3)
-/// #native-scene({
-///   native-cubics(kurvst.segments(base), stroke: rgb("#c8c8c8") + 0.45pt)
-///   native-cubics(kurvst.segments(trimmed), stroke: rgb("#d72638") + 1pt)
-/// })
+/// >>>#sketch(trimmed, guide: base)
 /// ```
 ///
 /// -> dictionary
@@ -767,11 +752,8 @@
 /// @segments returns the two cubic halves meeting at `through`.
 ///
 /// ```example
-/// #let path = kurvst.hobby-through(demo-start, demo-through, demo-end, omega: 1.2)
-/// #native-scene({
-///   native-cubics(kurvst.segments(path), stroke: rgb("#1b7f4c") + 0.8pt)
-///   native-dot(demo-through, fill: black)
-/// })
+/// #let path = kurvst.hobby-through((0, 1.2), (1.5, 0.2), (3, 1.2), omega: 1.2)
+/// >>>#sketch(path, dots: ((1.5, 0.2),))
 /// ```
 ///
 /// -> dictionary
@@ -800,10 +782,7 @@
 ///   (2.8, 0.4),
 /// ))
 /// #let shifted = kurvst.parallel(spline, distance: 0.14)
-/// #native-scene({
-///   native-cubics(kurvst.segments(spline), stroke: rgb("#c8c8c8") + 0.45pt)
-///   native-cubics(kurvst.segments(shifted), stroke: rgb("#1b7f4c") + 0.8pt)
-/// })
+/// >>>#sketch(shifted, guide: spline)
 /// ```
 ///
 /// -> dictionary
@@ -875,10 +854,7 @@
 ///   amplitude: 0.12,
 ///   wavelength: 0.55,
 /// )
-/// #native-scene({
-///   native-cubics(kurvst.segments(spline), stroke: rgb("#c8c8c8") + 0.45pt)
-///   native-cubics(kurvst.segments(path), stroke: rgb("#1b7f4c") + 0.8pt)
-/// })
+/// >>>#sketch(path, guide: spline)
 /// ```
 ///
 /// -> dictionary
@@ -900,10 +876,7 @@
 ///   (2.8, 0.4),
 /// ))
 /// #let parallel = kurvst.parallel(spline, distance: 0.14)
-/// #native-scene({
-///   native-cubics(kurvst.segments(spline), stroke: rgb("#c8c8c8") + 0.45pt)
-///   native-cubics(kurvst.segments(parallel), stroke: rgb("#1b7f4c") + 0.8pt)
-/// })
+/// >>>#sketch(parallel, guide: spline)
 /// ```
 ///
 /// -> dictionary
@@ -1038,10 +1011,7 @@
 ///   ratio: 0.5,
 ///   resolve-length: "min",
 /// )
-/// #native-scene({
-///   native-cubics(kurvst.segments(base), stroke: rgb("#c8c8c8") + 0.45pt)
-///   native-cubics(kurvst.segments(layer), stroke: rgb("#1b7f4c") + 0.8pt)
-/// })
+/// >>>#sketch(layer, guide: base)
 /// ```
 ///
 /// -> dictionary
@@ -1294,15 +1264,11 @@
 ///
 /// ```example
 /// #let split = kurvst.split-through(
-///   (demo-start, demo-through, demo-end),
+///   ((0, 1.2), (1.5, 0.2), (3, 1.2)),
 ///   start-outset: 0.2,
 ///   end-outset: 0.2,
 /// )
-/// #native-scene({
-///   native-cubics(kurvst.segments(split.parts.at(0)), stroke: rgb("#d72638") + 0.9pt)
-///   native-cubics(kurvst.segments(split.parts.at(1)), stroke: rgb("#355c9a") + 0.9pt)
-///   native-dot(demo-through, fill: black)
-/// })
+/// >>>#sketch(split.parts.at(0), split.parts.at(1), dots: ((1.5, 0.2),))
 /// ```
 ///
 /// -> dictionary

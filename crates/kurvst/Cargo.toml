@@ -5,7 +5,13 @@ edition.workspace = true
 description = "Kurbo-backed Bezier and path pattern helpers for Typst"
 repository = "https://github.com/alphal00p/gammaloop"
 license = "MIT"
-publish = false
+# The Rust crate does not read its Typst package's manual, examples, benchmarks or tests.
+exclude = [
+  "typst/benches",
+  "typst/docs",
+  "typst/examples",
+  "typst/tests",
+]
 
 [lib]
 name = "kurvst"

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Process-local display notation for Symbolica symbols."
 license = "MIT"
+repository.workspace = true
 
 [dependencies]
 roxmltree = "0.21.1"

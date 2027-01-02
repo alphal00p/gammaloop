@@ -2695,7 +2695,7 @@ fn thumbnail_svg(scene: &Scene) -> Option<String> {
 /// The shared script looks drawings and stylesheets up in `document`, which does not
 /// reach into the shadow roots that notebooks mount widgets in.
 fn stage_controls() -> String {
-    include_str!("../../linnest/src/svg/interactive.js")
+    linnest::svg::INTERACTIVE_SCRIPT
         .replacen(
             "document.querySelectorAll('svg[data-linnet-interactive]')",
             "linnetStage.querySelectorAll('svg[data-linnet-interactive]')",

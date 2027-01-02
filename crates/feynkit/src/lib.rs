@@ -3,7 +3,8 @@
 //! This crate contains no implementation logic. It provides a stable, feature-
 //! gated facade over the focused `feynkit-*` crates, including the native
 //! Spenso tensor reducer. Raw UFO loading is not a default feature because it
-//! requires an attached Python interpreter.
+//! requires an attached Python interpreter. Tropical momentum-space sampling
+//! is available as the opt-in `tropical` feature.
 
 #![forbid(unsafe_code)]
 
@@ -28,6 +29,8 @@ pub use feynkit_model as model;
 pub use feynkit_observables as observables;
 #[cfg(feature = "tensor")]
 pub use feynkit_tensor as tensor;
+#[cfg(feature = "tropical")]
+pub use feynkit_tropical as tropical;
 #[cfg(feature = "ufo")]
 pub use feynkit_ufo as ufo;
 

@@ -10,6 +10,8 @@ repository = "https://github.com/alphal00p/gammaloop"
 keywords = ["bezier", "curve", "path", "cetz", "wasm"]
 categories = ["visualization", "utility"]
 exclude = [
+  "benches",
   "docs",
   "examples",
+  "tests",
 ]

@@ -227,7 +227,7 @@ the selection/query distinction and join data loss. Its native check and 13
 focused Linnet tests are distinct from validation of the weighted-cut API.
 
 Coverage is defined in the native weighted-cut tests and
-`crates/clinnet/tests/resources/weighted-cut-behavior.typ`: winding and
+the weighted-cut regression fixture: winding and
 orientation combinations, sidecar content/callbacks, origins, selection
 ownership, repeated openings, current boundary positions, and invisible
 auxiliary nodes. Check semantic records before comparing rendered pictures,

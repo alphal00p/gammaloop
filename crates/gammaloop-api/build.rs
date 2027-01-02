@@ -1,7 +1,6 @@
 use std::{env, path::PathBuf};
-use walkdir::WalkDir;
 
-#[path = "../linnest/build_assets.rs"]
+// Linked from crates/linnest so the published package carries its own copy.
 mod build_assets;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -17,31 +16,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("cargo:rustc-link-lib=gfortran");
     }
 
-    // models at: $CARGO_MANIFEST_DIR/../../assets/models
+    // `assets/embedded` and `typst-packages/*` link to the shared workspace sources.
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let models_dir = manifest.join("../../assets/models");
 
-    println!("cargo:rerun-if-changed=../linnest/build_assets.rs");
+    println!("cargo:rerun-if-changed=build_assets.rs");
     let mut embedded_assets = std::fs::File::create(
         PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("embedded_assets.rs"),
     )?;
     build_assets::embed_dir(
         &mut embedded_assets,
         "GAMMALOOP_TEMPLATE_ASSETS",
-        &manifest.join("../../assets/embedded/drawing/templates"),
+        &manifest.join("assets/embedded/drawing/templates"),
         |path| path.extension().is_some_and(|extension| extension == "typ"),
     )?;
-    build_assets::embed_typst_packages(&mut embedded_assets, &manifest.join(".."))?;
+    build_assets::embed_typst_packages(&mut embedded_assets, &manifest.join("typst-packages"))?;
 
-    // Re-run if directory metadata changes
-    println!("cargo:rerun-if-changed={}", models_dir.display());
-
-    // Re-run if any file inside changes (recursive)
-    for entry in WalkDir::new(&models_dir).into_iter().filter_map(Result::ok) {
-        if entry.file_type().is_file() {
-            println!("cargo:rerun-if-changed={}", entry.path().display());
-        }
-    }
-
+    // The justfile is embedded with `include_bytes!`, which Cargo already tracks. The built-in
+    // models are embedded, and tracked, by gammalooprs.
     Ok(())
 }

@@ -56,8 +56,10 @@ check-wasm-features:
     fi
 
 # Rebuild the deterministic user manual after the plugin assets have changed.
+# System fonts would change its fallback glyphs, and `check` compares the bytes.
+# Its titles use the Hanken Grotesk files vendored in `docs/assets/fonts`.
 manual: build
-    cd "{{ justfile_directory() }}/tydenso" && typst compile --creation-timestamp 0 --root . typst/manual.typ typst/manual.pdf
+    cd "{{ justfile_directory() }}/tydenso" && typst compile --ignore-system-fonts --font-path ../docs/assets/fonts --creation-timestamp 0 --root . typst/manual.typ typst/manual.pdf
 
 # Compile the full package surface. Interop checks use a sibling Symbolica Typst plugin
 # checkout by default; override TYMBOLICA_CHECKOUT for a differently placed tree.
@@ -66,7 +68,7 @@ check: build check-wasm-features
     set -euo pipefail
     cd "{{ justfile_directory() }}/tydenso"
     tymbolica_checkout="${TYMBOLICA_CHECKOUT:-../../symbolica-typst-plugin}"
-    tymbolica_revision="57b7455b37c30f4f87353c0073e49f5225e937ab"
+    tymbolica_revision="442dffba00638a8f777933d3906167fd9af3cc61"
     symbolica_source="registry+https://github.com/rust-lang/crates.io-index"
     kernel_versions="symbolica:3.1.0 numerica:3.1.0 graphica:3.0.1"
     if [ ! -f "$tymbolica_checkout/typst.toml" ]; then
@@ -83,20 +85,6 @@ check: build check-wasm-features
     mkdir -p "$check_dir/tymbolica" ../target/tymbolica
     git -C "$tymbolica_checkout" archive "$tymbolica_revision" | tar -x -C "$check_dir/tymbolica"
     tymbolica_checkout="$check_dir/tymbolica"
-    # All three libraries share the Atom payload engine. Patch only this
-    # archived copy; the upstream checkout and its Wasm feature boundary stay intact.
-    python3 - "$tymbolica_checkout/Cargo.toml" <<'PYTHON'
-    import sys
-    from pathlib import Path
-
-    manifest = Path(sys.argv[1])
-    text = manifest.read_text()
-    upstream = 'symbolica = { git = "https://github.com/symbolica-dev/symbolica.git", branch = "main" }'
-    if text.count(upstream) != 1:
-        raise SystemExit("pinned Tymbolica source patch differs from the reviewed manifest")
-    # Drop the Git source so the published crates.io kernel release is selected.
-    manifest.write_text(text.replace(upstream + "\n", "", 1))
-    PYTHON
     # Rebuild the pinned combined algebra/integration engine without changing the checkout.
     # Its build script reads Cargo's target and feature settings; generated plugin
     # assets remain outside the Rust source inputs.
@@ -134,24 +122,27 @@ check: build check-wasm-features
     cmp typst/notation.typ ../crates/spynso3/typst/notation.typ
 
     # Nix wrappers may set a read-only package cache; allow both Parsely versions.
+    # Tydenso installs under its own version, which examples/local-package.typ
+    # imports; typst_packages.py sync-versions keeps that import current.
+    tydenso_version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["version"])' typst/typst.toml)"
     package_root="$check_dir/xdg/typst/packages/local"
     mkdir -p \
-      "$package_root/tydenso/0.1.0" \
-      "$package_root/symbolica/0.1.0"
-    cp -R typst/. "$package_root/tydenso/0.1.0/"
-    cp "$tymbolica_checkout/typst.toml" "$package_root/symbolica/0.1.0/typst.toml"
-    cp -R "$tymbolica_checkout/symbolica" "$package_root/symbolica/0.1.0/symbolica"
+      "$package_root/tydenso/$tydenso_version" \
+      "$package_root/symbolica/0.2.0"
+    cp -R typst/. "$package_root/tydenso/$tydenso_version/"
+    cp "$tymbolica_checkout/typst.toml" "$package_root/symbolica/0.2.0/typst.toml"
+    cp -R "$tymbolica_checkout/symbolica" "$package_root/symbolica/0.2.0/symbolica"
 
     for source in typst/examples/*.typ typst/tests/*.typ; do
       case "$source" in
         typst/tests/gamma-storage-order-invalid.typ) continue ;;
       esac
       output="$check_dir/$(basename "${source%.typ}").pdf"
-      XDG_DATA_HOME="$check_dir/xdg" typst compile --package-cache-path "$check_dir/typst-cache" --root . "$source" "$output"
+      XDG_DATA_HOME="$check_dir/xdg" typst compile --font-path ../docs/assets/fonts --package-cache-path "$check_dir/typst-cache" --root . "$source" "$output"
     done
 
     gamma_order_error="$check_dir/gamma-storage-order-invalid.error"
-    if XDG_DATA_HOME="$check_dir/xdg" typst compile --package-cache-path "$check_dir/typst-cache" --root . \
+    if XDG_DATA_HOME="$check_dir/xdg" typst compile --font-path ../docs/assets/fonts --package-cache-path "$check_dir/typst-cache" --root . \
       typst/tests/gamma-storage-order-invalid.typ \
       "$check_dir/gamma-storage-order-invalid.pdf" >"$gamma_order_error" 2>&1; then
       echo "Lorentz-first explicit gamma ports unexpectedly compiled" >&2
@@ -164,7 +155,7 @@ check: build check-wasm-features
 
     # Keep the target-aware phantom helper exercised: HTML must retain
     # semantic MathML and use mphantom, while SVG remains directly renderable.
-    XDG_DATA_HOME="$check_dir/xdg" typst compile --package-cache-path "$check_dir/typst-cache" --features html --format html \
+    XDG_DATA_HOME="$check_dir/xdg" typst compile --font-path ../docs/assets/fonts --package-cache-path "$check_dir/typst-cache" --features html --format html \
       --root . typst/examples/basic.typ "$check_dir/basic.html"
     grep -q '<math' "$check_dir/basic.html"
     phantom_count="$(grep -o '<mphantom' "$check_dir/basic.html" | wc -l)"
@@ -172,10 +163,10 @@ check: build check-wasm-features
       echo "expected 7 semantic mphantom alignment nodes, found $phantom_count" >&2
       exit 1
     fi
-    XDG_DATA_HOME="$check_dir/xdg" typst compile --package-cache-path "$check_dir/typst-cache" --format svg \
+    XDG_DATA_HOME="$check_dir/xdg" typst compile --font-path ../docs/assets/fonts --package-cache-path "$check_dir/typst-cache" --format svg \
       --root . typst/examples/basic.typ "$check_dir/basic.svg"
     test -s "$check_dir/basic.svg"
 
-    XDG_DATA_HOME="$check_dir/xdg" typst compile --package-cache-path "$check_dir/typst-cache" \
-      --creation-timestamp 0 --root . typst/manual.typ "$check_dir/manual.pdf"
+    XDG_DATA_HOME="$check_dir/xdg" typst compile --font-path ../docs/assets/fonts --package-cache-path "$check_dir/typst-cache" \
+      --ignore-system-fonts --creation-timestamp 0 --root . typst/manual.typ "$check_dir/manual.pdf"
     cmp typst/manual.pdf "$check_dir/manual.pdf"

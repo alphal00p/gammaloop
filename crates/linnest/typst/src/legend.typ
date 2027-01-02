@@ -5,18 +5,18 @@
 
 #import "impl/legend.typ" as _impl
 
-/// Wrap custom CeTZ drawing commands inside a fixed-size inline legend swatch
-/// box aligned to surrounding text baselines.
+/// Renders CeTZ elements in a fixed-size inline box aligned to the
+/// surrounding text baseline.
 ///
 /// ```example
-/// #import "@preview/cetz:0.5.1" as cetz
-/// #legend.swatch(width: 1.3, {
-///   cetz.draw.circle((0, 0), radius: 0.35, fill: white, stroke: black + 1pt)
+/// #legend.swatch(width: 0.8, height: 0.6, length: 5mm, baseline: 22%, {
+///   cetz.draw.circle((0, 0), radius: 0.34,
+///     fill: aqua.lighten(75%), stroke: navy + 1pt)
 /// }) vertex
 /// ```
 /// -> content
 #let swatch(
-  /// CeTZ drawing commands rendered inside `[-width, width] x [-height, height]`. -> content
+  /// CeTZ commands to draw inside `[-width, width] x [-height, height]`. -> content
   body,
   /// Half-width of the invisible bounding frame in canvas units. -> int | float
   width: 2.0,
@@ -34,26 +34,47 @@
   baseline: baseline,
 )
 
-/// Render a canonical horizontal edge swatch directly through `linnest.draw`
-/// using the same `edge-style`, `source-style`, or `sink-style` callback used
-/// for full diagrams so legends stay synchronized with figure styling.
+/// Draws a horizontal sample edge with `linnest.draw`.
+///
+/// Reusing the diagram's `edge-style`, `source-style`, or `sink-style`
+/// callback keeps the swatch consistent with the rendered edge.
 ///
 /// ```example
-/// #legend.edge-swatch(
-///   edge-style: _ => (stroke: (paint: black, thickness: 1pt, cap: "round"), pattern: "wave", pattern-amplitude: 0.14, pattern-wavelength: 0.55),
-/// ) photon
+/// #legend.edge-swatch(unit: 1.3, length: 2.5,
+///   edge-style: (stroke: navy + 1pt, pattern: "wave",
+///     pattern-amplitude: 0.14, pattern-wavelength: 0.55)) photon
 /// ```
 /// -> content
 #let edge-swatch(
-  /// Optional unified edge-style callback passed to `draw`. -> auto | function | dictionary | array
+  /// Style for the whole sample edge. Use a callback, dictionary, or
+  /// array of layers as in `draw`. -> auto | function | dictionary | array
   edge-style: auto,
-  /// Optional source-half style callback passed to `draw`. -> auto | function | dictionary | array
+  /// Style for the source half, passed to `draw`. -> auto | function | dictionary | array
   source-style: auto,
-  /// Optional sink-half style callback passed to `draw`. -> auto | function | dictionary | array
+  /// Style for the sink half, passed to `draw`. -> auto | function | dictionary | array
   sink-style: auto,
-  /// Edge data dictionary attached to the sample edge (e.g. `(particle: "g")`). -> dictionary
+  /// Edge data passed to the style callback, such as `(particle: "g")`.
+  ///
+  /// ```illustration
+  /// #legend.edge-swatch(edge-data: (particle: "g"), length: 3,
+  ///   edge-style: e => if e.particle == "g" {
+  ///     (stroke: navy + 1pt, pattern: "coil",
+  ///       pattern-amplitude: 0.14, pattern-wavelength: 0.5)
+  ///   }) gluon
+  /// ```
+  /// -> dictionary
   edge-data: (:),
-  /// Edge orientation (`"default"`, `"reversed"`, or `"undirected"`). -> string
+  /// Edge orientation (`"default"`, `"reversed"`, or `"undirected"`).
+  ///
+  /// ```illustration
+  /// #let sample(dir) = legend.edge-swatch(
+  ///   orientation: dir, unit: 1.5, length: 3, padding: 0.25, identity-targets: false,
+  ///   edge-style: (mark: (end: ">"), mark-orientation: "edge"),
+  ///   source-style: (stroke: navy + 1pt,), sink-style: (stroke: teal + 1pt,))
+  /// <<<#sample("default")
+  /// >>>#samples.compare(("default", "reversed", "undirected"), sample)
+  /// ```
+  /// -> string
   orientation: "default",
   /// Diagram coordinate unit passed to `graph.style`. -> int | float | length
   unit: 1.0,
@@ -63,9 +84,17 @@
   padding: 0.08,
   /// Vertical baseline shift passed to `box`. -> length | ratio
   baseline: 22%,
-  /// Emit SVG/HTML interactive graph-inspector links (disabled by default for swatches). -> auto | bool
+  /// Whether to link to the SVG or HTML graph inspector. Links are disabled
+  /// by default for swatches. -> auto | bool
   identity-targets: false,
-  /// Optional `draw-after` callback for annotating the swatch edge. -> none | function
+  /// Optional `draw-after` callback for annotating the swatch edge.
+  ///
+  /// ```illustration
+  /// #legend.edge-swatch(length: 3, unit: 1.4, draw-after: (_, _) => {
+  ///   overlays.counterterm((0, 0), scheme: "on-shell")
+  /// }) insertion
+  /// ```
+  /// -> none | function
   draw-after: none,
 ) = _impl.edge-swatch(
   edge-style: edge-style,
@@ -81,11 +110,15 @@
   draw-after: draw-after,
 )
 
-/// Render a canonical over/under crossing swatch using a true transparent
-/// arc-length gap via `overlays.under-path`.
+/// Draws two crossing lines with a transparent gap in the lower line.
+/// The gap uses `overlays.under-path` and preserves the background color.
 ///
 /// ```example
-/// #legend.under-crossing-swatch() over/under crossing
+/// #let crossing(gap) = legend.under-crossing-swatch(
+///   color: navy, thickness: 1.2pt, gap: gap, length: 8mm,
+///   width: 1.2, height: 0.6)
+/// <<<#crossing(0.45)
+/// >>>#samples.compare((0.25, 0.65), crossing)
 /// ```
 /// -> content
 #let under-crossing-swatch(
@@ -110,42 +143,39 @@
   length: length,
 )
 
-/// Render a frameless top/bottom-ruled multi-column visual vocabulary table
-/// separated by thin hairlines.
-///
-/// Each entry in `sections` is a dictionary with:
-/// - `title`: optional section heading content,
-/// - `width`: optional column track size (default `1fr`),
-/// - `items`: array of `(swatch, label)` pairs (or `blocks`: array of
-///   `(items: ..., columns: ..., column-gutter: ..., row-gutter: ...)` groups),
-/// - `columns`: number of `(swatch, label)` pair columns (default `1`).
+/// Builds a key from labeled swatches in one or more sections.
 ///
 /// ```example
-/// #legend.key(
-///   title: [Diagram Key],
-///   (
-///     (
-///       title: [Edges],
-///       items: (
-///         (legend.under-crossing-swatch(), [crossing]),
-///       ),
-///     ),
-///     (
-///       title: [Cuts],
-///       items: (
-///         (legend.swatch(width: 1.5, {
-///           overlays.rooted-cut-ray((-1.0, 0.0), angle: 0deg, length: 1.4)
-///         }), [rooted cut ray]),
-///       ),
-///     ),
-///   ),
-/// )
+/// #let vertex = legend.swatch(width: 0.7, {
+///   cetz.draw.circle((0, 0), radius: 0.3, fill: navy)
+/// })
+/// #let cross = legend.under-crossing-swatch(color: navy)
+/// >>>#block(width: 10cm)[
+/// #legend.key(title: [Reading the diagram], accent: navy, (
+///   (title: [Nodes], items: ((vertex, [interaction]),)),
+///   (title: [Edges], items: ((cross, [crossing]),)),
+/// ))
+/// >>>]
 /// ```
+///
+/// Sections share the available width equally by default. Vertical rules
+/// separate columns, with horizontal rules above and below the key.
+///
+/// Each section is a dictionary with the following fields.
+///
+/// - `items` holds an array of `(swatch, label)` pairs.
+/// - `columns` sets the number of pairs per row. The default `1` stacks
+///   pairs vertically.
+/// - For groups with different spacing or column counts, supply `blocks`
+///   in place of `items`. Each block takes `(items: ..., columns: ...,
+///   column-gutter: ..., row-gutter: ...)`.
+/// - `title` adds an optional section heading.
+/// - `width` sets the section's column track size and defaults to `1fr`.
 /// -> content
 #let key(
-  /// Array of column-section dictionaries. -> array
+  /// One dictionary per section, in column order. -> array
   sections,
-  /// Optional overall title; pass `none` to omit the title bar. -> none | content
+  /// The title above all sections. Use `none` to omit the title bar. -> none | content
   title: [Visual Vocabulary],
   /// Accent paint for the title, section headings, and top rule. -> color
   accent: rgb("#1b4965"),
@@ -157,9 +187,28 @@
   title-size: 8.6pt,
   /// Section header font size. -> length
   header-size: 7.6pt,
-  /// Horizontal gutter between columns and hairline dividers. -> length
+  /// Horizontal gutter between columns and hairline dividers.
+  ///
+  /// ```illustration
+  /// #let line = legend.edge-swatch(length: 2.5)
+  /// #let coil = legend.edge-swatch(length: 2.5, edge-style: (
+  ///   stroke: black + 0.6pt, pattern: "coil", pattern-fit: true,
+  ///   pattern-amplitude: 0.15, pattern-wavelength: 0.45))
+  /// #let wave = legend.edge-swatch(length: 2.5, edge-style: (
+  ///   stroke: black + 0.6pt, pattern: "wave",
+  ///   pattern-amplitude: 0.10, pattern-wavelength: 0.50))
+  /// >>>#block(width: 11cm)[
+  /// #legend.key(title: [Particles], accent: navy, text-color: black,
+  ///   font-size: 9pt, title-size: 11pt, header-size: 10pt,
+  ///   column-gutter: 12pt, above: 2pt, below: 2pt, divider-height: 24pt, (
+  ///     (title: [Matter], items: ((line, [fermion]),)),
+  ///     (title: [Bosons], columns: 2, items: ((coil, [gluon]), (wave, [photon]))),
+  ///   ))
+  /// >>>]
+  /// ```
+  /// -> length
   column-gutter: 7pt,
-  /// Vertical divider height; `auto` uses native full-height `grid.vline`. -> auto | length
+  /// Height of the dividers. With `auto` each `grid.vline` spans the full height. -> auto | length
   divider-height: auto,
   /// Vertical space above the key block. -> length
   above: 6pt,

@@ -1,0 +1,345 @@
+name: Publish Typst packages
+
+# Typst Universe publishes a package once its typst/packages pull request
+# merges. The stage job, which holds no credentials, stages the requested
+# packages into a checkout of typst/packages and compiles them. The publish job
+# then pushes one branch per staged package to the fork that
+# TYPST_PACKAGES_FORK names and opens a pull request for each new version.
+# Versions that typst/packages already contains are skipped, and Linnest waits
+# until the Kurvst version it imports has been published.
+#
+# The requested ref is only read as data: every script runs from the commit
+# that this workflow runs on, and the publish job runs no code of the ref. The
+# stage job hands the publish job the requested packages, the source commit and
+# the digest of its plan, which records the digest of every staged file. The
+# publish job, which runs only on main, checks the downloaded submissions
+# against them before it pushes anything.
+
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: Packages to submit (kurvst, linnest, tydenso), separated by spaces or commas, or all
+        required: false
+        default: all
+        type: string
+      ref:
+        description: GammaLoop commit, or fully qualified ref such as refs/tags/v0.3.5, to submit; it must be on main unless this is a dry run
+        required: false
+        default: refs/heads/main
+        type: string
+      kurvst_preview_version:
+        description: Published Kurvst version that Linnest imports; leave blank for Kurvst's version at ref
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: Stage and compile the submissions without pushing or opening pull requests
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-typst-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    name: Stage Typst Universe submissions
+    if: github.repository == 'alphal00p/gammaloop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      ready: ${{ steps.plan.outputs.ready }}
+      packages: ${{ steps.selection.outputs.packages }}
+      source_commit: ${{ steps.source.outputs.commit }}
+      plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
+    steps:
+      - name: Check out the workflow's scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: tools
+          persist-credentials: false
+
+      - name: Check out the requested source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: source
+        name: Resolve the source commit
+        shell: bash
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          commit="$(git -C source rev-parse HEAD)"
+          if [[ "${DRY_RUN}" != true ]]; then
+            # Only reviewed sources reach Typst Universe.
+            git -C source fetch --quiet --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+            if ! git -C source merge-base --is-ancestor "${commit}" refs/remotes/origin/main; then
+              echo "::error::${commit} is not on main; submit a commit of main, or set dry_run"
+              exit 1
+            fi
+          fi
+          echo "commit=${commit}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install Typst
+        uses: typst-community/setup-typst@48aeee7543d37f01afd1ffb27307dc277387ba13 # v4
+        with:
+          typst-version: 0.15.1
+
+      - id: selection
+        name: Select packages
+        shell: bash
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          set -euo pipefail
+          read -ra packages <<< "${PACKAGES//,/ }"
+          if [[ "${packages[*]}" == all ]]; then
+            output="$(python3 tools/.github/scripts/typst_packages.py list)"
+            mapfile -t packages <<< "${output}"
+          elif (( ${#packages[@]} == 0 )); then
+            echo '::error::name the packages to submit, or all'
+            exit 1
+          fi
+          for package in "${packages[@]}"; do
+            # Names reach the script as arguments, so none may pass for an option.
+            if [[ ! "${package}" =~ ^[a-z][a-z0-9-]*$ ]]; then
+              echo "::error::${package} is not a package name"
+              exit 1
+            fi
+          done
+          # Unknown names fail here, before anything is cloned.
+          python3 tools/.github/scripts/typst_packages.py validate --root source "${packages[@]}"
+          echo "packages=${packages[*]}" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out typst/packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          # typst/packages holds every published package; check out only these.
+          git clone --depth 1 --filter=blob:none --sparse --branch main \
+            https://github.com/typst/packages.git universe
+          output="$(python3 tools/.github/scripts/typst_packages.py list)"
+          mapfile -t names <<< "${output}"
+          git -C universe sparse-checkout set "${names[@]/#/packages/preview/}"
+
+      - id: plan
+        name: Plan submissions
+        shell: bash
+        env:
+          KURVST_VERSION: ${{ inputs.kurvst_preview_version }}
+          SELECTION: ${{ steps.selection.outputs.packages }}
+          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
+        run: |
+          set -euo pipefail
+          read -ra selection <<< "${SELECTION}"
+          options=()
+          if [[ -n "${KURVST_VERSION}" ]]; then
+            options+=(--kurvst-version "${KURVST_VERSION}")
+          fi
+          submission="${RUNNER_TEMP}/submission"
+          mkdir "${submission}"
+          python3 tools/.github/scripts/typst_packages.py universe-plan \
+            --root source \
+            --universe-repo universe \
+            --repository-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --commit "${SOURCE_COMMIT}" \
+            "${options[@]}" \
+            "${selection[@]}" > "${submission}/plan.json"
+          {
+            echo '| Package | Version | Status | Details |'
+            echo '| --- | --- | --- | --- |'
+            jq --raw-output '.submissions[] | "| \(.name) | \(.version) | \(.status) | \(.message) |"' \
+              "${submission}/plan.json"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          # A blocked package is not a failure: a later run submits it.
+          jq --raw-output \
+            '.submissions[] | select(.status == "blocked-on-dependency") | "::notice title=\(.name) \(.version) waits for a dependency::\(.message)"' \
+            "${submission}/plan.json"
+          ready="$(jq --raw-output '.submissions[] | select(.status == "ready") | .name' "${submission}/plan.json")"
+          if [[ -n "${ready}" ]]; then
+            echo 'ready=true' >> "${GITHUB_OUTPUT}"
+          else
+            echo 'ready=false' >> "${GITHUB_OUTPUT}"
+          fi
+          digest="$(sha256sum "${submission}/plan.json")"
+          echo "plan_sha256=${digest%% *}" >> "${GITHUB_OUTPUT}"
+
+      - name: Compile the staged submissions
+        if: steps.plan.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$(jq --raw-output '.submissions[] | select(.status == "ready") | .name' \
+            "${RUNNER_TEMP}/submission/plan.json")"
+          mapfile -t ready <<< "${output}"
+          # Imported Kurvst versions are published, so the checkout holds them too.
+          python3 tools/.github/scripts/typst_packages.py smoke-test \
+            --root source \
+            --namespace preview \
+            --package-path universe/packages \
+            "${ready[@]}"
+
+      - name: Collect the staged submissions
+        if: steps.plan.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$(jq --raw-output '.submissions[] | select(.status == "ready") | .path' \
+            "${RUNNER_TEMP}/submission/plan.json")"
+          mapfile -t paths <<< "${output}"
+          for path in "${paths[@]}"; do
+            mkdir -p "${RUNNER_TEMP}/submission/$(dirname "${path}")"
+            cp -R "universe/${path}" "${RUNNER_TEMP}/submission/${path}"
+          done
+
+      - name: Upload the staged submissions
+        if: steps.plan.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: typst-universe-submission
+          path: ${{ runner.temp }}/submission
+          include-hidden-files: true
+          if-no-files-found: error
+
+  publish:
+    name: Submit to Typst Universe
+    needs: stage
+    if: >-
+      ${{
+        github.ref == 'refs/heads/main' &&
+        !inputs.dry_run &&
+        needs.stage.outputs.ready == 'true'
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # The environment guards the token that pushes to the fork and opens pull
+    # requests. This job only checks the staged files and moves them into the
+    # fork.
+    environment: typst-universe
+    env:
+      FORK: ${{ vars.TYPST_PACKAGES_FORK }}
+    steps:
+      - name: Require submission credentials
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.TYPST_UNIVERSE_TOKEN }}
+        run: |
+          if [[ -z "${FORK}" || -z "${TOKEN}" ]]; then
+            echo '::error::Set the TYPST_PACKAGES_FORK repository variable and the TYPST_UNIVERSE_TOKEN secret of the typst-universe environment'
+            exit 1
+          fi
+
+      - name: Check out the workflow's scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Download the staged submissions
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: typst-universe-submission
+          path: ${{ runner.temp }}/submission
+
+      - name: Verify the submissions
+        shell: bash
+        env:
+          PACKAGES: ${{ needs.stage.outputs.packages }}
+          PLAN_SHA256: ${{ needs.stage.outputs.plan_sha256 }}
+          SOURCE_COMMIT: ${{ needs.stage.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          read -ra packages <<< "${PACKAGES}"
+          # The plan must be the one the stage job wrote for this selection and
+          # commit, and the staged files exactly the ones it lists, so every
+          # name, path, branch and title stays within packages/preview.
+          python3 tools/.github/scripts/typst_packages.py verify-submission \
+            --submission "${RUNNER_TEMP}/submission" \
+            --plan-sha256 "${PLAN_SHA256}" \
+            --commit "${SOURCE_COMMIT}" \
+            "${packages[@]}" > "${RUNNER_TEMP}/ready.jsonl"
+
+      - name: Sync the fork with typst/packages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.TYPST_UNIVERSE_TOKEN }}
+        run: gh repo sync "${FORK}" --source typst/packages --branch main
+
+      - name: Check out the fork
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$(jq --raw-output '.name' "${RUNNER_TEMP}/ready.jsonl")"
+          mapfile -t names <<< "${output}"
+          # Submissions start from the synced main, which the pushes then extend.
+          git clone --depth 1 --filter=blob:none --sparse --branch main \
+            "https://github.com/${FORK}.git" universe
+          git -C universe sparse-checkout set "${names[@]/#/packages/preview/}"
+
+      - name: Open pull requests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.TYPST_UNIVERSE_TOKEN }}
+        run: |
+          set -euo pipefail
+          git -C universe config user.name 'github-actions[bot]'
+          git -C universe config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          base="$(git -C universe rev-parse HEAD)"
+          owner="${FORK%%/*}"
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${FORK}.git"
+          while IFS= read -r entry; do
+            field() { jq --raw-output ".$1" <<< "${entry}"; }
+            path="$(field path)"
+            branch="$(field branch)"
+            title="$(field title)"
+            staged="${RUNNER_TEMP}/submission/${path}"
+            # Each submission is one commit on the synced main.
+            git -C universe switch --quiet --force-create "${branch}" "${base}"
+            if [[ -e "universe/${path}" ]]; then
+              # The version merged after the stage job read typst/packages.
+              if diff --recursive --brief "${staged}" "universe/${path}"; then
+                echo "typst/packages already contains ${path}"
+                continue
+              fi
+              echo "::error::typst/packages already contains ${path} with other contents"
+              exit 1
+            fi
+            mkdir -p "universe/$(dirname "${path}")"
+            cp -R "${staged}" "universe/${path}"
+            git -C universe add -- "${path}"
+            git -C universe commit --quiet --message "${title}"
+            git -C universe push --force "${remote}" "HEAD:refs/heads/${branch}"
+            number="$(gh pr list --repo typst/packages --state open --head "${branch}" \
+              --json number,headRepositoryOwner \
+              --jq "map(select(.headRepositoryOwner.login == \"${owner}\")) | .[0].number // empty")"
+            if [[ -n "${number}" ]]; then
+              # Keep the maintainer's edits to an open pull request's description.
+              echo "Updated typst/packages#${number} for ${title}"
+              continue
+            fi
+            field body > "${RUNNER_TEMP}/body.md"
+            draft=()
+            if [[ "$(field draft)" == true ]]; then
+              draft=(--draft)
+            fi
+            gh pr create \
+              --repo typst/packages \
+              --base main \
+              --head "${owner}:${branch}" \
+              --title "${title}" \
+              --body-file "${RUNNER_TEMP}/body.md" \
+              "${draft[@]}"
+          done < "${RUNNER_TEMP}/ready.jsonl"

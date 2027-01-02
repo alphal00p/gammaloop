@@ -66,18 +66,6 @@
     };
   cargoVendorDir = crossCrane.vendorCargoDeps {
     cargoLock = workspaceRoot + "/${hostRoot}/Cargo.lock";
-    overrideVendorGitCheckout = packages: drv:
-      if lib.any (dependency: dependency.name == "symbolica-typst-plugin") packages
-      then
-        drv.overrideAttrs (_: {
-          src = builtins.fetchTree {
-            type = "github";
-            owner = "symbolica-dev";
-            repo = "symbolica-typst-plugin";
-            rev = lib.last (lib.splitString "#" (builtins.head packages).source);
-          };
-        })
-      else drv;
   };
   cargoExtraArgs = "--locked --manifest-path ${hostRoot}/Cargo.toml --target ${target} --no-default-features --features wasm";
   common = {

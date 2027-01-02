@@ -32,6 +32,12 @@ let
   mkNativeCiRuntime = import ./native-ci-runtime.nix { inherit pkgs; };
   docsCargoProfile = ciCargoProfile;
   documentationRevision = self.dirtyRev or (self.rev or (self.narHash or "local"));
+  # The documentation builder accepts a legacy vX.Y.Z snapshot tag only when it
+  # matches the gammaloop distribution, which takes its version from gammaloop-api.
+  gammaloopSnapshotTag = "v${
+    (builtins.fromTOML (builtins.readFile (workspaceRoot + "/crates/gammaloop-api/Cargo.toml")))
+    .package.version
+  }";
   typst015 =
     assert lib.assertMsg (docsPkgs.typst.version == "0.15.1")
       "the documentation build requires Typst 0.15.1, but the documentation package set provides ${docsPkgs.typst.version}";
@@ -288,7 +294,18 @@ let
     '';
   };
 
-  docsFontPath = "${docsPkgs.roboto}/share/fonts/truetype";
+  docsFontPath = "${docsPkgs.symlinkJoin {
+    # One directory, since the documentation cells take a single font path.
+    name = "alphal00p-docs-fonts";
+    paths = [
+      "${docsPkgs.roboto}/share/fonts/truetype"
+      # Only the weights in `docs/assets/fonts`: the cells download every face.
+      (docsPkgs.linkFarm "hanken-grotesk-title-weights" (map (weight: rec {
+        name = "HankenGrotesk-${weight}.ttf";
+        path = "${docsPkgs.hanken-grotesk}/share/fonts/truetype/${name}";
+      }) [ "Regular" "Medium" "SemiBold" "Bold" "ExtraBold" ]))
+    ];
+  }}";
 
   docsGraphSources = map (path: workspaceRoot + "/${path}") [
     "examples/cli/aa_aa/2L/graphs/GL00.dot"
@@ -315,6 +332,9 @@ let
         (workspaceRoot + "/scripts/check-docs-typst-examples.sh")
         (lib.fileset.fileFilter (file: file.hasExt "typ") (workspaceRoot + "/crates/kurvst/typst"))
         (lib.fileset.fileFilter (file: file.hasExt "typ") (workspaceRoot + "/crates/linnest/typst"))
+        # Both manuals read their package version from the manifest.
+        (workspaceRoot + "/crates/kurvst/typst/typst.toml")
+        (workspaceRoot + "/crates/linnest/typst/typst.toml")
       ];
     };
   } ''
@@ -418,6 +438,21 @@ let
         (workspaceRoot + "/crates/kurvst/typst/examples/knot-logo.typ")
         (workspaceRoot + "/scripts/update-docs-pages.sh")
         (workspaceRoot + "/scripts/prepare-documentation-cells.py")
+        # The release and software citation notes link to these files.
+        (workspaceRoot + "/.github/workflows/publish-typst.yml")
+        (workspaceRoot + "/.github/workflows/release.yml")
+        (workspaceRoot + "/.github/scripts/compare_crate_archives.py")
+        (workspaceRoot + "/.github/scripts/compare_python_distributions.py")
+        (workspaceRoot + "/.github/scripts/release_source.py")
+        (workspaceRoot + "/.github/scripts/strip_workspace_hack.py")
+        (workspaceRoot + "/.github/scripts/typst_packages.py")
+        (workspaceRoot + "/.github/scripts/zenodo.py")
+        (workspaceRoot + "/release-plz.toml")
+        (workspaceRoot + "/.zenodo/backfill.json")
+        (workspaceRoot + "/.zenodo/records.json")
+        (workspaceRoot + "/.zenodo/citation/gammaloop-monorepo.cff")
+        (workspaceRoot + "/CITATION.cff")
+        (lib.fileset.fileFilter (file: file.name == "CITATION.cff") (workspaceRoot + "/crates"))
         # The SM conventions audit links to tests excluded from production sources.
         (workspaceRoot + "/crates/gammalooprs/src/processes/cross_section/gauge_sewing_tests.rs")
         (workspaceRoot + "/crates/gammalooprs/src/processes/cross_section/sewing_tests.rs")
@@ -672,6 +707,7 @@ let
     nativeBuildInputs = (ciArgs.nativeBuildInputs or [ ]) ++ [
       docsTypst
       pkgs.roboto
+      pkgs.hanken-grotesk
     ];
     TYPST_FONT_PATHS = docsFontPath;
     TYPST_PACKAGE_CACHE_PATH = "${docsTypst}/lib/typst/packages";
@@ -712,6 +748,7 @@ let
       pkgs.gitMinimal
       pkgs.jujutsu
       docsPkgs.roboto
+      docsPkgs.hanken-grotesk
       pkgs.uv
     ];
     TYPST_FONT_PATHS = docsFontPath;
@@ -865,7 +902,7 @@ let
           build \
           --product all \
           --channel snapshot \
-          --snapshot-tag v0.3.4 \
+          --snapshot-tag ${gammaloopSnapshotTag} \
           --output "$out" \
           --rustdoc-target-root ${docsRustdocTargetArgument}
         test ! -e "$out/developers/removed-before-rebuild.txt"
@@ -879,7 +916,7 @@ let
         python3 scripts/check-docs-html.py "$out"
 
         for product in gammaloop linnet spenso idenso vakint feynkit; do
-          test -s "$out/products/$product/snapshots/v0.3.4/.note"
+          test -s "$out/products/$product/snapshots/${gammaloopSnapshotTag}/.note"
         done
       '';
     }
@@ -949,13 +986,13 @@ let
       cp "$docs_pages_test/libraries/index.html" "$TMPDIR/libraries-before-snapshot.html"
       cp "$docs_pages_test/developers/.note" "$TMPDIR/developers-before-snapshot.note"
       cp "$docs_pages_test/products/gammaloop/latest/.note" "$TMPDIR/latest-before-snapshot.note"
-      bash ${workspaceRoot + "/scripts/update-docs-pages.sh"} snapshot "$docs_snapshot" "$docs_pages_test" v0.3.4
+      bash ${workspaceRoot + "/scripts/update-docs-pages.sh"} snapshot "$docs_snapshot" "$docs_pages_test" ${gammaloopSnapshotTag}
       cmp "$docs_pages_test/index.html" "$TMPDIR/portal-before-snapshot.html"
       cmp "$docs_pages_test/libraries/index.html" "$TMPDIR/libraries-before-snapshot.html"
       cmp "$docs_pages_test/developers/.note" "$TMPDIR/developers-before-snapshot.note"
       cmp "$docs_pages_test/products/gammaloop/latest/.note" "$TMPDIR/latest-before-snapshot.note"
       for product in gammaloop linnet spenso idenso vakint feynkit; do
-        test -s "$docs_pages_test/products/$product/snapshots/v0.3.4/.note"
+        test -s "$docs_pages_test/products/$product/snapshots/${gammaloopSnapshotTag}/.note"
       done
 
       mkdir -p "$out"
@@ -1020,7 +1057,7 @@ let
       test -s "$out/products/spenso/latest/reference/rust/spenso_hep_lib/index.html"
       test -s "$out/products/idenso/latest/reference/rust/idenso/index.html"
       test -s "$out/products/vakint/latest/reference/rust/vakint/index.html"
-      for component in feynkit feynkit_amplitude feynkit_model feynkit_ufo feynkit_kinematics feynkit_graph feynkit_generator feynkit_cff feynkit_tensor; do
+      for component in feynkit feynkit_amplitude feynkit_model feynkit_ufo feynkit_kinematics feynkit_graph feynkit_generator feynkit_cff feynkit_tensor feynkit_tropical; do
         test -s "$out/products/feynkit/latest/reference/rust/$component/index.html"
       done
       for component in ${lib.escapeShellArgs feynkitPythonComponents}; do

@@ -3,7 +3,8 @@ name = "feynkit-amplitude"
 version = "0.1.0"
 edition.workspace = true
 description = "Symbolic amplitudes, physical conjugation and external-state sums"
-license = "MIT OR Apache-2.0"
+readme = "../feynkit/README.md"
+license.workspace = true
 repository = "https://github.com/alphal00p/gammaloop"
 
 [dependencies]

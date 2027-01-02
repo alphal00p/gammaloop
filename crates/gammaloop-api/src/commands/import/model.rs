@@ -2,7 +2,7 @@ use clap::Args;
 use color_eyre::Result;
 use colored::Colorize;
 use eyre::{eyre, Context};
-use gammalooprs::utils::F;
+use gammalooprs::utils::{BUILTIN_MODELS, F};
 #[cfg(feature = "ufo-import")]
 use pep440_rs::Version;
 #[cfg(feature = "ufo-import")]
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::{collections::BTreeMap, sync::OnceLock};
 
 use gammalooprs::model::{InputParamCard, Model, ModelGammaLoopExt};
-use include_dir::{include_dir, Dir, File};
+use include_dir::File;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{env, fs};
@@ -21,7 +21,6 @@ use tracing::info;
 
 use crate::state::State;
 
-static BUILTIN_MODELS: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../assets/models/json");
 #[cfg(feature = "cli")]
 static BUILTIN_MODEL_NAMES: OnceLock<Vec<String>> = OnceLock::new();
 #[cfg(any(feature = "cli", test))]

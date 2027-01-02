@@ -4,7 +4,8 @@ version = "0.1.0"
 edition.workspace = true
 description = "Symbolica community Python bindings for FeynKit"
 repository = "https://github.com/alphal00p/gammaloop"
-license = "MIT OR Apache-2.0"
+license.workspace = true
+publish = false
 readme = "README.md"
 keywords = ["feynman", "hep", "physics", "python"]
 categories = ["science"]
@@ -17,8 +18,8 @@ required-features = ["python-stubs"]
 [dependencies]
 # The generation API returns and filters Linnet graphs, so the generic graph
 # bindings are always linked; `linnet-python` only gates FeynKit's graph interop exports.
-linnet-render-py = { path = "../linnet-render-py", default-features = false }
-linnet-py = { path = "../linnet-py", default-features = false }
+linnet-render-py = { version = "0.1.0", path = "../linnet-render-py", default-features = false }
+linnet-py = { version = "0.1.0", path = "../linnet-py", default-features = false }
 spenso-macros = { workspace = true }
 feynkit-amplitude = { version = "0.1.0", path = "../feynkit-amplitude", default-features = false }
 feynkit-cff = { version = "0.1.0", path = "../feynkit-cff", default-features = false }
@@ -37,7 +38,7 @@ linnet.workspace = true
 pyo3 = { workspace = true }
 pyo3-stub-gen = { workspace = true, default-features = false, features = ["infer_signature"], optional = true }
 pyo3-stub-gen-derive = { workspace = true }
-spynso3 = { path = "../spynso3", default-features = false }
+spynso3 = { version = "0.1.2", path = "../spynso3", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Native notebooks use the same independent OneLOop reference as the Community host.

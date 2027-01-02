@@ -13,9 +13,9 @@ use std::{
 use bincode_trait_derive::{Decode, Encode};
 use eyre::Context;
 use feynkit_kinematics::{Axis as KinematicAxis, Rotation as KinematicRotation, WavefunctionError};
+use feynkit_tropical::vector::Vector;
 use linnet::half_edge::involution::EdgeIndex;
 pub use linnet::num_traits::{Pow, Sign, SignError, SignOrZero};
-use momtrop::vector::Vector;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use spenso::{

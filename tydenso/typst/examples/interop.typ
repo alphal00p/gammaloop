@@ -1,5 +1,5 @@
 #import "../lib.typ" as tensors
-#import "@local/symbolica:0.1.0" as algebra
+#import "@local/symbolica:0.2.0" as algebra
 #let calculus = algebra
 
 #set page(width: auto, height: auto, margin: 12pt)

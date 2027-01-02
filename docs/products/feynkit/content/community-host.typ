@@ -33,28 +33,24 @@ showcase runs without it.
 
 This checkout uses the Community extension and resource-budget APIs published
 in the crates.io releases Symbolica 3.1.0, Numerica 3.1.0 and Graphica 3.0.1.
-Resolve all three from crates.io at those versions, and patch only the Typst
-atom payload. This is the patch used by both this repository's root manifest and
-`examples/notebooks/symbolica-host/Cargo.toml`. Put it in the consuming host's
-root manifest so it applies to FeynKit and Spenso transitively, and retain the
-resolved Cargo lockfile with the host release:
+Resolve all three from crates.io at those versions. The Typst atom payload
+comes from the crates.io release `symbolica-typst-plugin` 0.1.0, so no Cargo
+patch is needed; this repository's root manifest,
+`examples/notebooks/symbolica-host/Cargo.toml` and the separate `tydenso/`
+Typst WASM workspace all resolve that release. Pin the kernel in the consuming
+host's root manifest and retain the resolved Cargo lockfile with the host
+release:
 
 // docs-example: syntax
 ```toml
 [dependencies]
 symbolica = { version = "=3.1.0", default-features = false, features = ["python_export"] }
-
-[patch.crates-io]
-symbolica-typst-plugin = { git = "https://github.com/symbolica-dev/symbolica-typst-plugin", rev = "57b7455b37c30f4f87353c0073e49f5225e937ab" }
 ```
 
-Only the top-level workspace's patches apply; dependency workspaces do not
-forward their patch tables. The root, notebook host and separate `tydenso/`
-Typst WASM workspace each own their patch selection. When building a separate
-Typst plugin, align its resolved kernel release and payload revision with the host in
-that build root too, then rebuild both artifacts.
-Changing a Cargo patch does not update an already compiled Typst plugin or
-native renderer. The notebook MathML path does not use the plugin.
+When building a separate Typst plugin, align its resolved kernel release and
+payload release with the host in that build root too, then rebuild both
+artifacts. Changing a resolved payload release does not update an already
+compiled Typst plugin or native renderer. The notebook MathML path does not use the plugin.
 
 In the host's existing core module, after `create_symbolica_module(m)?`, use its registration
 macro:

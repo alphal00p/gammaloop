@@ -4,7 +4,7 @@
 = Rust and Python interfaces
 
 #catalog-contract(
-  rust-scope: "feynkit, feynkit-model, feynkit-ufo, feynkit-kinematics, feynkit-observables, feynkit-graph, feynkit-amplitude, feynkit-generator, feynkit-cff, feynkit-tensor",
+  rust-scope: "feynkit, feynkit-model, feynkit-ufo, feynkit-kinematics, feynkit-observables, feynkit-graph, feynkit-amplitude, feynkit-generator, feynkit-cff, feynkit-tensor, feynkit-tropical",
   python-scope: "symbolica.community.hepkit",
 )
 
@@ -30,9 +30,11 @@
   orientations, residues, and topology conversion.
 - #link("reference/rust/feynkit_tensor/")[`feynkit-tensor`] owns covariant tensor reduction, contraction
   orbits, and exact coefficient tables.
+- #link("reference/rust/feynkit_tropical/")[`feynkit-tropical`] owns tropical sampling of
+  momentum-space loop integrals; its opt-in `dot` feature reads sampler graphs from DOT.
 
 The facade's default features are `amplitude`, `cff`, `generator`, `graph`, `kinematics`, `model`, and
-`tensor`. `ufo` is opt-in. Native Rustdoc for this product includes that optional interface;
+`tensor`. `tropical` and `ufo` are opt-in. Native Rustdoc for this product includes those optional interfaces;
 applications choose their features explicitly. When using `feynkit-model` in isolation, enable
 its `native` feature to select the GMP integer and MPFR floating-point backends. The kinematics crate selects those backends through its default `native` feature;
 use `default-features = false` and `wasm` for the portable backends.

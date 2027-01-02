@@ -5,19 +5,23 @@
 
 #import "impl/overlays.typ" as _impl
 
-/// Draw a scale-invariant oriented puncture mark in physical typographic units
-/// (`pt`), independent of the canvas coordinate `unit`.
+/// Draws an oriented puncture at a point on the canvas.
 ///
-/// Follows the right-hand rule: `orientation: "in"` draws $times.o$ (vector
-/// into the page, clockwise $+1$ crossing) and `orientation: "out"` draws
-/// $dot.o$ (vector out of the page, counter-clockwise $+1$ crossing).
+/// The radius is a physical length independent of the canvas `unit`.
+/// The right-hand rule determines positive crossing direction.
+///
+/// - `"in"` draws $times.o$ for a vector into the page. A clockwise crossing
+///   counts as $+1$.
+/// - `"out"` draws $dot.o$ for a vector out of the page. A counterclockwise
+///   crossing counts as $+1$.
 ///
 /// ```example
-/// #import "@preview/cetz:0.5.1" as cetz
-/// #cetz.canvas(length: 8mm, {
-///   overlays.puncture((-0.5, 0), color: rgb("#dc2626"), orientation: "in")
-///   overlays.puncture((0.5, 0), color: rgb("#2563eb"), orientation: "out")
+/// #let mark(dir) = cetz.canvas({
+///   overlays.puncture((0, 0), orientation: dir, radius: 5pt,
+///     color: if dir == "in" { maroon } else { navy })
 /// })
+/// <<<#mark("in")
+/// >>>#samples.compare(("in", "out"), mark)
 /// ```
 /// -> content
 #let puncture(
@@ -31,7 +35,8 @@
   fill: white,
   /// Stroke thickness. -> length
   thickness: 1.0pt,
-  /// Right-hand-rule orientation: `"in"` ($times.o$, CW) or `"out"` ($dot.o$, CCW). -> string
+  /// The direction of the normal, `"in"` ($times.o$, clockwise) or
+  /// `"out"` ($dot.o$, counterclockwise). -> string
   orientation: "in",
 ) = _impl.puncture(
   pos,
@@ -42,21 +47,22 @@
   orientation: orientation,
 )
 
-/// Draw a scale-invariant UV counterterm insertion mark (bold saltire $times$,
-/// distinct from circular $times.o$ punctures) in physical typographic units.
+/// Draws a UV counterterm as a bold cross $times$ of fixed physical size.
 ///
-/// Schemes follow FeynKit's renormalization display convention:
-/// - `"ms-bar"`: open white-filled outline cross,
-/// - `"on-shell"`: solid filled cross,
-/// - `"unspecified"`: open cross with dashed outline.
+/// The cross has no enclosing circle. Its outline and fill encode the
+/// renormalization scheme according to FeynKit's convention.
+///
+/// - `"ms-bar"` draws an open cross with white fill.
+/// - `"on-shell"` fills the cross with a solid color.
+/// - `"unspecified"` gives the open cross a dashed outline.
 ///
 /// ```example
-/// #import "@preview/cetz:0.5.1" as cetz
-/// #cetz.canvas(length: 8mm, {
-///   overlays.counterterm((-0.8, 0), scheme: "ms-bar")
-///   overlays.counterterm((0.0, 0), scheme: "on-shell")
-///   overlays.counterterm((0.8, 0), scheme: "unspecified")
+/// #let mark(scheme) = cetz.canvas({
+///   overlays.counterterm((0, 0), scheme: scheme,
+///     color: maroon, radius: 6pt, thickness: 1pt)
 /// })
+/// <<<#mark("ms-bar")
+/// >>>#samples.compare(("ms-bar", "on-shell", "unspecified"), mark)
 /// ```
 /// -> content
 #let counterterm(
@@ -68,7 +74,8 @@
   radius: 4.5pt,
   /// Cross stroke and on-shell fill paint. -> color
   color: rgb("#e4504f"),
-  /// Interior fill override; `auto` uses `color` for `"on-shell"` and `white` otherwise. -> auto | color | none
+  /// Fill inside the cross. With `auto` an on-shell cross uses `color`
+  /// and the others use `white`. -> auto | color | none
   fill: auto,
   /// Outline stroke thickness. -> length
   thickness: 0.9pt,
@@ -81,16 +88,20 @@
   thickness: thickness,
 )
 
-/// Draw a scale-invariant geometric triangle pennant flag at `tip` oriented
-/// along travel direction `dir`. With `side: 1`, the pennant flies toward the
-/// right-hand normal `(dy, -dx)`, marking the $+1$ crossing direction.
+/// Draws a triangular pennant at `tip` along the travel direction `dir`.
+///
+/// With `side: 1` the pennant points along the right-hand normal `(dy, -dx)`
+/// to mark the $+1$ crossing direction. Its physical size is independent
+/// of the canvas scale.
 ///
 /// ```example
-/// #import "@preview/cetz:0.5.1" as cetz
-/// #cetz.canvas(length: 8mm, {
-///   cetz.draw.line((0, 0), (0, 1.2), stroke: rgb("#dc2626") + 1pt)
-///   overlays.cut-flag((0, 1.2), (0, 1), color: rgb("#dc2626"))
+/// #let flag(side) = cetz.canvas(length: 8mm, {
+///   cetz.draw.line((0, 0), (0, 1.2), stroke: navy + 1pt)
+///   overlays.cut-flag((0, 1.2), (0, 1), color: navy,
+///     side: side, scale: 1.25, hoist: 5pt, fly: 7pt)
 /// })
+/// <<<#flag(1)
+/// >>>#samples.compare((-1, 1), flag)
 /// ```
 /// -> content
 #let cut-flag(
@@ -100,7 +111,7 @@
   dir,
   /// Pennant and mast paint. -> color
   color: rgb("#dc2626"),
-  /// Normal orientation: `1` flies to the right-hand normal, `-1` to the left. -> int
+  /// Use `1` for the right-hand normal or `-1` for the left. -> int
   side: 1,
   /// Uniform scale factor applied to `hoist` and `fly`. -> int | float
   scale: 1.0,
@@ -121,16 +132,17 @@
   thickness: thickness,
 )
 
-/// Draw a rooted oriented cut ray anchored at puncture `origin` with a
-/// scale-invariant triangle pennant indicating the $+1$ crossing side.
+/// Draws a cut ray from `origin` with a pennant marking the $+1$ side.
 ///
-/// `puncture-radius` is honored even when `show-puncture: false`, so multiple
-/// rays sharing one puncture start cleanly at its rim and reach matching tips.
+/// For rays sharing one puncture, set `show-puncture: false` after the
+/// first ray. All rays use `puncture-radius` to start at the same rim.
+/// The pennant has a fixed physical size.
 ///
 /// ```example
-/// #import "@preview/cetz:0.5.1" as cetz
 /// #cetz.canvas(length: 8mm, {
-///   overlays.rooted-cut-ray((0, 0), angle: 0deg, length: 1.6, color: rgb("#dc2626"))
+///   overlays.rooted-cut-ray((0, 0), angle: 30deg,
+///     length: 2.2, color: navy, dash: "dashed",
+///     puncture-color: teal, orientation: "out", flag-scale: 1.2)
 /// })
 /// ```
 /// -> content
@@ -143,7 +155,7 @@
   length: 1.5,
   /// Ray and pennant paint. -> color
   color: rgb("#dc2626"),
-  /// Puncture paint; defaults to `color`. -> auto | color
+  /// Color of the puncture. By default it matches `color`. -> auto | color
   puncture-color: auto,
   /// Optional CeTZ dash pattern for shifted or auxiliary rays. -> none | string | array
   dash: none,
@@ -155,7 +167,7 @@
   flag-scale: 1.0,
   /// Physical puncture radius. -> length | int | float
   puncture-radius: 3.6pt,
-  /// Puncture right-hand-rule orientation (`"in"` or `"out"`); `auto` syncs with `side`. -> auto | string
+  /// Use `"in"` or `"out"` for the right-hand rule, or `auto` to follow `side`. -> auto | string
   orientation: auto,
   /// Set `false` when drawing multiple rays sharing one puncture. -> bool
   show-puncture: true,
@@ -174,26 +186,20 @@
   show-puncture: show-puncture,
 )
 
-/// Draw a declarative cut curve threading smoothly through an ordered list of
-/// solved `edges` inside a `draw(..., draw-after: (g, bounds) => ...)` callback.
+/// Draws a smooth cut through the positions of specified edges.
 ///
-/// Eliminates manual `(x, y, angle, length)` coordinate guessing: pass edge
-/// labels (`<e1>`), string names (`"e1"`), or numeric IDs (`0`) and the cut
-/// automatically threads through their solved positions with overhang, an
-/// optional starting puncture, and an oriented crossing flag.
+/// In a `draw-after` callback, identify the edges by Typst labels (`<e1>`),
+/// strings (`"e1"`), or numeric IDs (`0`). The solved positions determine
+/// the coordinates, angle, and length of the cut, including its overhang,
+/// optional starting puncture, and oriented flag.
 ///
 /// ```example
-/// #let g = graph.build({
-///   graph.node(<a>, pos: graph.pos(x: -1, y: 0.6))
-///   graph.node(<b>, pos: graph.pos(x: -1, y: -0.6))
-///   graph.node(<c>, pos: graph.pos(x: 1, y: 0.6))
-///   graph.node(<d>, pos: graph.pos(x: 1, y: -0.6))
-///   graph.edge(<top>, graph.source(<a>), graph.sink(<c>))
-///   graph.edge(<bot>, graph.source(<b>), graph.sink(<d>))
+/// #let g = samples.strip
+/// #let panel(root) = draw(g, unit: 1.7, draw-after: (g, _) => {
+///   overlays.cut-through(g, (<bot>, <top>), root: root)
 /// })
-/// #draw(layout(g, steps: 0, epochs: 0), padding: 0.8, draw-after: (sg, _) => {
-///   overlays.cut-through(sg, (<bot>, <top>))
-/// })
+/// <<<#panel("bottom")
+/// >>>#samples.compare(("bottom", "top"), panel)
 /// ```
 /// -> content
 #let cut-through(
@@ -209,25 +215,50 @@
   thickness: 1.05pt,
   /// Extension past the first and last crossed edge in canvas units. -> int | float
   overhang: 0.72,
-  /// Common root side of the cut (`"bottom"` roots punctures at the bottom, `"top"` at the top; matches `draw-annulus(root: ...)`). -> string
+  /// Puncture position at the `"bottom"` or `"top"` of the cut.
+  /// Use the same `root` for `draw-annulus`. -> string
   root: "bottom",
-  /// Edge traversal order (`"auto"` sweeps monotonically from `root`, `"given"` keeps caller order). -> string
+  /// Traversal order. The default `"auto"` sweeps monotonically from
+  /// `root`, while `"given"` preserves the supplied edge order. -> string
   order: "auto",
-  /// Flag normal orientation (`1` right-hand, `-1` left-hand); `auto` syncs with `root` so flags point left-to-right. -> auto | int
+  /// Use `1` to point right relative to the cut and `-1` to point left.
+  /// With `auto` the flag follows `root` so it points from left to right. -> auto | int
   side: auto,
-  /// Whether to draw a crossing pennant flag at the end of the cut. -> bool
+  /// Whether to draw a crossing pennant flag at the end of the cut.
+  ///
+  /// ```illustration
+  /// #let g = samples.strip
+  /// #let panel(flag) = draw(g, unit: 1.7, draw-after: (g, _) => {
+  ///   overlays.cut-through(g, (<bot>, <top>), flag: flag,
+  ///     overhang: 1, side: 1, color: teal, puncture-radius: 4pt)
+  /// })
+  /// <<<#panel(true)
+  /// >>>#samples.compare((false, true), panel)
+  /// ```
+  /// -> bool
   flag: true,
   /// Scale multiplier for the pennant flag. -> int | float
   flag-scale: 0.88,
   /// Whether to draw an oriented puncture at the start of the cut. -> bool
   show-puncture: true,
-  /// Puncture paint; defaults to `color`. -> auto | color
+  /// Puncture paint, defaulting to `color`. -> auto | color
   puncture-color: auto,
   /// Physical puncture radius. -> length | int | float
   puncture-radius: 3.6pt,
-  /// Puncture orientation (`"in"` or `"out"`); `auto` syncs with `side`. -> auto | string
+  /// Puncture orientation (`"in"` or `"out"`). With `auto`, `side` determines the orientation. -> auto | string
   orientation: auto,
-  /// Reverse the traversal direction along `edges`. -> bool
+  /// Reverse the traversal direction along `edges`.
+  ///
+  /// ```illustration
+  /// #let g = samples.strip
+  /// #let panel(flip) = draw(g, unit: 1.6, draw-after: (g, _) => {
+  ///   overlays.cut-through(g, (<bot>, <top>), order: "given",
+  ///     reverse: flip, show-puncture: false, color: navy)
+  /// })
+  /// <<<#panel(false)
+  /// >>>#samples.compare((false, true), panel, captions: ("given", "reversed"))
+  /// ```
+  /// -> bool
   reverse: false,
 ) = _impl.cut-through(
   solved-graph,
@@ -248,20 +279,21 @@
   reverse: reverse,
 )
 
-/// Draw a Kurvst path `under` with true transparent arc-length gaps trimmed
-/// around every transverse intersection with `over` (no opaque white masks).
+/// Draws one Kurvst path underneath one or more others.
 ///
-/// `over` may be a single Kurvst path dictionary or an array of over-crossing
-/// paths.
+/// The `over` argument accepts a path dictionary or an array of paths.
+/// At each transverse intersection, Linnest removes an arc from `under`.
+/// The resulting gap is transparent against any background.
 ///
 /// ```example
-/// #import "@preview/cetz:0.5.1" as cetz
-/// #cetz.canvas(length: 8mm, {
-///   let u = curve.line((-0.8, -0.4), (0.8, 0.4))
-///   let o = curve.line((-0.8, 0.4), (0.8, -0.4))
-///   overlays.under-path(u, o, gap: 0.45, stroke: black + 1pt)
-///   curve.to-cetz(o, stroke: black + 1pt)
+/// #let cross(gap) = cetz.canvas(length: 1cm, {
+///   let u = curve.line((-1, -0.5), (1, 0.5))
+///   let o = curve.line((-1, 0.5), (1, -0.5))
+///   overlays.under-path(u, o, gap: gap, accuracy: 0.001, stroke: teal + 1.4pt)
+///   curve.to-cetz(o, stroke: navy + 1pt)
 /// })
+/// <<<#cross(0.45)
+/// >>>#samples.compare((0.25, 0.65), cross)
 /// ```
 /// -> content
 #let under-path(
@@ -277,12 +309,19 @@
   ..style,
 ) = _impl.under-path(under, over, gap: gap, accuracy: accuracy, ..style)
 
-/// Compute the Minkowski sum of the 2D convex hull of `pts` with a disc of
-/// `radius`, returned as a counter-clockwise polygon boundary of `(x, y)`
-/// points (pass `close: true` to `cetz.draw.line`).
+/// Returns a rounded polygon enclosing the points in `pts`.
+///
+/// The boundary runs counterclockwise around the Minkowski sum of the 2D
+/// convex hull and a disc of radius `radius`. Pass the resulting `(x, y)`
+/// points to `cetz.draw.line` with `close: true`.
 ///
 /// ```example
-/// #overlays.rounded-hull(((0, 0), (2, 0), (1, 2), (1, 0.5)), 0.4, steps: 4).len()
+/// #let pts = ((0, 0), (2, 0), (1, 1.5), (1, 0.5))
+/// #cetz.canvas(length: 7mm, {
+///   let hull = overlays.rounded-hull(pts, 0.4, steps: 8)
+///   cetz.draw.line(..hull, close: true, stroke: navy, fill: aqua.lighten(85%))
+///   for p in pts { cetz.draw.circle(p, radius: 0.1, fill: teal) }
+/// })
 /// ```
 /// -> array
 #let rounded-hull(
@@ -294,11 +333,19 @@
   steps: 10,
 ) = _impl.rounded-hull(pts, radius, steps: steps)
 
-/// Draw a rounded background hull enclosing a subset `names` of solved vertices
-/// inside a `draw(..., draw-after: (g, bounds) => ...)` callback.
+/// Draws a rounded background around a group of vertices.
 ///
-/// Accepts vertex labels (`<a>`), string names (`"a"`), or numeric node IDs.
+/// In a `draw-after` callback, identify vertices by Typst label (`<a>`),
+/// string name (`"a"`), or numeric node ID. The hull encloses their solved
+/// positions.
 ///
+/// ```illustration
+/// #let g = samples.diamond
+/// #draw(g, unit: 1.8, draw-after: (g, _) => {
+///   overlays.vertex-hull(g, (<a>, <b>, <c>), radius: 0.65,
+///     color: teal, fill-alpha: 80%, dash: "dashed", layer: -1)
+/// })
+/// ```
 /// -> content
 #let vertex-hull(
   /// Solved graph object passed to `draw-after`. -> dictionary
@@ -331,10 +378,21 @@
   layer: layer,
 )
 
-/// Draw vertical periodic seam-cut lines (with optional crossing flags) at the
-/// `left` and `right` boundaries of a `graph.cut(...)` / `graph.cut-edges(...)`
-/// diagram.
+/// Draws the two vertical copies of a periodic seam.
 ///
+/// The lines mark the `left` and `right` boundaries of a strip produced
+/// by `graph.cut(...)` or `graph.cut-edges(...)`. Each line can carry a
+/// crossing flag.
+///
+/// ```illustration
+/// #let g = samples.strip
+/// #let panel(root) = draw(g, unit: 1.8, draw-after: (g, bounds) => {
+///   overlays.seam-cuts(g, bounds, root: root, pad-y: 0.7,
+///     color: navy, flags: true, flag-scale: 1)
+/// })
+/// <<<#panel("bottom")
+/// >>>#samples.compare(("bottom", "top"), panel)
+/// ```
 /// -> content
 #let seam-cuts(
   /// Solved cut graph passed to `draw-after`. -> dictionary
@@ -349,15 +407,26 @@
   pad-y: 0.9,
   /// Explicit total seam height centered on boundary endpoints, or `auto`. -> auto | int | float
   height: auto,
-  /// Common root side of the seam cuts (`"bottom"` puts flags at top, `"top"` puts flags at bottom; matches `draw-annulus(root: ...)`). -> string
+  /// Root side. Flags appear opposite the root, at the top for `"bottom"`
+  /// and the bottom for `"top"`. Use the same `root` for `draw-annulus`. -> string
   root: "bottom",
   /// Whether to draw crossing pennant flags at the exit end of each seam. -> bool
   flags: true,
-  /// Flag side (`1` right-hand, `-1` left-hand); `auto` syncs with `root` so flags point right. -> auto | int
+  /// Use `1` for the right-hand side or `-1` for the left. With `auto` the
+  /// flags follow `root` so they point right. -> auto | int
   flag-side: auto,
   /// Flag scale multiplier. -> int | float
   flag-scale: 0.78,
-  /// Which boundary sides to decorate. -> array
+  /// Boundary sides on which to draw the seam.
+  ///
+  /// ```illustration
+  /// #let g = samples.strip
+  /// #draw(g, unit: 1.8, draw-after: (g, bounds) => {
+  ///   overlays.seam-cuts(g, bounds, sides: ("left",),
+  ///     height: 3, flag-side: 1, color: navy)
+  /// })
+  /// ```
+  /// -> array
   sides: ("left", "right"),
 ) = _impl.seam-cuts(
   solved-graph,
@@ -373,12 +442,24 @@
   sides: sides,
 )
 
-/// Draw shaded rounded boxes behind grouped boundary endpoints of a
-/// `graph.cut(...)` or `graph.cut-edges(...)` diagram.
+/// Draws a shaded, rounded box behind each group of boundary endpoints.
 ///
-/// Reads group keys from `boundary.data.crossings.at(boundary.crossing).group`,
-/// direct `boundary.data.group`, or dangling edge `data.group` (with `data.side`).
+/// For a strip produced by `graph.cut(...)` or `graph.cut-edges(...)`,
+/// the group key can occur in three locations.
 ///
+/// - `boundary.data.crossings.at(boundary.crossing).group` for one crossing.
+/// - `boundary.data.group` for the boundary.
+/// - `data.group` together with `data.side` on a dangling edge.
+///
+/// Matching colors identify endpoints that coincide on the annulus.
+///
+/// ```illustration
+/// #let g = samples.strip
+/// #draw(g, unit: 2, draw-after: (g, _) => {
+///   overlays.endpoint-clusters(g, pad-x: 0.35, pad-y: 0.35,
+///     fills: (p: aqua.lighten(60%), q: yellow.lighten(50%)))
+/// })
+/// ```
 /// -> content
 #let endpoint-clusters(
   /// Solved cut graph passed to `draw-after`. -> dictionary
@@ -402,17 +483,30 @@
   layer: layer,
 )
 
-/// Build a coordinate map `(x, y) => (x', y')` that glues the periodic strip
-/// `[bounds.left, bounds.right] x [bounds.bottom, bounds.top]` into a punctured
-/// annulus around `(0, 0)`.
+/// Builds a coordinate map `(x, y) => (x', y')` from a periodic strip to
+/// a punctured annulus centered at `(0, 0)`.
 ///
-/// Horizontal strip coordinate `x` maps linearly to angle starting at
-/// `seam-angle` (so `bounds.left` and `bounds.right` glue together along that
-/// ray), and transverse coordinate `y` maps to radius in `[r-in, r-out]`.
+/// - The horizontal coordinate runs from `bounds.left` to `bounds.right`.
+///   It maps linearly to angle starting at `seam-angle`, so both ends
+///   meet along the same ray.
+/// - The transverse coordinate runs from `bounds.bottom` to `bounds.top`
+///   and maps to a radius in `[r-in, r-out]`.
+///
+/// For equally spaced rows in the strip, the radial scale determines the
+/// spacing of the corresponding concentric circles.
 ///
 /// ```example
-/// #let m = overlays.annulus-map((left: -1, right: 1, bottom: -1, top: 1), r-in: 1.0, r-out: 2.0)
-/// #m((-1, 1)).len()
+/// #let bounds = (left: 0, right: 12, bottom: 0, top: 4)
+/// #let panel(mode) = cetz.canvas(length: 4mm, {
+///   let wrap = overlays.annulus-map(bounds, r-in: 0.5,
+///     r-out: 2.8, radial-scale: mode, seam-angle: 0deg)
+///   for y in range(5) {
+///     let ring = range(48).map(i => wrap((i / 4, y)))
+///     cetz.draw.line(..ring, close: true, stroke: navy + 0.7pt)
+///   }
+/// })
+/// <<<#panel("conformal")
+/// >>>#samples.compare(("linear", "area", "conformal"), panel)
 /// ```
 /// -> function
 #let annulus-map(
@@ -424,15 +518,21 @@
   r-out: 2.6,
   /// Angle of the glued periodic seam ray. -> angle
   seam-angle: 90deg,
-  /// Which edge of the strip shrinks to the inner puncture (`"bottom"` or `"top"`). -> string
+  /// Strip boundary mapped to the inner radius (`"bottom"` or `"top"`). -> string
   root: "bottom",
-  /// Angular sweep direction (`-1` CW matching $times.o$, `1` CCW matching $dot.o$); `auto` keeps the embedding orientation-preserving (`-1` for `"bottom"`, `1` for `"top"`). -> auto | int
+  /// Angular direction around the annulus.
+  ///
+  /// - `-1` goes clockwise ($times.o$).
+  /// - `1` goes counterclockwise ($dot.o$).
+  /// - `auto` preserves orientation by using `-1` for `"bottom"` and `1` for `"top"`. -> auto | int
   direction: auto,
   /// Shorthand for `radial-scale: "conformal"`. -> bool
   conformal: false,
-  /// Radial scaling law (`"linear"`, `"area"` equal-area bands, or `"conformal"`). -> auto | string
+  /// Radial scaling law. Use `"linear"` for equal radial spacing,
+  /// `"area"` for equal areas, or `"conformal"`. -> auto | string
   radial-scale: auto,
-  /// Power exponent applied to normalized transverse coordinate `v^radial-warp` (`< 1` expands the inner band). -> int | float
+  /// Exponent in `v^radial-warp` for the normalized transverse coordinate.
+  /// Use a value below `1` to expand the inner band. -> int | float
   radial-warp: 1.0,
 ) = _impl.annulus-map(
   bounds,
@@ -446,15 +546,23 @@
   radial-warp: radial-warp,
 )
 
-/// Transform a solved periodic cut graph into a native `linnest` annulus graph
-/// `(graph:, info:)` by mapping node positions, edge positions, and per-half-edge
-/// `route-points` onto the punctured ring.
+/// Maps a positioned periodic strip to a punctured annulus.
 ///
-/// The returned `graph` can be passed directly to `linnest.draw(...)` to retain
-/// Linnest's full WASM label-placement optimizer, momentum arrows, `pattern-fit`
-/// coils, and `crossing-under` gaps; `info` carries `map`, `seam-angle`, `root`,
-/// `direction`, `r-in`, `r-out`, and `puncture-radius` for `overlays.annulus-cut`.
+/// The map transforms node and edge positions and each half-edge's
+/// `route-points`. The result is a dictionary with two entries.
 ///
+/// - `graph` is a native Linnest graph. Rendering it with `linnest.draw(...)`
+///   preserves WebAssembly label placement, momentum arrows, `pattern-fit`
+///   coils, and `crossing-under` gaps.
+/// - `info` supplies `map`, `seam-angle`, `root`, `direction`, `r-in`,
+///   `r-out`, and `puncture-radius` for `overlays.annulus-cut`.
+///
+/// ```illustration
+/// #let g = samples.strip
+/// #let wrapped = overlays.to-annulus(g, canonical: true, samples: 12)
+/// #draw(wrapped.graph, unit: 5mm, node-label: none,
+///   draw-after: (_, _) => overlays.annulus-cut(wrapped.info, (<bot>, <top>)))
+/// ```
 /// -> dictionary
 #let to-annulus(
   /// Solved periodic cut graph returned by `layout(...)`. -> dictionary
@@ -463,13 +571,16 @@
   r-in: 1.0,
   /// Outer radius of the annulus in graph units. -> int | float
   r-out: 2.6,
-  /// Angle of the glued periodic seam ray (`auto` uses `-90deg` when `canonical: true`, else `90deg`). -> auto | angle
+  /// Seam angle. With `auto`, the angle is `-90deg` in canonical mode and
+  /// `90deg` otherwise. -> auto | angle
   seam-angle: auto,
-  /// Which edge of the strip shrinks to the inner puncture (`"bottom"`, `"top"`, `"auto"`, or `auto`). -> auto | string
+  /// Strip boundary mapped to the inner radius (`"bottom"`, `"top"`, `"auto"`, or `auto`). -> auto | string
   root: auto,
-  /// Canonical mode: bottom IS cut (`-90deg`), inward cross puncture ($times.o$, CW), auto vertical flip. -> bool
+  /// Use the canonical initial-state cut at the bottom (`-90deg`) with
+  /// an inward puncture ($times.o$, clockwise) and automatic vertical flipping. -> bool
   canonical: false,
-  /// Angular sweep direction (`-1` CW, `1` CCW); `auto` follows `canonical` / `root`. -> auto | int
+  /// Use `-1` for clockwise or `1` for counterclockwise.
+  /// With `auto` the direction follows `canonical` and `root`. -> auto | int
   direction: auto,
   /// Shorthand for `radial-scale: "conformal"`. -> bool
   conformal: false,
@@ -502,30 +613,23 @@
   puncture-radius: puncture-radius,
 )
 
-/// Draw a laid-out periodic cut graph (`graph.cut` / `graph.cut-edges`)
-/// embedded on a punctured annulus by gluing its left and right seams into a
-/// single rooted cut ray.
+/// Draws a periodic strip as an annulus with one rooted seam ray.
 ///
-/// Internally calls `overlays.to-annulus` and renders through native
-/// `linnest.draw`, automatically registering the central hole, seam ray, and
-/// `cuts` in `label-avoid` so Linnest's WASM label optimizer steers particle
-/// and momentum labels clear of overlays.
+/// The input is a positioned graph from `graph.cut` or `graph.cut-edges`.
+/// The `overlays.to-annulus` transformation identifies the left and right
+/// seams before `linnest.draw` renders the result.
+///
+/// The central hole, seam ray, and `cuts` are automatic `label-avoid`
+/// obstacles for the WebAssembly optimizer during particle and momentum
+/// label placement.
 ///
 /// ```example
-/// #let g = graph.build({
-///   graph.node(<a>, pos: graph.pos(x: -1, y: 0.7))
-///   graph.node(<b>, pos: graph.pos(x: -1, y: -0.7))
-///   graph.node(<c>, pos: graph.pos(x: 1, y: 0.7))
-///   graph.node(<d>, pos: graph.pos(x: 1, y: -0.7))
-///   graph.edge(<t>, graph.source(<a>), graph.sink(<c>))
-///   graph.edge(<b>, graph.source(<b>), graph.sink(<d>))
-///   graph.edge(<l>, graph.source(<a>), graph.sink(<b>))
-///   graph.edge(<r>, graph.source(<c>), graph.sink(<d>))
-///   graph.edge(<p1>, graph.source(<c>), graph.sink(<a>))
-///   graph.edge(<p2>, graph.source(<d>), graph.sink(<b>))
-/// })
-/// #let cut-g = graph.cut-edges(g, (p1: (group: "p1", y: 0.7), p2: (group: "p2", y: -0.7)), x: (left: -2.2, right: 2.2))
-/// #overlays.draw-annulus(layout(cut-g, steps: 0, epochs: 0), unit: 7mm, show-grid: true)
+/// #let g = samples.strip
+/// #let panel(canonical) = overlays.draw-annulus(g,
+///   unit: 5mm, samples: 12, canonical: canonical, show-grid: true,
+///   grid-rings: 3, grid-spokes: 8, grid-stroke: luma(210) + 0.4pt, seam-color: navy)
+/// <<<#panel(true)
+/// >>>#samples.compare((false, true), panel, captions: ("default", "canonical"))
 /// ```
 /// -> content
 #let draw-annulus(
@@ -535,23 +639,77 @@
   r-in: 1.0,
   /// Outer radius of the annulus in canvas units. -> int | float
   r-out: 2.6,
-  /// Angle of the glued periodic seam cut ray (`auto` uses `-90deg` when `canonical: true`, else `90deg`). -> auto | angle
+  /// Angle of the glued seam ray. With `auto`, the angle is `-90deg` in
+  /// canonical mode and `90deg` otherwise.
+  ///
+  /// ```illustration
+  /// #let g = samples.strip
+  /// #let panel(angle) = overlays.draw-annulus(g, unit: 5mm,
+  ///   samples: 12, seam-angle: angle, root: "top", direction: 1)
+  /// <<<#panel(90deg)
+  /// >>>#samples.compare((0deg, 90deg), panel)
+  /// ```
+  /// -> auto | angle
   seam-angle: auto,
-  /// Which edge of the strip shrinks to the inner puncture (`"bottom"`, `"top"`, `"auto"`, or `auto` which follows `canonical`). -> auto | string
+  /// The side that becomes the inner puncture. Choose `"bottom"`, `"top"`,
+  /// `"auto"`, or `auto`. The last follows `canonical`. -> auto | string
   root: auto,
-  /// Canonical forward-scattering mode: always places the initial-state cut ray at the bottom (`-90deg`) with an inward cross puncture ($times.o$, CW) and automatically flips vertically (`root: "auto"`) when needed so the core sits on top. -> bool
+  /// Whether to use the canonical forward-scattering view. It places the
+  /// initial-state ray at the bottom (`-90deg`) with an inward puncture
+  /// ($times.o$, clockwise). With `root: "auto"` the strip flips vertically
+  /// when needed to put the core on top. -> bool
   canonical: false,
-  /// Angular sweep direction (`-1` CW matching $times.o$, `1` CCW matching $dot.o$); `auto` uses `-1` in `canonical` mode, otherwise stays orientation-preserving. -> auto | int
+  /// Angular direction around the annulus.
+  ///
+  /// - `-1` goes clockwise ($times.o$).
+  /// - `1` goes counterclockwise ($dot.o$).
+  /// - `auto` uses `-1` in canonical mode and preserves orientation otherwise. -> auto | int
   direction: auto,
-  /// Shorthand for `radial-scale: "conformal"`. -> bool
+  /// Shorthand for `radial-scale: "conformal"`.
+  ///
+  /// ```illustration
+  /// #let g = samples.strip
+  /// #let panel(on) = overlays.draw-annulus(g, unit: 5mm,
+  ///   samples: 12, r-in: 0.6, r-out: 2.6, conformal: on, show-grid: true)
+  /// <<<#panel(true)
+  /// >>>#samples.compare((false, true), panel, captions: ("linear", "conformal"))
+  /// ```
+  /// -> bool
   conformal: false,
-  /// Radial scaling law (`"linear"`, `"area"` equal-area bands, or `"conformal"`). -> auto | string
+  /// Radial scaling law. Use `"linear"` for equal radial spacing,
+  /// `"area"` for equal areas, or `"conformal"`. -> auto | string
   radial-scale: auto,
-  /// Power exponent applied to normalized transverse coordinate `v^radial-warp` (`< 1` expands the inner band). -> int | float
+  /// Exponent in `v^radial-warp` for the normalized transverse coordinate.
+  /// Values below `1` expand the inner band.
+  ///
+  /// ```illustration
+  /// #let g = map(samples.strip, node: (
+  ///   a: (pos: pos(x: -1, y: 0.1),),
+  ///   c: (pos: pos(x: 1, y: 0.1),),
+  /// ))
+  /// #let panel(warp) = overlays.draw-annulus(g, unit: 5mm, samples: 12,
+  ///   show-grid: true, radial-warp: warp, dangling-tangent: "straight")
+  /// <<<#panel(0.5)
+  /// >>>#samples.compare((0.5, 2), panel)
+  /// ```
+  /// -> int | float
   radial-warp: 1.0,
-  /// Proportional horizontal stretch factor applied to external / seam-margin legs before wrapping (`> 1` widens the angular arc around the seam ray). -> int | float
+  /// Horizontal stretch factor for external legs before the annulus
+  /// transformation. Values above `1` increase the angular separation of
+  /// vertices on opposite sides of the seam.
+  ///
+  /// ```illustration
+  /// #let g = samples.strip
+  /// #let panel(x) = overlays.draw-annulus(g, unit: 5mm,
+  ///   external-stretch: x, canonical: true, samples: 12)
+  /// <<<#panel(3)
+  /// >>>#samples.compare((1, 3), panel)
+  /// ```
+  /// -> int | float
   external-stretch: 2.0,
-  /// Tangent constraint for dangling seam legs (`"horizontal"` glues $C^1$-smoothly across the seam ray; `"straight"` uses straight strip segments). -> string
+  /// Tangent constraint at the seam. The `"horizontal"` setting gives
+  /// a $C^1$ join across the ray, while `"straight"` gives straight
+  /// segments in the strip. -> string
   dangling-tangent: "horizontal",
   /// CeTZ canvas length unit. -> int | float | length
   unit: 8mm,
@@ -559,7 +717,17 @@
   padding: 0.5,
   /// Curve sampling resolution per edge before Hobby spline refitting. -> int
   samples: 18,
-  /// Optional edge-style callback, dictionary, or layer array. -> auto | function | dictionary | array
+  /// Optional edge-style callback, dictionary, or layer array.
+  ///
+  /// ```illustration
+  /// #let g = samples.strip
+  /// #overlays.draw-annulus(g, unit: 6mm, samples: 12, padding: 0.6,
+  ///   edge-style: (stroke: navy + 1pt,),
+  ///   source-style: (stroke: teal + 1pt,), sink-style: (stroke: navy + 1pt,),
+  ///   node-radius: 0.22, node-fill: white, node-stroke: navy,
+  ///   seam-thickness: 1.4pt, seam-pad: 0.7)
+  /// ```
+  /// -> auto | function | dictionary | array
   edge-style: auto,
   /// Optional source-style callback, dictionary, or layer array. -> auto | function | dictionary | array
   source-style: auto,
@@ -578,7 +746,16 @@
   node-fill: white,
   /// Default internal vertex stroke. -> stroke | none
   node-stroke: rgb("#18181b") + 0.95pt,
-  /// Optional per-node style dictionary or callback `(node) => (radius:, fill:, stroke:)`. -> none | dictionary | function
+  /// Optional per-node style dictionary or callback `(node) => (radius:, fill:, stroke:)`.
+  ///
+  /// ```illustration
+  /// #let g = samples.strip
+  /// #overlays.draw-annulus(g, unit: 5mm, samples: 12,
+  ///   edge-stroke: navy + 1pt, node-style: (fill: yellow, radius: 0.35),
+  ///   node-label: n => str(n.name), node-label-style: (padding: 0,),
+  ///   show-seam: false, show-flag: false)
+  /// ```
+  /// -> none | dictionary | function
   node-style: none,
   /// Optional node label content or callback `(node) => content`. -> none | content | function
   node-label: none,
@@ -612,15 +789,35 @@
   grid-spokes: 4,
   /// Stroke for the optional polar reference grid. -> stroke
   grid-stroke: 0.35pt + rgb("#e4e4e7"),
-  /// Optional declarative final-state cuts radiating from the shared central puncture; each entry is an edge array or `(edges:, color:, dash:, overhang:, ...)` dictionary. -> array
+  /// Final-state cuts from the shared central puncture. For each cut, give
+  /// an edge array or a dictionary `(edges:, color:, dash:, overhang:, ...)`.
+  ///
+  /// ```illustration
+  /// #let g = samples.strip
+  /// #overlays.draw-annulus(g, unit: 5mm, samples: 12,
+  ///   cuts: ((edges: (<bot>, <top>), color: maroon),),
+  ///   seam-color: navy, cluster-radius: 0.36, cluster-fills: (p: aqua, q: yellow))
+  /// ```
+  /// -> array
   cuts: (),
   /// Optional override for `linnest.draw`'s `label-collision-padding`. -> auto | int | float
   label-collision-padding: auto,
-  /// Forwarded to `linnest.draw(debug-label-collisions: ...)` to visualize label collision boxes. -> bool
+  /// Forwarded to `linnest.draw(debug-label-collisions: ...)` to visualize label collision boxes.
+  ///
+  /// ```illustration
+  /// #let g = samples.strip
+  /// #overlays.draw-annulus(g, unit: 6mm, samples: 12,
+  ///   edge-label: e => if e.edge.name == <top> { [$k$] },
+  ///   edge-label-style: (padding: 0.12,),
+  ///   debug-label-collisions: true, label-collision-padding: 0.2)
+  /// ```
+  /// -> bool
   debug-label-collisions: false,
-  /// Optional post-draw callback receiving `(graph:, annulus-graph:, map:, nodes:, bounds:, seam-angle:, root:, direction:, r-in:, r-out:, puncture-radius:, drawn-bounds:)`,
-  /// where `bounds` is the flat strip's and `drawn-bounds` the rendered
-  /// annulus's, as `linnest.draw` passes to its `draw-after`. An array of CeTZ
+  /// Callback for additional drawing after the graph. Its argument is
+  /// `(graph:, annulus-graph:, map:, nodes:, bounds:, seam-angle:, root:,
+  /// direction:, r-in:, r-out:, puncture-radius:, drawn-bounds:)`. Here
+  /// `bounds` belongs to the flat strip and `drawn-bounds` to the rendered
+  /// annulus, as `linnest.draw` passes to its `draw-after`. An array of CeTZ
   /// elements is drawn as is. -> none | array | function
   draw-after: none,
   /// Further named `linnest.draw` options, such as `show-half-edge-ids`,
@@ -678,13 +875,20 @@
   ..draw-options,
 )
 
-/// Draw a final-state cut ray radiating from the shared central puncture of
-/// `overlays.draw-annulus` through `edges` and exiting outside `r-out` with an
-/// oriented crossing pennant flag.
+/// Draws a final-state cut from the shared puncture through `edges`.
 ///
-/// Call inside `draw-annulus(..., draw-after: info => overlays.annulus-cut(info, edges))`
-/// or declaratively via `draw-annulus(..., cuts: ((edges: ..., color: ...),))`.
+/// The ray extends beyond `r-out` and ends in an oriented pennant.
+/// The `overlays.draw-annulus` function supports two ways to include it.
 ///
+/// - List it in `draw-annulus(..., cuts: ((edges: ..., color: ...),))`.
+/// - Call `draw-annulus(..., draw-after: info => overlays.annulus-cut(info, edges))`.
+///
+/// ```illustration
+/// #let g = samples.strip
+/// #overlays.draw-annulus(g, unit: 5mm, samples: 12,
+///   draw-after: info => overlays.annulus-cut(info, (<bot>, <top>),
+///     color: teal, flag-scale: 1.2, overhang: 1))
+/// ```
 /// -> content
 #let annulus-cut(
   /// Context dictionary passed by `draw-annulus` to `draw-after`. -> dictionary
@@ -699,15 +903,16 @@
   thickness: 1.05pt,
   /// Radial extension outside `info.r-out` in canvas units. -> int | float
   overhang: 0.72,
-  /// Edge traversal order (`"auto"` sweeps outward from `info.root`, `"given"` keeps caller order). -> string
+  /// Use `"auto"` to sweep outward from `info.root` or `"given"` to
+  /// keep the order of `edges`. -> string
   order: "auto",
-  /// Flag side (`1` right-hand, `-1` left-hand); `auto` matches `info.direction`. -> auto | int
+  /// Flag side (`1` right-hand, `-1` left-hand). The default `auto` matches `info.direction`. -> auto | int
   side: auto,
   /// Whether to draw the crossing pennant flag at the outer tip. -> bool
   flag: true,
   /// Scale multiplier for the pennant flag. -> int | float
   flag-scale: 0.88,
-  /// Puncture rim trim radius; `auto` inherits `info.puncture-radius`. -> auto | length | int | float
+  /// Puncture rim trim radius. The default `auto` inherits `info.puncture-radius`. -> auto | length | int | float
   puncture-radius: auto,
 ) = _impl.annulus-cut(
   info,
@@ -723,41 +928,86 @@
   puncture-radius: puncture-radius,
 )
 
-/// Wrap `source-style` and `sink-style` so cut edges render as cleanly split
-/// half-edge pairs `{h, iota(h)}` with butt caps and negative-space separation
-/// (default `endpoint: "none"`, `gap: 0.40`), plus optional delicate endpoint
-/// marks (`"hairline"`, `"bar"`, `"slash"`, `"diamond"`, `"diamond-solid"`,
-/// `"bead"`, or a custom CeTZ mark dictionary) and optional dotted pairing link.
+/// Builds source and sink styles that leave a gap across each cut edge.
 ///
-/// Pass a style bundle dictionary (such as the return value of
-/// `physics.style(...)`) as `style` — all other keys (`edge-label`,
-/// `edge-label-style`, etc.) are preserved so the returned dictionary can be
-/// spread directly into `graph.style(g, ..overlays.cut-edge-style(phys, cut-ids))`.
+/// The default `gap: 0.40` separates the two half-edges at the cut.
+/// Solid strokes end in butt caps. Optional endpoint marks or a dotted
+/// link can indicate the pairing.
 ///
-/// Set `initial-state: true` (or supply `seam-color`) to style dangling
-/// initial-state / seam half-edges automatically:
-/// - on an *open flat strip*, they run flush into the seam line (`open-gap: 0.0`, no orphan bridge),
-/// - on a *glued annulus* (`overlays.to-annulus` / `overlays.draw-annulus`), they automatically split symmetrically by `gap / 2` across the seam ray.
+/// For a style bundle, the wrapper preserves other keys such as `edge-label`
+/// and `edge-label-style`. Spread the result directly into
+/// `graph.style(g, ..overlays.cut-edge-style(phys, cut-ids))`.
 ///
+/// To include dangling initial-state legs, set `initial-state: true` or
+/// supply `seam-color`.
+///
+/// - On an open strip, `open-gap: 0.0` extends each leg to the seam.
+/// - On an annulus from `overlays.to-annulus` or `overlays.draw-annulus`,
+///   each half stops `gap / 2` short of the seam ray.
+///
+/// ```illustration
+/// #let g = samples.link-graph()
+/// #let panel(mark) = draw(g, unit: 2,
+///   ..overlays.cut-edge-style((stroke: navy + 1.2pt,), (<e>,),
+///     gap: 0.9, endpoint: mark))
+/// <<<#panel("bar")
+/// >>>#samples.compare(("none", "hairline", "bar", "slash", "diamond", "diamond-solid", "bead"), panel, columns: 4)
+/// ```
 /// -> dictionary
 #let cut-edge-style(
-  /// Style bundle dictionary with `source-style`/`sink-style`, or a single edge-style callback/dict. -> dictionary | function
+  /// A bundle with `source-style` and `sink-style`, or one edge style
+  /// given as a dictionary or callback. -> dictionary | function
   style,
   /// Edge labels, string names, or numeric IDs crossed by the final-state cut. -> array
   cut-edges,
   /// Final-state cut endpoint paint (used when `endpoint` is not `"none"`). -> color
   color: rgb("#dc2626"),
-  /// Also apply half-edge cut styling to dangling initial-state / seam half-edges. -> bool
+  /// Also apply half-edge cut styling to dangling initial-state / seam half-edges.
+  ///
+  /// ```illustration
+  /// #let g = samples.strip
+  /// #draw(g, unit: 2, ..overlays.cut-edge-style((stroke: navy,), (),
+  ///   initial-state: true, seam-color: teal, open-gap: 0.4,
+  ///   open-endpoint: "bar", show-open-bridge: true))
+  /// ```
+  /// -> bool
   initial-state: false,
   /// Endpoint paint for initial-state / seam half-edges (`auto` uses `rgb("#2563eb")` when `initial-state: true`). -> auto | color
   seam-color: auto,
-  /// Total arc-length split gap centered on paired cut edges and glued annulus seams (`gap / 2` per half-edge). -> int | float
+  /// Total arc-length split gap centered on paired cut edges and glued annulus seams (`gap / 2` per half-edge).
+  ///
+  /// ```illustration
+  /// #let g = samples.link-graph()
+  /// #let panel(gap) = draw(g, unit: 2,
+  ///   ..overlays.cut-edge-style((stroke: navy + 1pt,), (<e>,),
+  ///     gap: gap, endpoint: "bead", bead-fill: yellow, bead-scale: 0.6,
+  ///     bead-stroke: navy + 0.6pt, show-bridge: true, bridge-color: gray))
+  /// <<<#panel(0.6)
+  /// >>>#samples.compare((0.6, 1.4), panel)
+  /// ```
+  /// -> int | float
   gap: 0.40,
-  /// Split gap override for dashed/dotted strokes (`auto` widens to `max(gap, 0.78)` so the break exceeds the dash pitch; `none` uses `gap`). -> auto | none | int | float
+  /// Gap width for dashed or dotted strokes.
+  ///
+  /// - `auto` uses `max(gap, 0.78)` to distinguish the cut from ordinary dashes.
+  /// - `none` keeps `gap`.
+  /// - A number sets the gap directly.
+  ///
+  /// ```illustration
+  /// #let g = samples.link-graph()
+  /// #let dashed = (stroke: (paint: navy, dash: "dashed", thickness: 1pt),)
+  /// #let panel(gap) = draw(g, unit: 2, ..overlays.cut-edge-style(
+  ///   dashed, (<e>,), dashed-gap: gap, endpoint: "bar"))
+  /// <<<#panel(0.4)
+  /// >>>#samples.compare((0.4, 1.4), panel)
+  /// ```
+  /// -> auto | none | int | float
   dashed-gap: auto,
-  /// Split trim applied to open (non-glued) dangling seam half-edges (`0.0` runs flush into the seam wall). -> int | float
+  /// Trim on open seam half-edges. At `0.0`, each leg extends to the seam. -> int | float
   open-gap: 0.0,
-  /// Endpoint glyph preset for paired cuts & glued seams (`"none"`, `"hairline"`, `"bar"`, `"slash"`, `"diamond"`, `"diamond-solid"`, `"bead"`, or a CeTZ mark dict). -> none | string | dictionary
+  /// Marks on paired cuts and glued seams. Choose `"none"`, `"hairline"`,
+  /// `"bar"`, `"slash"`, `"diamond"`, `"diamond-solid"`, or `"bead"`.
+  /// A custom CeTZ mark dictionary is also valid. -> none | string | dictionary
   endpoint: "none",
   /// Endpoint glyph preset for open (non-glued) seams (`auto` uses `"none"`). -> auto | none | string | dictionary
   open-endpoint: auto,
@@ -769,7 +1019,7 @@
   bridge-color: luma(165),
   /// Fill paint for hollow endpoint presets (`"bead"`, `"diamond"`). -> color | none
   bead-fill: white,
-  /// Stroke override for endpoint glyphs; `auto` derives from `color` / `seam-color`. -> auto | stroke | none
+  /// Endpoint stroke. With `auto`, the paint comes from `color` or `seam-color`. -> auto | stroke | none
   bead-stroke: auto,
   /// CeTZ mark scale used by `endpoint: "bead"`. -> int | float
   bead-scale: 0.56,
@@ -792,20 +1042,32 @@
   bead-scale: bead-scale,
 )
 
-/// Wrap `source-style` and `sink-style` so every unpaired (dangling) half-edge
-/// in a standalone graph carries a delicate termination mark (default
-/// `endpoint: "hairline"`) at its open end, with optional trim `gap` and
-/// dotted pairing link.
+/// Marks the free end of every dangling half-edge in a standalone graph.
 ///
+/// The wrapper applies to both `source-style` and `sink-style`. The default
+/// `endpoint: "hairline"` draws a perpendicular tick. The `gap` option
+/// trims each end, with an optional dotted link across the trimmed part.
+///
+/// ```illustration
+/// #let g = samples.strip
+/// #let panel(mark) = draw(g, unit: 1.6,
+///   ..overlays.half-edge-style((stroke: navy + 1pt,),
+///     endpoint: mark, gap: 0.3, color: teal))
+/// <<<#panel("bead")
+/// >>>#samples.compare(("hairline", "bead"), panel)
+/// ```
 /// -> dictionary
 #let half-edge-style(
-  /// Style bundle dictionary with `source-style`/`sink-style`, or a single edge-style callback/dict. -> dictionary | function
+  /// A bundle with `source-style` and `sink-style`, or one edge style
+  /// given as a dictionary or callback. -> dictionary | function
   style,
   /// Endpoint mark paint. -> color
   color: rgb("#18181b"),
-  /// Optional total split gap (trims each dangling open end by `gap / 2`; `0` places the mark right at the open tip). -> int | float
+  /// Each open end is trimmed by `gap / 2`. At `0`, the mark lies at the
+  /// original endpoint. -> int | float
   gap: 0.0,
-  /// Endpoint glyph preset (`"hairline"`, `"none"`, `"bar"`, `"slash"`, `"diamond"`, `"diamond-solid"`, `"bead"`, or a CeTZ mark dict). -> none | string | dictionary
+  /// A CeTZ mark dictionary or a preset. Choose `"hairline"`, `"none"`,
+  /// `"bar"`, `"slash"`, `"diamond"`, `"diamond-solid"`, or `"bead"`. -> none | string | dictionary
   endpoint: "hairline",
   /// Whether to draw a faint dotted link across the trimmed tip (`gap / 2`). -> bool
   show-bridge: false,
@@ -813,7 +1075,7 @@
   bridge-color: luma(165),
   /// Fill paint for hollow endpoint presets (`"bead"`, `"diamond"`). -> color | none
   bead-fill: white,
-  /// Stroke override for endpoint glyphs; `auto` derives from `color`. -> auto | stroke | none
+  /// Endpoint stroke. With `auto`, the paint comes from `color`. -> auto | stroke | none
   bead-stroke: auto,
   /// CeTZ mark scale used by `endpoint: "bead"`. -> int | float
   bead-scale: 0.54,

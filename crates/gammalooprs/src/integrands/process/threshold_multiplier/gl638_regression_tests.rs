@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use momtrop::float::MomTropFloat;
+use feynkit_tropical::float::MomTropFloat;
 use symbolica::parse;
 use symbolica::prelude::SingleFloat;
 

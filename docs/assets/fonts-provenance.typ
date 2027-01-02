@@ -37,7 +37,27 @@ Each family is distributed under the SIL Open Font License 1.1. The accompanying
 unaltered upstream license and copyright notices. Retain these files when copying
 the font directory. Source hashes for the notices appear below.
 
+== Hanken Grotesk for Typst documents
+
+The titles of the Kurvst, Linnest and Tydenso manuals and showcases use Hanken
+Grotesk 3.014. Typst does not read WOFF2, so `fonts/` also holds five static TTF
+faces, upright 400, 500, 600, 700 and 800, for
+`typst compile --font-path docs/assets/fonts`. `fonts.css` does not declare them.
+The files and `fonts/Hanken-Grotesk-OFL.txt`, the license, are
+unmodified copies from commit `1ab416e82130b2d3ddb7710abf7ceabf07156a13` of
+#link("https://github.com/marcologous/hanken-grotesk/tree/1ab416e82130b2d3ddb7710abf7ceabf07156a13")[the upstream repository],
+which the pinned nixpkgs `hanken-grotesk` package also uses. SHA-256 values:
+
+- `HankenGrotesk-Regular.ttf`: `99a84612ce3370ca120efec3b7c911cb823f649ec3c869ae4683f03c3358ada2`
+- `HankenGrotesk-Medium.ttf`: `18a0a3237bf5afdde6ad9e3a2bebfc9d0491009f33a92ff83ca9d2fa82d3478d`
+- `HankenGrotesk-SemiBold.ttf`: `75e1223787e55e4b1ff3ad11a926cf001a7df77960e56f4898c91bcc44bed20f`
+- `HankenGrotesk-Bold.ttf`: `b5721ccd0bb8e628c14d8e14791f1c8765c95789a9555ee41338e28c8482726d`
+- `HankenGrotesk-ExtraBold.ttf`: `0ca0cfa8d48f931c0d11ce2622e050f4fce3d7e88f10c22e2703e92a1f7d0492`
+- `Hanken-Grotesk-OFL.txt`: `e02ccb89a86839b22feff7872ff5cc355cc0f58318d29eee20e2cf83a612f16d`
+
 == Reproduction and verification
+
+These steps apply to the WOFF2 files.
 
 Download the source paths below from the pinned commit. Validate their SHA-256
 and Git blob SHA-1 (SHA-1 of the Git blob header followed by the original bytes).

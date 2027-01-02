@@ -1,26 +1,39 @@
 #import "../../shared.typ": callout
 
+#let linnest-version = toml("/crates/linnest/typst/typst.toml").package.version
+
 #let quickstart-typst = [
 = Using Linnet from Typst
 
-Linnest brings Linnet's graph model, layout algorithms, and generic drawing styles into Typst
-through a bundled WebAssembly plugin. This first document draws two nodes joined by one internal
-edge.
-
-#callout("Bundled source package", [
-  Linnest `0.1.0` is not currently published on Typst Universe. Keep the repository's complete
-  `crates/linnest/typst/` directory together: its Typst sources load the adjacent `linnest.wasm`
-  plugin. Typst `0.15.0` or newer is required.
-])
+Linnest provides Linnet's graph model and layout algorithms in Typst
+through a bundled WebAssembly plugin. This example draws a propagator
+with momentum $p$ between two labeled vertices.
 
 == Create the document
 
-From a GammaLoop checkout, save this as `linnest-quickstart.typ` in the repository root:
+Linnest requires Typst `0.15.0` or later. If version #raw(linnest-version)
+is available on Typst Universe, start `linnest-quickstart.typ` with the
+following import.
+
+#raw(
+  "#import \"@preview/linnest:" + linnest-version + "\": draw, graph, layout",
+  lang: "typ",
+  block: true,
+)
+
+On first compilation, Typst downloads Linnest, its WebAssembly plugins,
+and Kurvst for curve rendering. If this version is awaiting publication
+on Typst Universe, use the instructions under _Local GammaLoop checkout_
+below.
+
+== Define the graph
+
+Add the following definition after the import. The edge name
+`<propagator>` identifies the edge in queries, while `label` specifies
+its visible content.
 
 // docs-example: syntax linnet-typst-quickstart
 ```typ
-#import "crates/linnest/typst/src/lib.typ": draw, graph, layout
-
 #let g = graph.build({
   graph.node(<left>, label: [left])
   graph.node(<right>, label: [right])
@@ -38,21 +51,34 @@ From a GammaLoop checkout, save this as `linnest-quickstart.typ` in the reposito
 }
 ```
 
-On this page the example is live: click it to edit, press Play or Ctrl/Cmd+Enter to render it
-in your browser, and press Reset to restore the original. To edit a DOT graph and watch its layout
-update, open the #link("playground/")[Linnet playground].
+Calling `graph.style` inside `context` measures the label in the document's
+text style before layout. The original graph `g` remains available for
+queries and subgraph selection.
 
-Compile it from the same repository root:
+#callout("Live example", [
+  The editor includes the import. Edit the code and press Play or
+  Ctrl/Cmd+Enter to recompile. Reset restores the original example.
+  The #link("playground/")[Linnet playground] accepts DOT input and
+  displays the resulting layout.
+])
+
+== Compile the PDF
 
 // docs-example: syntax
 ```sh
-typst compile --root . linnest-quickstart.typ linnest-quickstart.pdf
+typst compile linnest-quickstart.typ
 ```
 
-The PDF should contain two labeled nodes and one labeled edge. Construction, layout, and drawing
-are separate stages: keep the graph value when you need queries or subgraphs before rendering it.
+#callout("Local GammaLoop checkout", [
+  Save the file in the repository root and replace the package path in
+  the import with `"crates/linnest/typst/src/lib.typ"`. Compile with
+  `typst compile --root . linnest-quickstart.typ`. Keep both
+  `crates/linnest/typst/` and `crates/kurvst/typst/` intact so the source
+  files can load the adjacent `.wasm` plugins.
+])
 
-Continue with the #link("guides/linnest/")[Linnest guide] for DOT parsing, explicit styling, and
-subgraph drawing, then use the #link("reference/typst/")[Typst API reference] for graph, layout,
-drawing, subgraph, and application-template composition.
+The #link("guides/linnest/")[Linnest guide] covers DOT input, styling,
+and subgraph selection. The #link("reference/typst/")[Typst API reference]
+documents graph construction, layout, drawing, subgraphs, and application
+templates.
 ]

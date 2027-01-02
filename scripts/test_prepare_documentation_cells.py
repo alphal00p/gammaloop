@@ -139,6 +139,63 @@ class Matrix:
             tokens(bindings.replace('"../src/', '"/crates/linnest/typst/src/')),
         )
 
+    def test_published_linnest_prelude_provides_the_example_scope(self):
+        root = Path(__file__).resolve().parents[1]
+        manual = (root / cells.LINNEST_MANUAL).read_text()
+        start = manual.index("=== Choose an import path")
+        block = manual[manual.index("#raw(", start) : manual.index("lang:", start)]
+        published = "".join(map(json.loads, re.findall(r'"(?:\\.|[^"\\])*"', block)))
+        scope = (root / "crates/linnest/typst/docs/example-scope.typ").read_text()
+        # The wildcard replaces the scope's selected names; the rest is the same.
+        self.assertEqual(
+            published.splitlines(),
+            [
+                '#import "@preview/cetz:0.5.1" as cetz',
+                '#import "@preview/linnest:": *',
+                "#import graph: *",
+                "#let options = layouts.options",
+            ],
+        )
+        for line in (published.splitlines()[index] for index in (0, 2, 3)):
+            self.assertIn(line + "\n", scope)
+
+    def test_typst_quickstart_runs_with_the_import_it_shows(self):
+        root = Path(__file__).resolve().parents[1]
+        page = "docs/products/linnet/content/quickstart-typst.typ"
+        text = (root / page).read_text()
+        shown = re.search(
+            r'"#import \\"@preview/linnest:" \+ linnest-version \+ "\\": (.+)",', text
+        )
+        contexts = tomllib.loads((root / "docs/documentation-cells.toml").read_text())
+        self.assertEqual(
+            contexts["cell"][f"{page}:1"]["prefix"],
+            f'#import "/crates/linnest/typst/src/lib.typ": {shown[1]}\n',
+        )
+
+    def test_linnest_manual_cells_import_files_of_the_package(self):
+        root = Path(__file__).resolve().parents[1]
+        package = root / "crates/linnest/typst"
+        contexts = tomllib.loads((root / "docs/documentation-cells.toml").read_text())
+        imports = []
+        for cell in cells.inventory(root):
+            if cell["file"] != cells.LINNEST_MANUAL or contexts["cell"][cell["id"]].get(
+                "reason"
+            ):
+                continue
+            # The manual evaluates each example beside itself, as cells run.
+            directory = (root / cell["path"]).parent
+            self.assertEqual(directory, (root / cells.LINNEST_MANUAL).parent)
+            self.assertFalse((root / cell["path"]).exists())
+            for target in re.findall(r'#import "([^@"][^"]*)"', cell["source"]):
+                with self.subTest(cell=cell["id"], target=target):
+                    # A root path would not resolve in the published package.
+                    self.assertFalse(target.startswith("/"))
+                    path = (directory / target).resolve()
+                    self.assertTrue(path.is_relative_to(package))
+                    self.assertTrue(path.is_file())
+                    imports.append(target)
+        self.assertEqual(imports, ["../examples/map-style.typ"] * 2)
+
     def test_tidy_keeps_hidden_execution_and_display_only_lines_distinct(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -201,6 +258,7 @@ class Matrix:
             with self.subTest(cell=cell["id"]):
                 self.assertEqual(cell["product"], "linnet")
                 self.assertEqual(cell["prefix"], cells.LINNEST_EXAMPLE_PREFIX)
+                self.assertEqual(cell["path"], cells.LINNEST_CELL_PATH)
                 self.assertIs(cell["contentPreview"], True)
                 self.assertNotIn("html.frame", cell["source"])
                 self.assertFalse(cell["source"].startswith((" ", "\n")))

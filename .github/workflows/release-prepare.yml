@@ -1,0 +1,130 @@
+name: Prepare release
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - LICENSE
+      - README.md
+      - "assets/**"
+      - pyproject.toml
+      - release-plz.toml
+      - uv.lock
+      - "crates/**"
+      # Tydenso's Typst package version follows its nested Cargo workspace.
+      - "tydenso/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-prepare-main
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    name: Open or update release PR
+    if: github.repository == 'alphal00p/gammaloop'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select current stable Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          cargo --version
+
+      - name: Prepare release pull request
+        id: release-plz
+        uses: release-plz/action@2eb1d8bcb770b4c48ccfaad919734b38b51958c9 # v0.5.131
+        with:
+          command: release-pr
+          version: 0.3.160
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      # release-plz bumps the Cargo versions of the crates that build Typst
+      # plugins, whose typst.toml versions must follow them.
+      - name: Sync Typst package versions on the release pull request
+        if: steps.release-plz.outputs.prs_created == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_PR: ${{ steps.release-plz.outputs.pr }}
+        run: |
+          set -euo pipefail
+          branch="$(jq --raw-output .head_branch <<< "${RELEASE_PR}")"
+          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --force "${remote}" "refs/heads/${branch}"
+          git switch --discard-changes --force-create "${branch}" FETCH_HEAD
+          # A failing command substitution stops the step, unlike a process
+          # substitution.
+          output="$(python3 .github/scripts/typst_packages.py sync-versions)"
+          if [[ -z "${output}" ]]; then
+            echo "Typst package versions already match on ${branch}"
+            exit 0
+          fi
+          mapfile -t changed <<< "${output}"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "${changed[@]}"
+          git commit -m "sync Typst package versions"
+          git push "${remote}" "HEAD:refs/heads/${branch}"
+
+      # The version bumps also change the versioned package IDs that
+      # nix/dyndrv-ci-graph.json records and NixCI compares byte for byte.
+      # Regenerating it needs Nix on x86_64-linux, which this job does not run.
+      # The Typst manuals show their package version, and this job, which holds
+      # a write token, does not install Typst to recompile them either.
+      - name: Ask the release pull request to regenerate the CI graphs and Typst manuals
+        if: steps.release-plz.outputs.prs_created == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PR: ${{ steps.release-plz.outputs.pr }}
+        run: |
+          set -euo pipefail
+          number="$(jq --raw-output .number <<< "${RELEASE_PR}")"
+          marker='<!-- gammaloop-release-ci-update -->'
+          comments="$(gh pr view "${number}" --repo "${GITHUB_REPOSITORY}" --json comments \
+            --jq '.comments[].body')"
+          if grep --quiet --fixed-strings -- "${marker}" <<< "${comments}"; then
+            exit 0
+          fi
+          {
+            echo "${marker}"
+            cat <<'BODY'
+          Once the versions of this pull request are final, regenerate these files on its
+          branch and push them before merging:
+
+          - [ ] **CI graph.** Run `just ci-update` on an `x86_64-linux` host. The version bumps
+            change the versioned package IDs in `nix/dyndrv-ci-graph.json`, which NixCI
+            compares byte for byte. On macOS, `just ci-update` leaves that file unchanged.
+          - [ ] **Typst manuals.** With Typst 0.15.1, recompile the `manual.pdf` of every package
+            whose `typst.toml` version changed:
+
+            ```sh
+            typst compile --ignore-system-fonts --font-path docs/assets/fonts --creation-timestamp 0 --root . crates/kurvst/typst/docs/manual.typ
+            typst compile --ignore-system-fonts --font-path docs/assets/fonts --creation-timestamp 0 --root . crates/linnest/typst/docs/manual.typ
+            typst compile --ignore-system-fonts --font-path docs/assets/fonts --creation-timestamp 0 --root . tydenso/typst/manual.typ
+            ```
+
+            Then run `python3 .github/scripts/typst_packages.py validate --all`. The release
+            workflow's `Validate release source` job runs the same check, so it rejects a
+            manual of another version before anything is tagged.
+          BODY
+          } | gh pr comment "${number}" --repo "${GITHUB_REPOSITORY}" --body-file -

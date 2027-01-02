@@ -1,9 +1,10 @@
 [package]
 name = "linnet"
-version = "0.17.0"
+version = "0.18.0"
 edition = "2021"
 description = "A library for working with half-edge data structures, and subgraphs, and drawing them"
 license = "MIT"
+repository.workspace = true
 # nauty-derived fixtures (Apache-2.0) and the tests that read them stay out of the package, as
 # does the DOT corpus test, which reads GammaLoop fixtures from the repository, with its snapshot
 exclude = [

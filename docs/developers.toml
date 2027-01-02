@@ -287,7 +287,12 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-12-23: runtime-settings validation also rejects non-positive or non-finite UV-localisation widths and a non-finite squared width ratio; warm-up and runtime ownership boundaries are unchanged.
 # No-impact attestation 2026-12-20: LmbMultiChannelingSetup warm-up mass helper calls initialize_model_values on its scratch parameter copy; ProcessIntegrand runtime and warm-up contracts are unchanged.
 # Reviewed 2026-12-21: ProcessIntegrand::ensure_model_values owns the model-replacement value check and exempts mass-only multi-channeling graphs from the real-input guard; warm-up and runtime contracts are unchanged.
-digest = "d74b0fba161d39469511d592244edadf19c0605d"
+# No-impact attestation 2026-12-25: the tropical sample generator is imported
+# from the vendored feynkit-tropical crate instead of momtrop; warm-up and
+# runtime ownership boundaries are unchanged.
+# No-impact attestation 2026-12-30: rebased onto main; the scope is
+# the union of the model-value ownership change and the tropical import change.
+digest = "1797ac87a4ec411613272fe2d2db97bc0b3021f5"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"
@@ -462,7 +467,12 @@ anchor = "pub struct PyObservableSnapshot {"
 # reference-example prerequisites are unchanged.
 # Reviewed 2026-12-28: docstring wording only (replaced Rust settings schema phrasing with
 # GammaLoop settings schema); bindings, errors and reference-example prerequisites are unchanged.
-digest = "eccb19b290aa1035155814d1f37547c988273fdb"
+# No-impact attestation 2026-12-26: every Python method records the Observables
+# subsystem for FeynKit's citation reasons on entry; bindings, errors and
+# reference-example prerequisites are unchanged.
+# No-impact attestation 2026-12-30: rebased onto main; the scope is
+# the union of the docstring wording and citation-recording changes.
+digest = "4e50340dd05b4268021f204ee2b646522a755db3"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/observables.rs"
@@ -1487,7 +1497,12 @@ anchor = "pub fn extract_templates<P: AsRef<Path>>"
 # Reviewed 2026-12-21 (pending owner confirmation): only the extraction test changed; it now
 # also checks GammaLoop's visual-alphabet.typ and Linnest's overlay and legend modules.
 # extract_templates and its destination contract are unchanged.
-digest = "9abf276d3299aba32cae44191c3629757fc17a72"
+# No-impact attestation 2026-12-25: the drawing justfile is read through the
+# crate-local assets/embedded link, so the published gammaloop-api package
+# carries it; extract_templates and its destination contract are unchanged.
+# No-impact attestation 2026-12-27: rebased onto main (#448);
+# the scope is the union of both changes and extract_templates is unchanged.
+digest = "9afd0a2ecaba2a5a1445066410ab5a2e38149da2"
 
 [[section.note]]
 id = "gammaloop-drawing-architecture"
@@ -3099,7 +3114,17 @@ end_anchor = "documentationRegistry = builtins.fromTOML"
 # No-impact attestation 2026-12-23: stage every generated
 # HEPKit stub (package __init__.pyi and one .pyi per domain submodule) instead of the
 # single package stub; producer ownership and cache boundaries are unchanged.
-digest = "28dc709391b83ec0e3497d7298b0733e39d4356d"
+# No-impact attestation 2026-12-26: stage the release workflow, scripts (including
+# the release-source validator), Zenodo registry and citation files linked from the
+# release and software citation notes; producer ownership and cache boundaries are
+# unchanged.
+# No-impact attestation 2026-12-27: also stage
+# publish-typst.yml and typst_packages.py, which the release note links; producer
+# ownership and cache boundaries are unchanged.
+# No-impact attestation 2027-01-01: also stage
+# compare_python_distributions.py, which the release note links; producer
+# ownership and cache boundaries are unchanged.
+digest = "c3db3c2eed3cd09dd6c1a66c31566e3099dab4a0"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
@@ -3280,7 +3305,32 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # roots add Clinnet's half-edge-index-sources.json, which its unit tests embed to check the
 # index sources shared with the Typst templates; source-tier ownership and producer/runtime
 # boundaries are unchanged.
-digest = "bbdbf1c915924c7faabc8f54e76f0aa38db86315"
+# Reviewed 2026-12-25: gammaloop-api, gammalooprs and clinnet read shared assets
+# and Typst packages through crate-local links (crates/*/assets,
+# crates/*/typst-packages) so their published packages are self-contained; the
+# production roots list each link with the shared sources it resolves to.
+# feynkit-py and linnet-render-py take Linnest's interactive script from the
+# linnest crate's INTERACTIVE_SCRIPT, so only linnest lists interactive.js.
+# Production and runtime source-tier ownership are otherwise unchanged.
+# No-impact attestation 2026-12-26: gammaloop-api's
+# production roots drop assets/models, which its library now embeds through
+# gammalooprs; its compileTimeTest roots add scalars_2p_3p.json, read by
+# include_str! unit tests, and its runtimeTest roots add assets/models, read by
+# the model import tests.
+# Reviewed 2026-12-27: rebased onto main (#448, which reads
+# Linnest's interactive.css from linnet-render-py); linnet-render-py now takes it from the
+# linnest crate's INTERACTIVE_STYLE, so only linnest lists interactive.css and
+# interactive.js. Source-tier ownership is otherwise unchanged.
+# No-impact attestation 2026-12-30: rebased onto main; the scope is
+# the union of both sets of source roots, with ownership unchanged.
+# No-impact attestation 2026-12-26: the feynkit-py compileTimeTest roots add
+# docs/products/registry.toml, read by an include_str! citation test that compares
+# FeynKit's authors with the product registry; production and runtime source-tier
+# ownership are unchanged.
+# No-impact attestation 2027-01-02: rebased onto main (#500 adds
+# Clinnet's half-edge-index-sources.json to feynkit-graph's compile-time test roots); the
+# scope is the union of both sets of source roots, with ownership unchanged.
+digest = "8df1190a84bd35ebc5f071dec9c17817ae292c74"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -3357,7 +3407,17 @@ end_anchor = "\nin\n{\n  inherit"
 # No-impact attestation 2026-12-23: stub drift checks,
 # paired package/docs stub validation and the latest-route assertion cover the HEPKit
 # package and each domain submodule; producer ownership and publication are unchanged.
-digest = "ee540d4f197628d188927e10c8ca7e1559cab284"
+# No-impact attestation 2026-12-26: the publication check also requires the
+# feynkit-tropical Rustdoc page, which the FeynKit product now registers; producer
+# ownership and publication policy are unchanged.
+# No-impact attestation 2026-12-27: the snapshot fixture and
+# publication check take their snapshot tag from the gammaloop-api version instead of a
+# fixed v0.3.4, so a version bump cannot fail the builder's tag check; producer ownership
+# and publication policy are unchanged.
+# No-impact review 2026-12-31: the terminal derivation
+# lists Hanken Grotesk beside Roboto, as the shared font directory does. Compiled
+# producers, cache boundaries and runtime licensing are unchanged.
+digest = "4167c2e9acac91d984cc70c43fee8bda6e1f7cfc"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
@@ -3414,6 +3474,110 @@ end_anchor = 'name = "integration";'
 # Reviewed 2026-10-15: The existing documentation test group receives the native-renderer font
 # bundle at runtime; its package and test selection are unchanged.
 digest = "6f841f176b4d76719aaaaf4f1a0e32c0ff7eb405"
+
+[[section.note]]
+id = "releasing"
+title = "Releasing workspace software"
+summary = "The release pull request, the protected crates.io, PyPI, GitHub and Zenodo workflow, Typst package mirrors and Typst Universe submissions, its one-time setup, and the first-release bootstrap for new crate names."
+source = "docs/architecture/releasing.typ"
+kind = "Release engineering"
+status = "Current guide"
+lifecycle = "current"
+owner = "unassigned"
+reviewed_at = "2026-12-25"
+review_ref = "6f218a3535c04bd32f7cae93be612b00a727b306"
+products = ["gammaloop", "linnet", "spenso", "idenso", "vakint", "feynkit"]
+topics = ["release", "ci", "packaging"]
+review_triggers = [".github/workflows/release.yml", ".github/workflows/release-prepare.yml", ".github/workflows/zenodo-*.yml", ".github/workflows/docs-pages.yml", ".github/scripts/release_source.py", ".github/scripts/crates_index.py", ".github/scripts/zenodo*.py", ".github/scripts/strip_workspace_hack.py", ".github/scripts/typst_packages.py", ".github/workflows/mirror-typst-packages.yml", ".github/workflows/publish-typst.yml", ".zenodo/**", "release-plz.toml", "pyproject.toml", "LICENSE", "crates/*/Cargo.toml", "crates/*/typst/typst.toml", "tydenso/typst/typst.toml"]
+
+[[section.note.scope]]
+path = ".github/workflows/release.yml"
+symbol = "PUBLISH_CRATES publication order"
+anchor = "  PUBLISH_CRATES: >-"
+end_anchor = "jobs:"
+digest = "a8241a4822d5aba59e53012b1286b02054e99bb5"
+
+[[section.note.scope]]
+path = ".github/scripts/release_source.py"
+symbol = "release_source.PRIVATE_CRATES"
+anchor = "PRIVATE_CRATES = frozenset("
+end_anchor = "DEPENDENCY_KINDS ="
+digest = "78148dd085a672261292eab982e61c20aaa5b28c"
+
+[[section.note.scope]]
+path = ".github/scripts/release_source.py"
+symbol = "release_source.select"
+anchor = "def select("
+end_anchor = "def _load_toml("
+# Reviewed 2026-12-26: a pushed tag names the crate before its final -v, as
+# documentation snapshots read it, so a tag whose prefix only starts with a
+# public crate's name selects nothing; releasing documents the rule.
+# Reviewed 2026-12-27: a selection also names the
+# Typst packages that the release checks and submits; releasing documents them.
+digest = "c834837c5622f724ec8f80a55e618ea7d5538283"
+
+[[section.note.scope]]
+path = ".github/scripts/release_source.py"
+symbol = "release_source.check_published_dependencies"
+anchor = "def check_published_dependencies("
+end_anchor = "def validate_monorepo("
+digest = "e4b87fccf70ea309b6a9b60f713fb44b27bba7ac"
+
+[[section.note.scope]]
+path = ".github/scripts/typst_packages.py"
+symbol = "typst_packages.PACKAGES"
+anchor = "PACKAGES = ("
+end_anchor = "def find("
+# Reviewed 2026-12-27: Tydenso lists
+# examples/local-package.typ, which imports it by version and which sync-versions
+# keeps current; releasing documents the self-import.
+# Reviewed 2026-12-31: every package names its manual,
+# whose PDF validate checks against the package version and whose source smoke-test
+# compiles; releasing documents both and how to recompile the manuals.
+digest = "db90a0ec596e93d55a149f826aec725231d26b52"
+
+[[section.note.scope]]
+path = ".github/scripts/strip_workspace_hack.py"
+symbol = "strip_workspace_hack.strip_manifest"
+anchor = "def strip_manifest("
+end_anchor = "def main("
+digest = "e024c4569bf02c50b2ab237f5b6aa40dd2da16c5"
+
+[[section.note.scope]]
+path = "release-plz.toml"
+symbol = "release pull request configuration"
+anchor = "[workspace]"
+digest = "b6a4f92902e640533ae32a3d6334f6cf4656b24d"
+
+[[section.note]]
+id = "software-citation"
+title = "Software citation and Zenodo archives"
+summary = "The seven citable Zenodo software families, their concept and version DOIs, historical backfill, archived files, DOI relations and citation files."
+source = "docs/architecture/software-citation.typ"
+kind = "Release engineering"
+status = "Current guide"
+lifecycle = "current"
+owner = "unassigned"
+reviewed_at = "2026-12-25"
+review_ref = "6f218a3535c04bd32f7cae93be612b00a727b306"
+products = ["gammaloop", "linnet", "spenso", "idenso", "vakint", "feynkit"]
+topics = ["release", "citation", "zenodo"]
+review_triggers = [".zenodo/**", ".github/scripts/zenodo*.py", "CITATION.cff", "crates/*/CITATION.cff"]
+
+[[section.note.scope]]
+path = ".zenodo/records.json"
+symbol = "Zenodo family registry"
+anchor = "\"families\""
+digest = "641237102cc2cb94be6b482bdd3f0f54f747be80"
+
+[[section.note.scope]]
+path = ".github/scripts/zenodo.py"
+symbol = "zenodo.may_create_concept"
+anchor = "def may_create_concept("
+end_anchor = "def _production_preflight("
+# Reviewed 2026-12-26: a family without historical releases may start a concept
+# only until its concept record ID is recorded; the note describes both states.
+digest = "e2a25e0cc9bdd952dd671abb8db608d433f96c41"
 
 [[section]]
 id = "documentation"
