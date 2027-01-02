@@ -591,6 +591,8 @@ config = graph.RenderSettings(
                     momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
                     split_gap: 0.0,
                     label: None,
+                    source_label: None,
+                    sink_label: None,
                     details: [("particle", "phi")].into_iter().collect(),
                 }],
                 preamble: String::new(),
@@ -604,6 +606,7 @@ config = graph.RenderSettings(
                 layout_edges: None,
                 label_feedback: false,
                 overlays: Default::default(),
+                svg_theme: None,
             };
             let view = PyDiagramView::from_scene(py, scene, Some(&settings))?;
             let request = view.measurement_request(py)?;

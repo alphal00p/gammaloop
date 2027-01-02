@@ -5,6 +5,7 @@
 #import "../curve.typ" as curve-api
 #import "../draw.typ" as draw-api
 #import "../graph.typ" as graph-api
+#import "draw.typ": _is-glued-seam
 
 #let _plugin = plugin("../../linnest.wasm")
 
@@ -171,7 +172,8 @@
     px(um, f),
     px(u1, 0.0),
     close: true,
-    fill: color.transparentize(12%),
+    // Opaque, like the native SVG pennant, so a theme repaints it in its ink.
+    fill: color,
     stroke: (paint: color, thickness: 0.55pt, join: "round"),
   )
 })
@@ -921,7 +923,12 @@
     },
     edge: e => {
       let (ex, ey) = mapper(shifted(e.pos, edge-shift(e)))
-      let base = (pos: graph-api.pos(x: ex, y: ey), label-pos: none, label-anchor: none)
+      // Flat-strip label positions and anchors do not survive the map: clear
+      // them from the structural record, its statements and its data.
+      let base = (
+        pos: graph-api.pos(x: ex, y: ey), label-pos: none,
+        statements: ("label-anchor": none), label-anchor: none,
+      )
       if (e.source == none) != (e.sink == none) {
         base + (annulus-seam: true)
       } else {
@@ -1014,6 +1021,16 @@
   }
 }
 
+// Label obstacles as `(boxes:, elements:)`: `linnest.draw(label-avoid:)`
+// accepts `none`, an element array, or that dictionary.
+#let _label-avoid-parts(value) = if value == none {
+  (boxes: (), elements: ())
+} else if type(value) == dictionary {
+  (boxes: value.at("boxes", default: ()), elements: value.at("elements", default: ()))
+} else {
+  (boxes: (), elements: value)
+}
+
 #let draw-annulus(
   solved-graph,
   r-in: 1.0,
@@ -1055,12 +1072,16 @@
   show-grid: false,
   grid-rings: 3,
   grid-spokes: 4,
-  grid-stroke: 0.35pt + luma(228),
+  grid-stroke: 0.35pt + rgb("#e4e4e7"),
   cuts: (),
   label-collision-padding: auto,
   debug-label-collisions: false,
   draw-after: none,
+  ..draw-options,
 ) = {
+  assert.eq(draw-options.pos(), (), message: "draw-annulus takes one positional graph")
+  let draw-options = draw-options.named()
+  let label-avoid = draw-options.remove("label-avoid", default: none)
   let ann = to-annulus(
     solved-graph,
     r-in: r-in,
@@ -1129,12 +1150,15 @@
       _render-annulus-seam(info, seam-color, seam-thickness, seam-pad, show-seam, show-puncture, show-flag, flag-scale, puncture-radius),
       _render-annulus-cuts(info, cuts),
     )
-    (boxes: boxes, elements: els)
+    // A caller's own `label-avoid`, in any accepted form, joins the overlay.
+    let own = _label-avoid-parts(if type(label-avoid) == function { label-avoid(sg, b) } else { label-avoid })
+    (boxes: boxes + own.boxes, elements: (els, own.elements))
   }
 
   draw-api.draw(
     ann.graph,
     ..draw-args,
+    ..draw-options,
     label-avoid: overlay-obstacles,
     draw-after: (sg, b) => {
       // Optional polar image of the flat strip grid (behind edges).
@@ -1201,7 +1225,9 @@
       _render-annulus-cuts(info, cuts)
 
       if type(draw-after) == function {
-        draw-after(info)
+        draw-after(info + (drawn-bounds: b))
+      } else if draw-after != none {
+        draw-after
       }
     },
   )
@@ -1234,14 +1260,6 @@
   let has-source = edge.at("source-half-edge", default: edge.at("source", default: none)) != none
   let has-sink = edge.at("sink-half-edge", default: edge.at("sink", default: none)) != none
   has-source != has-sink
-}
-
-#let _is-glued-seam(edge) = {
-  if edge.at("annulus-seam", default: false) == true {
-    return true
-  }
-  let data = edge.at("data", default: none)
-  type(data) == dictionary and data.at("annulus-seam", default: false) == true
 }
 
 #let _has-dash(layer) = {

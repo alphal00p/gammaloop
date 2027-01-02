@@ -22,6 +22,8 @@ follows:
 - `dirac`, `color`, and `epsilon` own domain-specific identities and settings;
 - typed collection, `IndexTooling`, and `cook` provide expression preparation, index hygiene,
   compact symbol encodings, and canonicalization;
+- `display` owns the tensor display settings, the index alias tables and the notation that
+  prints an expression with them, for every consumer that shows tensor indices;
 - `spynso3` owns the unified Python facade, exposing Idenso algebra on `TensorExpression`.
 
 Idenso always depends on Spenso with `symbolica`, as well as Linnet and Symbolica. It reuses
@@ -1052,8 +1054,14 @@ through the same path, while output without Spenso settings, such as
 of color-invariant semantics. Presentation preserves the source Atom bytes and
 the typed logical interface; it does not rewrite tensor algebra.
 
-Spynso's viewer adapter retains typed metadata, display-local index aliases and
-a bounded cache of leaf fragments. Alias resolution is scoped to the viewer and
+`idenso::display` holds the language-independent part of this presentation.
+`TensorDisplaySettings` selects the notation, `IndexAliases` labels all indices shown
+together, and `TensorNotation` prints the original expression with those labels. Spynso's
+`DisplaySettings` and FeynKit's half-edge index labels both use these types, so a diagram
+and its numerator show the same index symbols.
+
+Spynso's viewer adapter retains typed metadata, an `IndexAliases` table for each display
+and a bounded cache of leaf fragments. Alias resolution is scoped to the viewer and
 supplied to the printer for each bounded leaf; it requires no complete-source
 walk. Symbolica's official `MathMLViewer::expression` owns arithmetic, cursor
 caching, responsive layouts, paging and navigation. The pager has no CBOR render
