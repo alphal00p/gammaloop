@@ -1423,17 +1423,18 @@
 )
 
 /// Builds a self-dual Minkowski representation with an inline metric.
-/// The upper indices cycle through $mu, nu, rho, sigma, lambda, tau, kappa, omega$. For example,
+/// The upper indices cycle through
+/// $mu, nu, rho, sigma, lambda, tau, kappa, omega$. For example,
 /// `slot(mink(4), 9)` displays as $mu_1$.
 ///
 /// ```example
 /// #let R = mink(4)
 /// #let T = tensor("T")
-/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let slots = range(1, 10).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
 /// <<<#to-typst(row)
-/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// >>>#pair("slots 1–9", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
 /// -> dictionary
@@ -1445,27 +1446,28 @@
 /// ```example
 /// #let R = euc(3)
 /// #let T = tensor("T")
-/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let slots = range(1, 10).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
 /// <<<#to-typst(row)
-/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// >>>#pair("slots 1–9", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
 /// -> dictionary
 #let euc(dimension) = (_default-engine().euc)(dimension)
 
 /// Builds a Lorentz representation. Integer slots cycle through
-/// $mu, nu, rho, sigma, lambda, tau, kappa, omega$ on the top row, or the bottom row for the dual.
+/// $mu, nu, rho, sigma, lambda, tau, kappa, omega$ on the top row, or the
+/// bottom row for the dual.
 ///
 /// ```example
 /// #let R = lor(4)
 /// #let T = tensor("T")
-/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let slots = range(1, 10).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
 /// <<<#to-typst(row)
-/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// >>>#pair("slots 1–9", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
 /// -> dictionary
@@ -1477,11 +1479,11 @@
 /// ```example
 /// #let R = bis(4)
 /// #let T = tensor("T")
-/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let slots = range(1, 8).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
 /// <<<#to-typst(row)
-/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// >>>#pair("slots 1–7", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
 /// -> dictionary
@@ -1510,11 +1512,11 @@
 /// ```example
 /// #let R = cof(3)
 /// #let T = tensor("T")
-/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let slots = range(1, 10).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
 /// <<<#to-typst(row)
-/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// >>>#pair("slots 1–9", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
 /// -> dictionary
@@ -1526,11 +1528,11 @@
 /// ```example
 /// #let R = coad(8)
 /// #let T = tensor("T")
-/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let slots = range(1, 8).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
 /// <<<#to-typst(row)
-/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// >>>#pair("slots 1–7", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
 /// -> dictionary
@@ -1542,11 +1544,11 @@
 /// ```example
 /// #let R = cos(6)
 /// #let T = tensor("T")
-/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let slots = range(1, 10).map(n => slot(R, n))
 /// #let row = T(..slots)
 /// #let dual = p(slot(dual-representation(R), 1))
 /// <<<#to-typst(row)
-/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// >>>#pair("slots 1–9", to-typst(row), "first dual", to-typst(dual))
 /// ```
 ///
 /// -> dictionary

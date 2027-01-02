@@ -3625,7 +3625,13 @@ mod tests {
             ("self-dual", Value::Bool(true)),
             (
                 "indices",
-                Value::Array(["mu", "nu", "rho", "sigma"].map(text).to_vec()),
+                Value::Array(
+                    [
+                        "mu", "nu", "rho", "sigma", "lambda", "tau", "kappa", "omega",
+                    ]
+                    .map(text)
+                    .to_vec(),
+                ),
             ),
         ]);
         let both = &custom_chain * &mink_chain;

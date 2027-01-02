@@ -97,17 +97,6 @@
   node(<b>, label: [b], pos: pos(x: 0.85, y: 0))
   edge(<e>, source(<a>, compass: "e"), sink(<b>, compass: "w"), pos: pos(x: 0, y: 0))
 })
-#let compact-diamond = build({
-  node(<a>, label: [a], pos: pos(x: -1.1, y: 0))
-  node(<b>, label: [b], pos: pos(x: 0, y: 0.65))
-  node(<c>, label: [c], pos: pos(x: 0, y: -0.65))
-  node(<d>, label: [d], pos: pos(x: 1.1, y: 0))
-  edge(<ab>, source(<a>, compass: "e"), sink(<b>))
-  edge(<ac>, source(<a>, compass: "e"), sink(<c>))
-  edge(<bd>, source(<b>), sink(<d>))
-  edge(<cd>, source(<c>), sink(<d>))
-  edge(<bc>, source(<b>), sink(<c>))
-})
 #let dense = graph.parse("digraph { a -> b; b -> c; c -> a; a -> d; b -> d; c -> d }").first()
 #let triangle = graph.parse(
   "digraph { i [style=invis]; i -> a; a -> b; a -> c; c -> b; b -> i; c -> i }",

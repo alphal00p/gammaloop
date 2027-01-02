@@ -3327,7 +3327,10 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # docs/products/registry.toml, read by an include_str! citation test that compares
 # FeynKit's authors with the product registry; production and runtime source-tier
 # ownership are unchanged.
-digest = "aebdbc60f723de6dc7de8de7ea617714aa21952d"
+# No-impact attestation 2027-01-02 (pending owner confirmation): rebased onto main (#500 adds
+# Clinnet's half-edge-index-sources.json to feynkit-graph's compile-time test roots); the
+# scope is the union of both sets of source roots, with ownership unchanged.
+digest = "8df1190a84bd35ebc5f071dec9c17817ae292c74"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
