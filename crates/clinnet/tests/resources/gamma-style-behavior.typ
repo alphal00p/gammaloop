@@ -184,13 +184,19 @@
   assert.eq(annotation.label-slide, true)
   assert.eq(annotation.label-side, "left")
   assert.eq(annotation.label-gap, 0.25)
-  overridden.insert(half + "-half-edge", (hedge: 0, data: (
+  let endpoint = (data: (
     momentum-label-slide: "false", momentum-label-side: "right", momentum-label-gap: "0.1",
-  )))
-  let annotation = callback(overridden).last()
-  assert.eq(annotation.label-slide, false)
-  assert.eq(annotation.label-side, "right")
-  assert.eq(annotation.label-gap, 0.1)
+  ))
+  let resolved(edge) = {
+    let annotation = callback(edge).last()
+    (annotation.label-slide, annotation.label-side, annotation.label-gap)
+  }
+  // Both halves of a paired edge follow the source endpoint's overrides, so
+  // their painted arrows never split; a dangling edge's only half owns them.
+  assert.eq(resolved(overridden + (source-half-edge: endpoint + (hedge: 0))), (false, "right", 0.1))
+  assert.eq(resolved(overridden + (sink-half-edge: endpoint + (hedge: 1))), (true, "left", 0.25))
+  let dangling = overridden + (source-half-edge: none, sink-half-edge: none)
+  assert.eq(resolved(dangling + ((half + "-half-edge"): endpoint + (hedge: 0))), (false, "right", 0.1))
 }
 #assert.eq((callbacks.source-style)(sample).last().label-side, auto)
 #assert((callbacks.source-style)(sample).last().label-slide)

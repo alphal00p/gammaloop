@@ -322,6 +322,26 @@ export async function measure(request) {
   } finally { font.release(); }
 }
 
+// Matches Rust's `hoist_mathsize` for saved labels: Firefox keeps `<math>` at
+// its 9px font, so the `mathsize` of a sole `<mstyle>` child moves onto `<math>`
+// to scale the whole box once. The wrapper keeps its other attributes and is
+// dropped when none remain. As in Rust, only an unprefixed `<mstyle>` (HTML names
+// `<m:mstyle>` by its qualified name) without a `style` (whose font size would
+// compound with the hoisted one) moves, and only when every other child is XML
+// whitespace text: HTML parses a processing instruction into a comment.
+function hoistMathsize(math) {
+  const style = math.firstElementChild;
+  if (math.childElementCount !== 1 || style.localName !== 'mstyle'
+      || !style.hasAttribute('mathsize') || style.hasAttribute('style')
+      || [...math.childNodes].some(node => node !== style
+        && (node.nodeType !== Node.TEXT_NODE || !/^[ \t\n\r]*$/.test(node.data)))) {
+    return;
+  }
+  math.setAttribute('mathsize', style.getAttribute('mathsize'));
+  style.removeAttribute('mathsize');
+  if (style.attributes.length === 0) style.replaceWith(...style.childNodes);
+}
+
 async function measureDocument(request, doc, owner) {
   const style = doc.createElement('style');
   style.textContent = request.font_css;
@@ -338,17 +358,21 @@ async function measureDocument(request, doc, owner) {
   const rows = request.labels.map(label => {
     // MathML script sizing depends on its local CSS pixels. Typeset in the
     // same 9px foreignObject context as the saved SVG before its outer scale.
+    // Like the saved flex body, a flex row sets the math on no 9px line strut,
+    // so a smaller (`mathsize`) label measures its own box; the zero-size
+    // baseline-aligned span still marks the math baseline.
     const object = doc.createElementNS(svgNamespace, 'foreignObject');
     object.setAttribute('width', '1000000');
     object.setAttribute('height', '1000000');
     const row = doc.createElementNS(xhtmlNamespace, 'div');
     row.className = 'linnet-math-label';
     Object.assign(row.style, request.font_style, {
-      display: 'block', width: 'max-content', margin: '0', padding: '0',
+      display: 'flex', alignItems: 'baseline', width: 'max-content', margin: '0', padding: '0',
       border: '0', textIndent: '0', textTransform: 'none',
     });
     const math = doc.createElementNS('http://www.w3.org/1998/Math/MathML', 'math');
     math.innerHTML = label.mathml;
+    hoistMathsize(math);
     const baseline = doc.createElementNS(xhtmlNamespace, 'span');
     Object.assign(baseline.style, {
       display: 'inline-block', verticalAlign: 'baseline', width: '0', height: '0',

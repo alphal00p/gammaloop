@@ -149,6 +149,52 @@ def main(directory):
     ):
         styled = external_metrics_snapshot(ltd.render(style=style)).to_html()
         (directory / f"ltd-{name}.html").write_text(styled, encoding="utf-8")
+    # The explorer keeps Rust's half-edge labels above the residue drawing and
+    # their leaders inside it, between the edges and the nodes.
+    labelled = external_metrics_snapshot(
+        ltd.render(style=hep.diagram.DiagramStyle(show_half_edge_index=True))
+    ).to_html()
+    assert 'class="linnet-half-edge-label"' in labelled
+    assert labelled.count('class="linnet-half-edge-leader"') == labelled.count(
+        'class="linnet-half-edge-label"'
+    )
+    (directory / "ltd-half-edges.html").write_text(labelled, encoding="utf-8")
+    # The quark propagator of a diagram carries tensor indices, whose exact slots
+    # the native inspector adds to a pinned card.
+    qcd = hep.Model.qcd(quarks=["d"])
+    self_energy = (
+        qcd.process(["d"], ["d"])
+        .generate_diagrams(
+            loops=hep.diagram.Loops.total(1),
+            topology=hep.diagram.TopologyRules(
+                max_vertices=2,
+                bridges=hep.diagram.Bridges.at_most(0),
+            ),
+        )
+        .diagrams[0]
+    )
+    style = hep.diagram.DiagramStyle(show_half_edge_index=True)
+    quark = external_metrics_snapshot(self_energy.render(style=style)).to_html()
+    (directory / "quark-half-edges.html").write_text(quark, encoding="utf-8")
+    # The residue explorer and the galleries show the same indices and slots. The
+    # initial state of a forward graph adds an annulus to the strip of a gallery.
+    residues = external_metrics_snapshot(
+        self_energy.integrate_energy(method="ltd").render(style=style)
+    ).to_html()
+    (directory / "quark-residues.html").write_text(residues, encoding="utf-8")
+    forward = (
+        qcd.process(["g"], ["d", "d~"])
+        .cross_section(
+            loops=hep.diagram.Loops.forward(1),
+            topology=hep.diagram.TopologyRules(
+                max_vertices=2,
+                bridges=hep.diagram.Bridges.one_pi_in_loops(),
+            ),
+        )
+        .diagrams[0]
+    )
+    gallery = forward.gallery(cuts=[], style=style, include_trace=True).to_html()
+    (directory / "quark-gallery.html").write_text(gallery, encoding="utf-8")
     # Dispatch retains the concrete native types, algebra and constructor
     # conventions, rather than wrapping the results in an opaque common object.
     for method, expected in [
