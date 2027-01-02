@@ -425,7 +425,9 @@ can keep spare discovery capacity alive after a caller drops discovery early, it
 general memory saving.
 
 Numerical numerator preparation restricts symbolic contraction to color;
-complete Lorentz contraction follows momentum sampling. Canonical comparison
+complete Lorentz contraction follows momentum sampling. Open color ports stay in a
+sample; each open spinor or Lorentz port is contracted with a sampled vector of its own,
+so numerators with open ports group like contracted ones. Canonical comparison
 retains its symbolic tensor view and honors the concrete-color option even
 when no numerical samples are requested. Scalar rescaling ratios and grouped
 normalizations use exact rational arithmetic; conjugation is accepted only when
