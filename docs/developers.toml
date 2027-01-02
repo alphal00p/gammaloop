@@ -757,7 +757,7 @@ anchor = "pub struct Model {"
 # module adds HalfEdgeIndexKind, HalfEdgeIndexSlot and Particle::half_edge_tensor_indices, and
 # generate_edge_typst_dict also writes the UFO spin and color codes. The architecture records
 # the half-edge label modes; model ownership, serialization and fingerprints are unchanged.
-digest = "5be08a96685b3f0f858781fea0346208d57ae793"
+digest = "fb50aa25ac65633139ec8721979457d681d6330c"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"

@@ -75,6 +75,33 @@ fn used_symbols(name: &str, called: bool) -> BTreeSet<(Symbol, bool)> {
         .collect()
 }
 
+/// The names that an expression uses, each with whether it is called, since a variable and a
+/// function can have the same name. `mass()` counts as both.
+fn used_names(expression: &Atom) -> BTreeSet<(Symbol, bool)> {
+    let mut uses = BTreeSet::new();
+    expression.visitor(&mut |atom| {
+        let called = matches!(atom, AtomView::Fun(_));
+        let arguments = matches!(atom, AtomView::Fun(call) if call.get_nargs() > 0);
+        if let Some(symbol) = atom.get_symbol() {
+            uses.extend([(symbol, called), (symbol, arguments)]);
+        }
+        true
+    });
+    uses
+}
+
+/// The names that the body of a function uses. An argument hides the variable of its name, unless
+/// this name is also called there.
+fn names_in_body(function: &ModelFunction) -> BTreeSet<(Symbol, bool)> {
+    let mut uses = (function.expression.as_ref()).map_or_else(BTreeSet::new, used_names);
+    for argument in &function.arguments {
+        if uses.is_disjoint(&used_symbols(argument, true)) {
+            uses = &uses - &used_symbols(argument, false);
+        }
+    }
+    uses
+}
+
 /// Export an expression in the UFO interchange syntax.
 ///
 /// Model symbols use Symbolica's `UFO` namespace, which is implicit at the
@@ -1692,7 +1719,8 @@ impl Model {
     }
 
     /// Remove parameters and interactions that evaluate to zero, rebuilding
-    /// all typed identifiers atomically after compaction.
+    /// all typed identifiers atomically after compaction. A coupling that is zero leaves every
+    /// vertex, but stays in the model if an expression that stays names it.
     pub fn simplify_zero_values(&mut self) -> Result<(), ModelError> {
         let mut definition = self.definition();
         for parameter in &mut definition.parameters {
@@ -1728,11 +1756,45 @@ impl Model {
         definition
             .vertex_rules
             .retain(|vertex| vertex.couplings.iter().flatten().any(Option::is_some));
-        definition
-            .couplings
-            .retain(|coupling| !zero_couplings.contains(&coupling.name));
+        // The search sees the model after the parameters and masses that are zero have become `0`.
+        let definition =
+            Self::new(definition)?.definition_with_couplings(|name| !zero_couplings.contains(name));
         *self = Self::new(definition)?;
         Ok(())
+    }
+
+    /// The definition of this model with only the couplings that `keep` accepts and those that an
+    /// expression of this definition names. A name that is also a parameter is the parameter.
+    fn definition_with_couplings(&self, keep: impl Fn(&String) -> bool) -> ModelDefinition {
+        let parameters = self.parameters.iter().flat_map(|it| &it.expression);
+        let form_factors = self.form_factors.iter().flat_map(|it| &it.value);
+        let propagators = (self.propagators.iter()).flat_map(|it| [&it.numerator, &it.denominator]);
+        let structures = self.lorentz_structures.iter().map(|it| &it.structure);
+        let colors = (self.vertex_rules.iter()).flat_map(|it| &it.color_structures);
+        let scalars = parameters.chain(form_factors).chain(propagators);
+        let mut named = (scalars.chain(structures).chain(colors).map(used_names))
+            .chain(self.functions.iter().map(names_in_body))
+            .flatten()
+            .collect::<BTreeSet<_>>();
+        let mut kept = BTreeSet::new();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for coupling in &self.couplings {
+                let name = &coupling.name;
+                let is_named = || {
+                    !self.indexes.parameters.contains_key(name)
+                        && !used_symbols(name, false).is_disjoint(&named)
+                };
+                if !kept.contains(name) && (keep(name) || is_named()) {
+                    named.extend(used_names(&coupling.expression));
+                    changed |= kept.insert(name.clone());
+                }
+            }
+        }
+        let mut definition = self.definition();
+        (definition.couplings).retain(|coupling| kept.contains(&coupling.name));
+        definition
     }
 
     pub fn name(&self) -> &str {
@@ -1788,30 +1850,16 @@ impl Model {
         }
 
         // Dependencies may be declared in any order, so close over them first. A call depends on
-        // the body of the function too. A variable and a function can have the same name, so each
-        // name is kept with whether it is called, and `mass()` counts as both. In a body, an
-        // argument hides the variable of its name, unless this name is also called there.
-        let uses = |expression: &Atom| {
-            let mut uses = BTreeSet::new();
-            expression.visitor(&mut |atom| {
-                let called = matches!(atom, AtomView::Fun(_));
-                let arguments = matches!(atom, AtomView::Fun(call) if call.get_nargs() > 0);
-                if let Some(symbol) = atom.get_symbol() {
-                    uses.extend([(symbol, called), (symbol, arguments)]);
-                }
-                true
-            });
-            uses
-        };
+        // the body of the function too.
         let parameters = (self.parameters.iter())
             .map(|parameter| {
                 let expression = parameter.expression.as_ref();
                 let expression = expression.filter(|_| parameter.is_dependent());
-                expression.map(uses).unwrap_or_default()
+                expression.map(used_names).unwrap_or_default()
             })
             .collect::<Vec<_>>();
         let couplings = (self.couplings.iter())
-            .map(|coupling| uses(&coupling.expression))
+            .map(|coupling| used_names(&coupling.expression))
             .collect::<Vec<_>>();
         let define = |name: &str, called, uses: &BTreeSet<_>| {
             let names = used_symbols(name, called).into_iter();
@@ -1825,7 +1873,9 @@ impl Model {
         // A form factor without a namespace that is not called gives way to a parameter or a
         // coupling of exactly its name. One with a namespace, and any call, always takes part.
         for form_factor in &self.form_factors {
-            let uses = form_factor.value.as_ref().map(uses).unwrap_or_default();
+            let uses = (form_factor.value.as_ref())
+                .map(used_names)
+                .unwrap_or_default();
             let name = &form_factor.name;
             if name.contains("::") || self.scalar_symbol(name).is_none() {
                 definitions.extend(define(name, false, &uses));
@@ -1833,13 +1883,7 @@ impl Model {
             definitions.extend(define(name, true, &uses));
         }
         for function in &self.functions {
-            let mut uses = function.expression.as_ref().map(uses).unwrap_or_default();
-            for argument in &function.arguments {
-                if uses.is_disjoint(&used_symbols(argument, true)) {
-                    uses = &uses - &used_symbols(argument, false);
-                }
-            }
-            definitions.extend(define(&function.name, true, &uses));
+            definitions.extend(define(&function.name, true, &names_in_body(function)));
         }
         let mut changed = true;
         while changed {
