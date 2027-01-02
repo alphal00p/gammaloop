@@ -412,7 +412,8 @@ code replaces (`names::read_elsewhere`), a number that hides a name or has no va
 a coupling in any expression, because nothing would see the orders of the coupling there. It gets
 the expressions as they were parsed, before a parameter that is zero takes a term away, and checks
 numbers, the fixed arguments of built-in functions and the names of indices also after
-`complexconjugate` is replaced. An index has no declared name. The other
+`complexconjugate` is replaced. An index has no declared name; in a propagator, one that stands
+directly in a slot, as in `spenso::mink(4,MV)`, is not seen. The other
 names in propagators and form factors, and those of indices, stay free, and a propagator can have a
 number without a value. `Model::scalar_names` lists the names of the parameters, couplings,
 functions and form factors, for the generator as well; a model of version 2 has them without
