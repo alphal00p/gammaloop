@@ -29,8 +29,8 @@ pub use trace::{
     TracePattern,
 };
 
-use kurbo::{BezPath, Point};
-use linnet::half_edge::involution::EdgeIndex;
+use kurbo::{BezPath, PathEl, Point};
+use linnet::half_edge::involution::{EdgeIndex, Flow};
 use linnet::half_edge::layout::impred::{EdgeLabel, ImpredConfig};
 use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph};
 use roxmltree::Document;
@@ -42,19 +42,33 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::overlays::effective_cut_gap;
 use crate::{ImpredRun, TypstDotEdge, TypstDotEndpoint, TypstDotNode, TypstGraph, TypstGraphSpec};
+use curves::ACCURACY;
 use drawn::{DrawnEdge, DrawnGraph};
-use labels::{Anchor, Bounds, Placement, Stroke as CollisionStroke};
-pub use labels::{LabelError, LabelMetrics, LabelPage, LabelSource, Typeset};
-pub use output::Details;
+use labels::{
+    Anchor, Bounds, Placement, Stroke as CollisionStroke, HALF_EDGE_GAP, HALF_EDGE_POSITION,
+};
+pub use labels::{IndexSource, LabelError, LabelMetrics, LabelPage, LabelSource, Typeset};
+pub use output::{Details, HALF_EDGE_INK};
 use overlays::SplitCenters;
 
 /// Drawing unit in points: Linnest's default 1.5em at 9pt text.
 const UNIT: f64 = 13.5;
 /// Vertex radius and edge trim, in drawing units.
 const NODE_RADIUS: f64 = 0.16;
+/// The side of the smallest hit box of a node, in points.
+const MIN_TARGET: f64 = 16.0;
+/// The half-width of the band a plain edge paints, which a pattern widens by
+/// its amplitude, in drawing units: labels beside an edge clear it.
+const PLAIN_BAND: f64 = 0.06;
 /// The largest share of a paired edge's free length, between its trimmed
 /// ends, that a split gap may open: each half keeps a stub of the rest.
 const SPLIT_GAP_SHARE: f64 = 0.7;
+/// The farthest arc fraction of a paired half from its vertex at which its
+/// half-edge leader may anchor in an LTD scene. The explorer swaps in the cut
+/// and pole split variants of each paired edge, whose gap leaves every half a
+/// stub of at least `1 - SPLIT_GAP_SHARE` of its full length: the dot stays on
+/// that stub, short of its end.
+const SPLIT_HALF_EDGE_REACH: f64 = 1.0 - SPLIT_GAP_SHARE - 0.02;
 
 /// A split gap opened on a paired edge, and the cut gap it is measured against.
 ///
@@ -116,6 +130,11 @@ pub struct Scene {
     pub label_feedback: bool,
     /// Declarative cuts, initial-state seams, punctures, counterterms, and annulus embedding.
     pub overlays: SceneOverlays,
+    /// Restyles each SVG document [`Self::render`] returns, such as with a
+    /// domain's light and dark palette; `None` keeps the drawing as painted.
+    /// It never affects layout, so it is not part of the serialized scene.
+    #[serde(skip)]
+    pub svg_theme: Option<fn(String) -> String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -148,7 +167,13 @@ pub struct EdgeDrawing {
     /// Optional Option A bare negative-space cut split gap in drawing units (`0.0` = unsplit).
     pub split_gap: f64,
     pub label: Option<usize>,
-    /// Inspection fields after the edge's own identity.
+    /// Page of the source half-edge label, drawn beside the source half near
+    /// its vertex, such as a half-edge ID or its tensor indices.
+    pub source_label: Option<usize>,
+    /// Page of the sink half-edge label, drawn beside the sink half near its vertex.
+    pub sink_label: Option<usize>,
+    /// Inspection fields after the edge's own identity. Its `source-details` and
+    /// `sink-details` objects describe only that half-edge.
     pub details: Details,
 }
 
@@ -263,6 +288,7 @@ impl Scene {
     ///     title: Some(LabelSource::text("Measured title")), pages: Vec::new(),
     ///     layout: Default::default(), layout_passes: Vec::new(),
     ///     layout_edges: None, label_feedback: false, overlays: Default::default(),
+    ///     svg_theme: None,
     /// };
     /// // Supply the actual browser's measurements, in title/label order.
     /// let metrics = LabelMetrics { width: 65.0, height: 9.0, baseline: 7.0 };
@@ -315,8 +341,18 @@ impl Scene {
         Ok(typeset)
     }
 
-    /// Lay out and draw the scene with its typeset pages; one SVG document.
+    /// Lay out and draw the scene with its typeset pages; one SVG document,
+    /// restyled by [`Self::svg_theme`] when set.
     pub fn render(&self, typeset: &Typeset) -> Result<String, String> {
+        let svg = self.render_cached(typeset)?;
+        Ok(match self.svg_theme {
+            Some(theme) => theme(svg),
+            None => svg,
+        })
+    }
+
+    /// The drawing of [`Self::render`] before its theme, cached by scene and pages.
+    fn render_cached(&self, typeset: &Typeset) -> Result<String, String> {
         type RenderCache = Mutex<VecDeque<(Vec<u8>, String)>>;
         const RENDER_CACHE_CAP: usize = 64;
         static RENDER_CACHE: OnceLock<RenderCache> = OnceLock::new();
@@ -550,6 +586,16 @@ enum Element {
         page: usize,
         bounds: Bounds,
         href: Option<String>,
+        /// The half whose endpoint label this is; `None` for edge and node labels.
+        half_edge: Option<Flow>,
+    },
+    /// What ties a half-edge label to its `half_edge`: a dot at `anchor` on the
+    /// half and, unless the label box nearly reaches it, a hairline toward the
+    /// box ending at `end`, just outside it. Never a collision stroke.
+    HalfEdgeLeader {
+        anchor: [f64; 2],
+        end: Option<[f64; 2]>,
+        half_edge: Flow,
     },
     Node {
         id: usize,
@@ -623,11 +669,12 @@ enum BankEntry {
 }
 
 /// A transparent hover/selection target (continuous stroke path for edges/half-edges,
-/// generous box for vertices and degenerate single-point regions).
+/// box for vertices and degenerate single-point regions).
 enum Target {
+    /// A box centered at `at`; `size` is its width and height in points.
     Box {
         at: [f64; 2],
-        size: f64,
+        size: [f64; 2],
         href: Arc<str>,
     },
     Path {
@@ -693,7 +740,11 @@ impl Drawing {
     fn pinned_labels(&self, run: &ImpredRun) -> Vec<Option<EdgeLabel>> {
         let mut labels = vec![None; run.layout.routes.len()];
         for (placement, chosen) in self.placements.iter().zip(&self.chosen) {
-            if placement.candidates.len() > 1 && run.layout.external[placement.edge].is_none() {
+            // Half-edge labels follow their edge without constraining layout.
+            if placement.half_edge.is_none()
+                && placement.candidates.len() > 1
+                && run.layout.external[placement.edge].is_none()
+            {
                 labels[placement.edge] = Some(EdgeLabel {
                     extents: [
                         (chosen.right - chosen.left) / 2.0,
@@ -717,7 +768,12 @@ impl Drawing {
         let mut strokes = Vec::new();
         let mut placements = Vec::new();
         let mut fixed_arrows = Vec::new();
+        // Fixed momentum arrows, painted with the movable ones over the leaders.
+        let mut fixed_momenta = Vec::new();
         let mut region_hrefs = Vec::new();
+        // LTD explorers swap in split variants of each paired edge.
+        let split_variants = (scene.overlays.energy_layers.as_ref())
+            .is_some_and(|config| config.mode == EnergyLayerMode::Ltd);
 
         // Optional strip-to-annulus embedding before painting and label placement.
         let transformed = match &scene.overlays.annulus {
@@ -798,7 +854,7 @@ impl Drawing {
                 } else if let Some(&at) = points.first() {
                     targets.push(Target::Box {
                         at,
-                        size: 12.0,
+                        size: [12.0; 2],
                         href: hrefs.regions[region].clone(),
                     });
                 }
@@ -833,6 +889,76 @@ impl Drawing {
                 }
                 _ => 1.0,
             };
+            // Half-edge labels ride their own half near its vertex, as in
+            // draw.typ, preferring the side away from a momentum arrow.
+            let parts = &drawn_edges[drawn_edges.len() - 1].parts;
+            let band = PLAIN_BAND + drawing.pattern.as_ref().map_or(0.0, Pattern::amplitude);
+            let reach = if paired && split_variants {
+                SPLIT_HALF_EDGE_REACH
+            } else {
+                1.0
+            };
+            let halves = [
+                (
+                    drawing.source_label,
+                    edge.source.as_ref().zip(parts.first()),
+                    Flow::Source,
+                ),
+                (
+                    drawing.sink_label,
+                    edge.sink.as_ref().zip(parts.last()),
+                    Flow::Sink,
+                ),
+            ];
+            for (page, half, flow) in halves {
+                let (Some(page), Some((end, path))) = (page, half) else {
+                    continue;
+                };
+                // A vertex can trim its half away entirely. The label then
+                // follows the untrimmed chord between the vertex and the edge
+                // anchor, in the half's own direction, instead of the origin.
+                let chord;
+                let path = if curves::length(path) > ACCURACY {
+                    path
+                } else {
+                    let point = |[x, y]: [f64; 2]| Point::new(x, y);
+                    let (vertex, anchor) = (point(active_laid.node(end.node)), point(anchor));
+                    let (from, to) = match flow {
+                        Flow::Source => (vertex, anchor),
+                        Flow::Sink => (anchor, vertex),
+                    };
+                    chord = BezPath::from_vec(vec![PathEl::MoveTo(from), PathEl::LineTo(to)]);
+                    &chord
+                };
+                // Both halves of a self-loop meet at its vertex: the source half
+                // leaves it and the sink half returns to it, so their labels sit
+                // on opposite legs and, by default, opposite sides of the loop.
+                let (fraction, default_side, region) = match flow {
+                    Flow::Source => (HALF_EDGE_POSITION, 1.0, 0),
+                    Flow::Sink => (1.0 - HALF_EDGE_POSITION, -1.0, 3),
+                };
+                let preferred_side = if drawing.momentum {
+                    -side
+                } else {
+                    default_side
+                };
+                placements.push(Placement {
+                    edge: edge.edge,
+                    page,
+                    candidates: labels::half_edge_candidates(
+                        path,
+                        flow,
+                        typeset.pages[page].metrics,
+                        fraction,
+                        labels::half_edge_window(flow, fraction, reach),
+                        preferred_side,
+                        band + HALF_EDGE_GAP,
+                    )?,
+                    href: hrefs.regions[region].to_string(),
+                    arrow_carriers: None,
+                    half_edge: Some(flow),
+                });
+            }
             let label = drawing
                 .label
                 .map(|page| (page, typeset.pages[page].metrics));
@@ -847,7 +973,7 @@ impl Drawing {
                     0.0,
                 )?;
                 fixed_arrows.extend(labels::arrow_footprint(&arrow));
-                layers.push(Element::Momentum {
+                fixed_momenta.push(Element::Momentum {
                     href: hrefs.label.clone(),
                     path: arrow,
                 });
@@ -861,6 +987,7 @@ impl Drawing {
                 candidates,
                 href: hrefs.label.clone(),
                 arrow_carriers,
+                half_edge: None,
             };
             match (&edge.source, &edge.sink) {
                 (Some(_), Some(_)) if drawing.momentum => {
@@ -877,7 +1004,8 @@ impl Drawing {
                 // Legs glued across an annulus seam have no free tip to label.
                 (source, sink) if source.is_some() && sink.is_some() || annulus_tr.is_some() => {
                     // Clear the painted band and at least the label gap.
-                    let band = 0.06 + drawing.pattern.as_ref().map_or(0.0, Pattern::amplitude);
+                    let band =
+                        PLAIN_BAND + drawing.pattern.as_ref().map_or(0.0, Pattern::amplitude);
                     let candidates = labels::carrier_candidates(&visible, metrics, band.max(0.15))?;
                     placements.push(placement(candidates, None));
                 }
@@ -988,8 +1116,19 @@ impl Drawing {
         strokes.extend(overlay_strokes);
         let searched = labels::search(&placements, &obstacles, &strokes, &fixed_arrows)?;
         let mut chosen = Vec::new();
+        // Half-edge leaders sit on the painted edges, below momentum arrows
+        // (fixed ones included), labels and vertices.
+        let leaders_at = layers.len();
+        let mut leaders = Vec::new();
         for (placement, &choice) in placements.iter().zip(&searched.choices) {
             let candidate = &placement.candidates[choice];
+            if let (Some(half_edge), Some(anchor)) = (placement.half_edge, candidate.anchor) {
+                leaders.push(Element::HalfEdgeLeader {
+                    anchor,
+                    end: candidate.bounds.leader_end(anchor),
+                    half_edge,
+                });
+            }
             if let Some(carriers) = &placement.arrow_carriers {
                 let arrow = curves::layer(
                     &carriers[candidate.path_index],
@@ -1012,7 +1151,7 @@ impl Drawing {
                     } else if let Some(&at) = points.first() {
                         targets.push(Target::Box {
                             at,
-                            size: 10.0,
+                            size: [10.0; 2],
                             href: regions[region].clone(),
                         });
                     }
@@ -1026,9 +1165,14 @@ impl Drawing {
                 page: placement.page,
                 bounds: candidate.bounds,
                 href: Some(placement.href.clone()),
+                half_edge: placement.half_edge,
             });
             chosen.push(candidate.bounds);
         }
+        layers.splice(
+            leaders_at..leaders_at,
+            leaders.into_iter().chain(fixed_momenta),
+        );
         for (node, drawing) in active_laid.nodes.iter().zip(&scene.nodes) {
             let at = active_laid.node(node.node);
             let href = output::node_href(node, &active_laid.edges, &drawing.details);
@@ -1052,18 +1196,14 @@ impl Drawing {
                         top: at[1] + label.metrics.height / UNIT / 2.0,
                     },
                     href: None,
+                    half_edge: None,
                 });
             }
             // One target covers both the node and its label. Separate
             // overlapping anchors steal clicks from the keyboard-focusable one.
-            let (width, height) = drawing.size(typeset);
-            let label_size = drawing.label.map_or(0.0, |page| {
-                let metrics = typeset.pages[page].metrics;
-                metrics.width.max(metrics.height)
-            });
             targets.push(Target::Box {
                 at,
-                size: (width.max(height) * UNIT * 2.0).max(label_size).max(16.0),
+                size: drawing.target_size(typeset),
                 href: href.into(),
             });
         }
@@ -1338,7 +1478,7 @@ impl Drawing {
                 let ratio = match parts {
                     [source, _] => {
                         let total = curves::length(visible);
-                        if total <= curves::ACCURACY {
+                        if total <= ACCURACY {
                             0.5
                         } else {
                             curves::length(source) / total
@@ -1382,6 +1522,23 @@ impl NodeDrawing {
         } else {
             (w.hypot(h), w.hypot(h))
         }
+    }
+
+    /// The width and height in points of the hit box of the painted node and its
+    /// label. A box follows a wide node on either axis, so that it leaves the
+    /// labels above and below the node reachable. A node smaller than
+    /// [`MIN_TARGET`] both ways, such as a dot, has a square of that size.
+    fn target_size(&self, typeset: &Typeset) -> [f64; 2] {
+        let (width, height) = self.size(typeset);
+        let mut size = [2.0 * width * UNIT, 2.0 * height * UNIT];
+        if let Some(page) = self.label {
+            let metrics = typeset.pages[page].metrics;
+            size = [size[0].max(metrics.width), size[1].max(metrics.height)];
+        }
+        if size.iter().all(|&side| side < MIN_TARGET) {
+            size = [MIN_TARGET; 2];
+        }
+        size
     }
 }
 
@@ -1438,11 +1595,15 @@ impl Scene {
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use kurbo::{Rect, Shape};
+    use kurbo::{ParamCurve, Rect, Shape};
     use roxmltree::Node;
+    use serde_json::json;
 
+    use super::marks::CHEVRON;
+    use super::output::{LEADER_DOT_RADIUS, LEADER_HALO};
     use super::*;
-    use crate::{TypstEdgeSpec, TypstEndpointSpec, TypstNodeSpec};
+    use crate::label_placement::LEADER_BOX_PAD;
+    use crate::{TypstEdgeSpec, TypstEndpointSpec, TypstNodeSpec, TypstPoint};
 
     fn ink(width: f64) -> Stroke {
         Stroke {
@@ -1508,6 +1669,8 @@ mod tests {
             momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
             split_gap: 0.0,
             label: Some(0),
+            source_label: None,
+            sink_label: None,
             details: [("particle", "x")].into_iter().collect(),
         };
         let coil = Pattern::Coil {
@@ -1568,6 +1731,7 @@ mod tests {
             layout_edges: None,
             label_feedback: false,
             overlays: SceneOverlays::default(),
+            svg_theme: None,
         }
     }
 
@@ -1596,7 +1760,7 @@ mod tests {
 
         // A zero-step second pass must retain the solved geometry, not reseed it.
         scene.layout_passes.push(
-            serde_json::from_value(serde_json::json!({
+            serde_json::from_value(json!({
                 "impred-steps": 0
             }))
             .unwrap(),
@@ -1614,7 +1778,7 @@ mod tests {
         let mut scene = bubble(false);
         scene.layout.insert("impred-steps".into(), Value::from(0));
         scene.layout_passes.push(
-            serde_json::from_value(serde_json::json!({
+            serde_json::from_value(json!({
                 "impred-step-scale": 0
             }))
             .unwrap(),
@@ -1640,7 +1804,7 @@ mod tests {
         let labels = typeset(&scene);
         let layered = scene.render(&labels).unwrap();
         scene.layout_passes.push(
-            serde_json::from_value(serde_json::json!({
+            serde_json::from_value(json!({
                 "layout-algo": "impred", "impred-steps": 0
             }))
             .unwrap(),
@@ -1733,7 +1897,10 @@ mod tests {
             assert!(div.has_tag_name(("http://www.w3.org/1999/xhtml", "div")));
             assert_eq!(
                 div.attribute("style"),
-                Some("font-size:9px;line-height:1;width:max-content")
+                Some(
+                    "display:flex;align-items:center;justify-content:center;width:100%;\
+                     height:100%;white-space:nowrap;font-size:9px;line-height:1"
+                )
             );
             let math = div.first_element_child().unwrap();
             assert!(math.has_tag_name(("http://www.w3.org/1998/Math/MathML", "math")));
@@ -1899,6 +2066,105 @@ mod tests {
         assert_eq!(svg.matches("#linnet-node-1?").count(), 1);
     }
 
+    /// The hit box of a link: its rectangle in the page, y downwards.
+    fn hit_box(anchor: Node<'_, '_>) -> Option<Rect> {
+        let rect = anchor.children().find(|child| child.has_tag_name("rect"))?;
+        let (x, y) = anchor
+            .attribute("transform")?
+            .strip_prefix("translate(")?
+            .strip_suffix(')')?
+            .split_once(' ')?;
+        let side = |name| rect.attribute(name)?.parse::<f64>().ok();
+        let origin: (f64, f64) = (x.parse().ok()?, y.parse().ok()?);
+        Some(Rect::from_origin_size(
+            origin,
+            (side("width")?, side("height")?),
+        ))
+    }
+
+    /// A wide node covers only itself: its hit box is the box it paints, and the
+    /// labels of the half-edges around it stay reachable above all other targets.
+    #[test]
+    fn wide_nodes_leave_the_half_edge_labels_around_them_reachable() {
+        let mut scene = bubble(false);
+        scene.pages.push(LabelSource::text("wide"));
+        scene.nodes[0].label = Some(1);
+        scene.nodes[0].rectangular = true;
+        for edge in &mut scene.edges {
+            edge.source_label = Some(0);
+            edge.sink_label = Some(0);
+        }
+        let label = |metrics: &str| page(&format!(r#"<g/><a href="{metrics}"><rect/></a>"#));
+        let small = label("linnest-metrics:10,8,8,12");
+        let wide = label("linnest-metrics:131.23,8,8,9.73");
+        let typeset = scene.typeset(&[small.clone(), small, wide]).unwrap();
+        let svg = scene.render(&typeset).unwrap();
+        let document = Document::parse(&svg).unwrap();
+
+        let painted = document
+            .descendants()
+            .find(|node| node.attribute("data-linnet-node") == Some("0"))
+            .unwrap();
+        let [x, y, width, height] = ["x", "y", "width", "height"]
+            .map(|name| painted.attribute(name).unwrap().parse::<f64>().unwrap());
+        assert!((width - 137.98).abs() < 1e-3 && (height - 16.48).abs() < 1e-3);
+        let anchors: Vec<_> = document
+            .descendants()
+            .filter(|node| node.has_tag_name("a") && !node.has_attribute("data-linnet-carrier"))
+            .collect();
+        let node = anchors
+            .iter()
+            .find(|anchor| {
+                anchor
+                    .attribute("href")
+                    .unwrap()
+                    .starts_with("#linnet-node-0?")
+            })
+            .and_then(|anchor| hit_box(*anchor))
+            .unwrap();
+        for (actual, expected) in [
+            (node.x0, x),
+            (node.y0, y),
+            (node.width(), width),
+            (node.height(), height),
+        ] {
+            assert!((actual - expected).abs() < 1e-3, "{node:?} is not the node");
+        }
+
+        // The half-edge labels come after every other target, in paint order.
+        let (above, below) = anchors.split_at(anchors.len() - 6);
+        let is_label = |anchor: &Node<'_, '_>| anchor.has_attribute("data-linnet-half-edge-target");
+        assert!(!above.iter().any(is_label) && below.iter().all(is_label));
+        let labels: Vec<Rect> = below.iter().filter_map(|anchor| hit_box(*anchor)).collect();
+        assert_eq!(labels.len(), 6);
+        let overlaps = |area: Rect| {
+            let hit = |label: &&Rect| {
+                let common = area.intersect(**label);
+                common.width() > 1e-3 && common.height() > 1e-3
+            };
+            labels.iter().filter(hit).count()
+        };
+        assert_eq!(overlaps(node), 0, "{node:?} covers one of {labels:?}");
+        // A square as wide as the node would take their hover and clicks.
+        let square = Rect::from_center_size(node.center(), (width, width));
+        assert!(overlaps(square) > 0, "{square:?} misses {labels:?}");
+    }
+
+    /// Dots keep a square target large enough to hit, on both axes.
+    #[test]
+    fn small_nodes_keep_a_minimum_target() {
+        let mut scene = bubble(false);
+        let typeset = typeset(&scene);
+        for rectangular in [false, true] {
+            scene.nodes[0].rectangular = rectangular;
+            assert_eq!(scene.nodes[0].target_size(&typeset), [MIN_TARGET; 2]);
+        }
+        // A round node is its own target once it is large enough.
+        scene.nodes[0].radius = 1.0;
+        scene.nodes[0].rectangular = false;
+        assert_eq!(scene.nodes[0].target_size(&typeset), [2.0 * UNIT; 2]);
+    }
+
     #[test]
     fn rides_momentum_labels_on_their_arrows() {
         let scene = bubble(true);
@@ -1917,6 +2183,931 @@ mod tests {
         }
         let svg = unlabelled.render(&typeset(&unlabelled)).unwrap();
         assert_eq!(svg.matches(chevron).count(), 4);
+    }
+
+    #[test]
+    fn half_edge_labels_sit_at_their_endpoints_without_overlap() {
+        let mut scene = bubble(true);
+        for edge in &mut scene.edges {
+            edge.source_label = Some(0);
+            edge.sink_label = Some(0);
+        }
+        let typeset = typeset(&scene);
+        // Dangling legs have one endpoint each; internal edges have two.
+        let svg = scene.render(&typeset).unwrap();
+        assert_eq!(svg.matches("class=\"linnet-half-edge-label\"").count(), 6);
+        for half in ["source", "sink"] {
+            let label = format!(r#"class="linnet-half-edge-label" data-half-edge="{half}""#);
+            assert_eq!(svg.matches(&label).count(), 3, "{half} labels");
+        }
+
+        let graph = TypstGraph::from_spec(scene.graph.clone()).unwrap();
+        let run = ImpredRun::seeded(graph, &Value::Object(scene.layout.clone())).unwrap();
+        let drawing = Drawing::new(&scene, &typeset, Laid::new(&run).unwrap()).unwrap();
+        let labels: Vec<_> = drawing
+            .layers
+            .iter()
+            .filter_map(|layer| match layer {
+                Element::Label {
+                    bounds, half_edge, ..
+                } => Some((*bounds, *half_edge)),
+                _ => None,
+            })
+            .collect();
+        let half_edges = labels.iter().filter(|(_, half)| half.is_some()).count();
+        assert_eq!(half_edges, 6);
+        // Half-edge labels are searched with edge labels and keep clear of them.
+        for (index, (a, _)) in labels.iter().enumerate() {
+            for (b, _) in &labels[index + 1..] {
+                let width = a.right.min(b.right) - a.left.max(b.left);
+                let height = a.top.min(b.top) - a.bottom.max(b.bottom);
+                assert!(
+                    width <= CONTACT || height <= CONTACT,
+                    "{a:?} overlaps {b:?}"
+                );
+            }
+        }
+    }
+
+    /// Details of the source half-edge follow those of its edge on its own links
+    /// alone: its carrier, its label and its hit region.
+    #[test]
+    fn half_edges_link_their_own_details_after_those_of_their_edge() {
+        let mut scene = bubble(false);
+        for edge in &mut scene.edges {
+            edge.source_label = Some(0);
+            edge.sink_label = Some(0);
+        }
+        scene.edges[1].details = [
+            ("particle", json!("x")),
+            ("source-hedge", json!(7)),
+            ("sink-hedge", json!(8)),
+            ("properties", json!([["Variance", "up"], ["Order", "1"]])),
+            (
+                "source-details",
+                json!({
+                    "summary": "x · source",
+                    // A row of the half-edge replaces that of its edge.
+                    "properties": [["Indices", "μ"], ["Variance", "down"]],
+                    // Identities win over details of the same name.
+                    "node": "not an identity",
+                }),
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let svg = scene.render(&typeset(&scene)).unwrap();
+        assert!(!svg.contains("source-details"));
+        // Only labels name the side they target.
+        for half in ["source", "sink"] {
+            let target = format!(r#" data-linnet-half-edge-target="{half}""#);
+            assert_eq!(svg.matches(&target).count(), 3, "{half} labels");
+        }
+
+        let document = roxmltree::Document::parse(&svg).unwrap();
+        let mut labels = Vec::new();
+        for anchor in document.descendants().filter(|node| node.has_tag_name("a")) {
+            let link = anchor.attribute("href").unwrap();
+            let (target, details) = link.split_once('?').unwrap();
+            let details: Value = serde_json::from_str(details).unwrap();
+            if details["edge"] != 1 {
+                continue;
+            }
+            let (summary, properties) = match target {
+                "#linnet-halfedge-7" => (
+                    json!("x · source"),
+                    json!([["Order", "1"], ["Indices", "μ"], ["Variance", "down"]]),
+                ),
+                "#linnet-halfedge-8" | "#linnet-edge-1" => {
+                    (Value::Null, json!([["Variance", "up"], ["Order", "1"]]))
+                }
+                other => panic!("unexpected target {other}"),
+            };
+            assert_eq!(details["summary"], summary, "{link}");
+            assert_eq!(details["properties"], properties, "{link}");
+            if let Some(half) = anchor.attribute("data-linnet-half-edge-target") {
+                assert_eq!(details["node"], usize::from(half == "sink"), "{link}");
+                labels.push((target, half));
+            }
+        }
+        labels.sort_unstable();
+        assert_eq!(
+            labels,
+            [
+                ("#linnet-halfedge-7", "source"),
+                ("#linnet-halfedge-8", "sink")
+            ]
+        );
+    }
+
+    /// The distance from `point` to the box `bounds`, zero inside it.
+    fn box_distance(bounds: Bounds, point: [f64; 2]) -> f64 {
+        let dx = (bounds.left - point[0])
+            .max(point[0] - bounds.right)
+            .max(0.0);
+        let dy = (bounds.bottom - point[1])
+            .max(point[1] - bounds.top)
+            .max(0.0);
+        dx.hypot(dy)
+    }
+
+    /// A painted [`Element::HalfEdgeLeader`] and its index among the layers.
+    struct Leader {
+        layer: usize,
+        anchor: [f64; 2],
+        end: Option<[f64; 2]>,
+        half_edge: Flow,
+    }
+
+    /// Each painted half-edge leader, in placement order.
+    fn leaders(drawing: &Drawing) -> Vec<Leader> {
+        (drawing.layers.iter().enumerate())
+            .filter_map(|(layer, element)| match element {
+                Element::HalfEdgeLeader {
+                    anchor,
+                    end,
+                    half_edge,
+                } => Some(Leader {
+                    layer,
+                    anchor: *anchor,
+                    end: *end,
+                    half_edge: *half_edge,
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn half_edge_leaders_tie_each_label_to_its_half() {
+        let mut scene = bubble(true);
+        for edge in &mut scene.edges {
+            edge.source_label = Some(0);
+            edge.sink_label = Some(0);
+        }
+        let typeset = typeset(&scene);
+        let graph = TypstGraph::from_spec(scene.graph.clone()).unwrap();
+        let run = ImpredRun::seeded(graph, &Value::Object(scene.layout.clone())).unwrap();
+        let drawing = Drawing::new(&scene, &typeset, Laid::new(&run).unwrap()).unwrap();
+        let drawn = DrawnGraph {
+            scene: &scene,
+            typeset: &typeset,
+            laid: &drawing.laid,
+            edges: &drawing.edges,
+        };
+        let vertices: Vec<([f64; 2], f64)> = (drawing.layers.iter())
+            .filter_map(|layer| match layer {
+                Element::Node { at, size, .. } => Some((*at, size.0)),
+                _ => None,
+            })
+            .collect();
+        // Leaders lie over the painted edges and arrowheads, under every label
+        // and vertex.
+        let last_edge = (drawing.layers.iter())
+            .rposition(|layer| matches!(layer, Element::Path { .. } | Element::Triangle(_)))
+            .unwrap();
+        let first_label = (drawing.layers.iter())
+            .position(|layer| matches!(layer, Element::Label { .. } | Element::Node { .. }))
+            .unwrap();
+        let leaders = leaders(&drawing);
+        assert_eq!(leaders.len(), 6);
+        let labelled = (drawing.placements.iter().zip(&drawing.chosen))
+            .filter(|(placement, _)| placement.half_edge.is_some());
+        for (leader, (placement, &label)) in leaders.iter().zip(labelled) {
+            let (anchor, flow) = (leader.anchor, leader.half_edge);
+            let edge = placement.edge;
+            assert!(
+                last_edge < leader.layer && leader.layer < first_label,
+                "edge {edge}"
+            );
+            assert_eq!(placement.half_edge, Some(flow));
+            // The dot sits on its own half, within its window of the half and
+            // off the vertex.
+            let parts = &drawn.edge(edge).unwrap().parts;
+            let half = match flow {
+                Flow::Source => parts.first(),
+                Flow::Sink => parts.last(),
+            };
+            let (fraction, off) = from_vertex(half.unwrap(), flow, anchor);
+            assert!(
+                off < 0.002,
+                "the {flow:?} leader of edge {edge} starts off its half at {anchor:?}"
+            );
+            assert!(
+                (0.12..=0.88).contains(&fraction),
+                "the {flow:?} leader of edge {edge} starts {fraction:.2} from its vertex"
+            );
+            let distance = |[x, y]: [f64; 2]| (x - anchor[0]).hypot(y - anchor[1]);
+            for &(center, radius) in &vertices {
+                assert!(distance(center) > radius, "edge {edge}: a dot on a vertex");
+            }
+            // The hairline heads for the label center and stops on the padded box.
+            let end = leader
+                .end
+                .expect("labels clear their half by more than the leader pad");
+            let center = [
+                (label.left + label.right) / 2.0,
+                (label.bottom + label.top) / 2.0,
+            ];
+            let (along, toward) = (
+                [end[0] - anchor[0], end[1] - anchor[1]],
+                [center[0] - anchor[0], center[1] - anchor[1]],
+            );
+            let cross = along[0] * toward[1] - along[1] * toward[0];
+            let dot = along[0] * toward[0] + along[1] * toward[1];
+            assert!(
+                cross.abs() < 1e-9 && dot > 0.0,
+                "edge {edge}: {end:?} off the leader"
+            );
+            assert!(along[0].hypot(along[1]) < toward[0].hypot(toward[1]));
+            assert!(box_distance(label.padded(LEADER_BOX_PAD), end) < 1e-9);
+            assert!(box_distance(label, end) >= LEADER_BOX_PAD - 1e-9);
+            assert!(box_distance(label.padded(LEADER_BOX_PAD), anchor) > 0.0);
+            // At least a point of hairline shows past the dot and its halo.
+            assert!(
+                along[0].hypot(along[1]) - LEADER_DOT_REACH >= 1.0 / UNIT,
+                "edge {edge}: the {flow:?} dot hides its hairline"
+            );
+        }
+
+        // Each leader is one pointer-transparent group: its line starts at the
+        // center of its dot, in the half-edge ink over a paper halo, before
+        // every half-edge label.
+        let svg = scene.render(&typeset).unwrap();
+        let groups: Vec<&str> = (svg.split(r#"<g class="linnet-half-edge-leader""#).skip(1))
+            .map(|rest| &rest[..rest.find("</g>").unwrap()])
+            .collect();
+        assert_eq!(groups.len(), 6);
+        for group in groups {
+            let value = |name: &str| {
+                let start = group.find(&format!(r#" {name}=""#)).unwrap() + name.len() + 3;
+                &group[start..start + group[start..].find('"').unwrap()]
+            };
+            assert!(value("data-half-edge") == "source" || value("data-half-edge") == "sink");
+            assert_eq!(value("pointer-events"), "none");
+            assert_eq!((value("x1"), value("y1")), (value("cx"), value("cy")));
+            assert!(group.contains(
+                r##"stroke="#6d597a" stroke-width="0.55" stroke-opacity="0.65" stroke-linecap="round""##
+            ));
+            assert!(
+                group.contains(r##"r="1.15" fill="#6d597a" stroke="#ffffff" stroke-width="0.45""##)
+            );
+        }
+        assert!(svg.rfind("linnet-half-edge-leader") < svg.find("linnet-half-edge-label"));
+    }
+
+    /// The reach of a leader's dot and its halo, in drawing units.
+    const LEADER_DOT_REACH: f64 = (LEADER_DOT_RADIUS + LEADER_HALO / 2.0) / UNIT;
+
+    #[test]
+    fn straight_half_edge_leaders_reach_past_their_dots() {
+        // A plain straight half, horizontal or vertical either way, is the
+        // tightest case: each label's leader runs straight across the default
+        // clearance, less the leader pad, and must still show past its dot.
+        let metrics = LabelMetrics {
+            width: 10.0,
+            height: 8.0,
+            baseline: 6.0,
+        };
+        let window = labels::half_edge_window(Flow::Source, HALF_EDGE_POSITION, 1.0);
+        let clearance = PLAIN_BAND + HALF_EDGE_GAP - LEADER_BOX_PAD;
+        assert!((clearance * UNIT - 2.43).abs() < 1e-9);
+        for [x, y] in [[2.0, 0.0], [0.0, 2.0], [-2.0, 0.0], [0.0, -2.0]] {
+            let mut path = BezPath::new();
+            path.move_to((0.0, 0.0));
+            path.curve_to((x / 3.0, y / 3.0), (2.0 * x / 3.0, 2.0 * y / 3.0), (x, y));
+            let candidates = labels::half_edge_candidates(
+                &path,
+                Flow::Source,
+                metrics,
+                HALF_EDGE_POSITION,
+                window,
+                1.0,
+                PLAIN_BAND + HALF_EDGE_GAP,
+            )
+            .unwrap();
+            assert!(!candidates.is_empty());
+            for candidate in candidates {
+                let anchor = candidate.anchor.unwrap();
+                let [ex, ey] = (candidate.bounds.leader_end(anchor))
+                    .expect("a straight half's label leaves its leader a line");
+                let length = (ex - anchor[0]).hypot(ey - anchor[1]);
+                assert!(
+                    length >= clearance - 1e-3,
+                    "toward {x},{y}: a {:.3}pt leader",
+                    length * UNIT
+                );
+                assert!(
+                    (length - LEADER_DOT_REACH) * UNIT > 1.0,
+                    "toward {x},{y}: a {:.3}pt leader hides under its {:.4}pt dot",
+                    length * UNIT,
+                    LEADER_DOT_REACH * UNIT
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_momentum_arrows_paint_over_half_edge_leaders() {
+        // Legs carry fixed external arrows, and an unlabelled internal edge a
+        // fixed internal one; the other internal edge's arrow rides its label.
+        let mut scene = bubble(true);
+        for edge in &mut scene.edges {
+            edge.source_label = Some(0);
+            edge.sink_label = Some(0);
+        }
+        scene.edges[2].label = None;
+        let typeset = typeset(&scene);
+        let graph = TypstGraph::from_spec(scene.graph.clone()).unwrap();
+        let run = ImpredRun::seeded(graph, &Value::Object(scene.layout.clone())).unwrap();
+        let drawing = Drawing::new(&scene, &typeset, Laid::new(&run).unwrap()).unwrap();
+        let painted = |matches: fn(&Element) -> bool| -> Vec<usize> {
+            (drawing.layers.iter().enumerate())
+                .filter(|(_, element)| matches(element))
+                .map(|(layer, _)| layer)
+                .collect()
+        };
+        let leaders = painted(|element| matches!(element, Element::HalfEdgeLeader { .. }));
+        let momenta = painted(|element| matches!(element, Element::Momentum { .. }));
+        let labels = painted(|element| matches!(element, Element::Label { .. }));
+        assert_eq!((leaders.len(), momenta.len()), (6, 4));
+        assert!(leaders.last() < momenta.first());
+        assert!(momenta.last() < labels.last());
+
+        let svg = scene.render(&typeset).unwrap();
+        assert_eq!(svg.matches("data-linnet-momentum").count(), 4);
+        assert!(
+            svg.rfind(r#"class="linnet-half-edge-leader""#) < svg.find("data-linnet-momentum"),
+            "a momentum arrow under a leader"
+        );
+    }
+
+    /// The arc fraction of `half`, from its vertex, nearest to `point`, and
+    /// the distance to it.
+    fn from_vertex(half: &BezPath, flow: Flow, point: [f64; 2]) -> (f64, f64) {
+        let points = curves::sample(half, 0.002);
+        let mut lengths = vec![0.0];
+        for pair in points.windows(2) {
+            let step = (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]);
+            lengths.push(lengths[lengths.len() - 1] + step);
+        }
+        let distance = |[x, y]: [f64; 2]| (x - point[0]).hypot(y - point[1]);
+        let nearest = (0..points.len())
+            .min_by(|&a, &b| distance(points[a]).total_cmp(&distance(points[b])))
+            .unwrap();
+        let at = lengths[nearest] / lengths[lengths.len() - 1];
+        let fraction = match flow {
+            Flow::Source => at,
+            Flow::Sink => 1.0 - at,
+        };
+        (fraction, distance(points[nearest]))
+    }
+
+    #[test]
+    fn ltd_half_edge_leaders_stay_on_the_stubs_of_split_variants() {
+        // Gaps wider than any internal edge open the largest split, leaving
+        // each half its shortest stub.
+        let mut scene = bubble(false);
+        for edge in &mut scene.edges {
+            edge.source_label = Some(0);
+            edge.sink_label = Some(0);
+        }
+        let mut config = EnergyLayerConfig::ltd(vec![
+            EnergyContour::partition("0", vec![0]),
+            EnergyContour::partition("1", vec![1]),
+        ]);
+        config.cut_gap = 10.0;
+        config.pole_gap = 10.0;
+        scene.overlays.energy_layers = Some(config.clone());
+        let typeset = typeset(&scene);
+        let graph = TypstGraph::from_spec(scene.graph.clone()).unwrap();
+        let run = ImpredRun::seeded(graph, &Value::Object(scene.layout.clone())).unwrap();
+        let drawing = Drawing::new(&scene, &typeset, Laid::new(&run).unwrap()).unwrap();
+        let drawn = DrawnGraph {
+            scene: &scene,
+            typeset: &typeset,
+            laid: &drawing.laid,
+            edges: &drawing.edges,
+        };
+        let stub = 1.0 - SPLIT_GAP_SHARE;
+        let mut paired = 0;
+        for (placement, leader) in (drawing.placements.iter())
+            .filter(|placement| placement.half_edge.is_some())
+            .zip(leaders(&drawing))
+        {
+            let flow = leader.half_edge;
+            let edge = drawn.edge(placement.edge).unwrap();
+            let record = drawn.record(edge);
+            if record.source.is_none() || record.sink.is_none() {
+                continue;
+            }
+            paired += 1;
+            let full = match flow {
+                Flow::Source => edge.parts.first(),
+                Flow::Sink => edge.parts.last(),
+            };
+            // Every candidate, not only the chosen one, anchors on the stub.
+            for candidate in &placement.candidates {
+                let (fraction, off) = from_vertex(full.unwrap(), flow, candidate.anchor.unwrap());
+                assert!(
+                    off < 0.002 && fraction < stub,
+                    "edge {}: {fraction:.3}",
+                    record.edge
+                );
+            }
+            // The chosen dot lies on its half in the cut and pole variants.
+            let anchor = record.pos.as_ref().map_or([0.0; 2], |pos| [pos.x, pos.y]);
+            let dashed = scene.edges[record.edge].stroke.dash != Dash::Solid;
+            for (role, gap) in [
+                (PoleRole::Cut, config.cut_gap),
+                (PoleRole::Surface, config.pole_gap),
+            ] {
+                let (_, parts) = Drawing::edge_paths(
+                    &scene,
+                    &typeset,
+                    &drawing.laid,
+                    record,
+                    &drawing.laid.carriers[edge.record],
+                    anchor,
+                    role.split_gap(gap, config.cut_gap, dashed),
+                )
+                .unwrap();
+                let half = match flow {
+                    Flow::Source => parts.first(),
+                    Flow::Sink => parts.last(),
+                };
+                let (fraction, off) = from_vertex(half.unwrap(), flow, leader.anchor);
+                assert!(
+                    off < 0.002 && fraction < 1.0 - 1e-3,
+                    "edge {}: the {flow:?} dot is {off:.4} off its split half, at {fraction:.3}",
+                    record.edge
+                );
+            }
+        }
+        assert_eq!(paired, 4);
+    }
+
+    /// Contact the label search cannot resolve: it flattens painted curves to
+    /// this accuracy, and labels meeting this closely (under 0.07pt) look apart.
+    const CONTACT: f64 = 0.005;
+
+    /// The overlap of two boxes along both axes; positive in both means they meet.
+    fn overlap(a: Bounds, b: Bounds) -> (f64, f64) {
+        (
+            a.right.min(b.right) - a.left.max(b.left),
+            a.top.min(b.top) - a.bottom.max(b.bottom),
+        )
+    }
+
+    /// What half-edge labels must clear in [`assert_half_edge_labels_clear`].
+    #[derive(Clone, Copy, PartialEq)]
+    enum Clearance {
+        /// Every painted mark and every other label.
+        Everything,
+        /// Arrowheads, momentum chevrons and vertices only.
+        MarksAndVertices,
+    }
+
+    /// Assert that every half-edge label of `scene` clears the vertices,
+    /// arrowheads and momentum chevrons and, with [`Clearance::Everything`],
+    /// the painted lines and patterns, momentum arrows, overlay marks and every
+    /// other label of its drawing.
+    fn assert_half_edge_labels_clear(
+        name: &str,
+        scene: &Scene,
+        typeset: &Typeset,
+        expected: usize,
+        clearance: Clearance,
+    ) {
+        let graph = TypstGraph::from_spec(scene.graph.clone()).unwrap();
+        let run = ImpredRun::seeded(graph, &Value::Object(scene.layout.clone())).unwrap();
+        let drawing = Drawing::new(scene, typeset, Laid::new(&run).unwrap()).unwrap();
+        let marks: Vec<&Element> = drawing.layers.iter().flat_map(Element::parts).collect();
+        let labels: Vec<(Bounds, Option<Flow>)> = marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Element::Label {
+                    bounds, half_edge, ..
+                } => Some((*bounds, *half_edge)),
+                _ => None,
+            })
+            .collect();
+        // Painted strokes and momentum chevrons, sampled densely, with half
+        // their width.
+        let mut painted: Vec<([f64; 2], f64)> = Vec::new();
+        let mut chevrons: Vec<([f64; 2], f64)> = Vec::new();
+        let mut boxes: Vec<Bounds> = Vec::new();
+        let mut disks: Vec<([f64; 2], f64)> = Vec::new();
+        for mark in &marks {
+            let (path, width) = match mark {
+                Element::Path { path, stroke } => (path, stroke.width),
+                Element::Momentum { path, .. } => {
+                    // The arrowhead chevron, stroked as `output` paints it.
+                    let width = arrow_stroke().width;
+                    for pair in CHEVRON.at_end(path).iter().flat_map(|c| c.windows(2)) {
+                        for step in 0..=48 {
+                            let point = pair[0].lerp(pair[1], f64::from(step) / 48.0);
+                            chevrons.push(([point.x, point.y], width / UNIT / 2.0));
+                        }
+                    }
+                    (path, width)
+                }
+                Element::Triangle(corners) => {
+                    let (xs, ys) = (corners.map(|p| p.x), corners.map(|p| p.y));
+                    let min = |v: [f64; 3]| v.into_iter().fold(f64::INFINITY, f64::min);
+                    let max = |v: [f64; 3]| v.into_iter().fold(f64::NEG_INFINITY, f64::max);
+                    boxes.push(Bounds {
+                        left: min(xs),
+                        right: max(xs),
+                        bottom: min(ys),
+                        top: max(ys),
+                    });
+                    continue;
+                }
+                // Unfilled circles, such as annulus grid rings, paint their outline.
+                Element::Circle {
+                    at,
+                    radius,
+                    fill,
+                    stroke,
+                } => {
+                    let width = stroke.as_ref().map_or(0.0, |stroke| stroke.width);
+                    for step in 0..360 {
+                        let angle = f64::from(step).to_radians();
+                        painted.push((
+                            [at[0] + radius * angle.cos(), at[1] + radius * angle.sin()],
+                            width / UNIT / 2.0,
+                        ));
+                    }
+                    if fill != "none" {
+                        disks.push((*at, *radius));
+                    }
+                    continue;
+                }
+                Element::Node {
+                    at,
+                    size,
+                    rectangular,
+                    stroke,
+                    ..
+                } => {
+                    let reach = stroke.width / UNIT / 2.0;
+                    if *rectangular {
+                        boxes.push(Bounds {
+                            left: at[0] - size.0 - reach,
+                            right: at[0] + size.0 + reach,
+                            bottom: at[1] - size.1 - reach,
+                            top: at[1] + size.1 + reach,
+                        });
+                    } else {
+                        disks.push((*at, size.0 + reach));
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            for segment in path.segments() {
+                for step in 0..=48 {
+                    let point = segment.eval(f64::from(step) / 48.0);
+                    painted.push(([point.x, point.y], width / UNIT / 2.0));
+                }
+            }
+        }
+        let mut found = 0;
+        for (index, &(label, half)) in labels.iter().enumerate() {
+            if half.is_none() {
+                continue;
+            }
+            found += 1;
+            let strokes = match clearance {
+                Clearance::Everything => &painted[..],
+                Clearance::MarksAndVertices => &[],
+            };
+            for &(point, reach) in chevrons.iter().chain(strokes) {
+                let reach = reach - CONTACT;
+                let outside = point[0] < label.left - reach
+                    || point[0] > label.right + reach
+                    || point[1] < label.bottom - reach
+                    || point[1] > label.top + reach;
+                assert!(
+                    outside,
+                    "{name}: half-edge label {label:?} crosses a stroke at {point:?}"
+                );
+            }
+            for &mark in &boxes {
+                let (width, height) = overlap(label, mark);
+                assert!(
+                    width <= 1e-9 || height <= 1e-9,
+                    "{name}: {label:?} covers {mark:?}"
+                );
+            }
+            for &(center, radius) in &disks {
+                let dx = center[0] - center[0].clamp(label.left, label.right);
+                let dy = center[1] - center[1].clamp(label.bottom, label.top);
+                assert!(
+                    dx.hypot(dy) >= radius,
+                    "{name}: {label:?} covers the disk at {center:?}"
+                );
+            }
+            if clearance == Clearance::MarksAndVertices {
+                continue;
+            }
+            for (other, &(bounds, _)) in labels.iter().enumerate() {
+                let (width, height) = overlap(label, bounds);
+                assert!(
+                    other == index || width <= CONTACT || height <= CONTACT,
+                    "{name}: {label:?} overlaps label {bounds:?}"
+                );
+            }
+        }
+        assert_eq!(found, expected, "{name}");
+    }
+
+    #[test]
+    fn combined_half_edge_labels_clear_strokes_vertices_arrows_and_overlays() {
+        // `h_12 : μ_12, a_12` at the native label size.
+        let wide = page(r#"<g/><a href="linnest-metrics:34,5,5,8"><rect/></a>"#);
+        let label = page(r#"<g/><a href="linnest-metrics:10,8,8,12"><rect/></a>"#);
+        // Half-edge labels do not lengthen edges, so give each half room for one
+        // label: at the default spacing a half is about half as long as the label.
+        let combined = |scene: &mut Scene| {
+            scene.layout = serde_json::from_value(json!({
+                "impred-spacing": 6.0, "impred-external-length": 4.0,
+            }))
+            .unwrap();
+            scene.pages.push(LabelSource::text("h12 : mu12, a12"));
+            for edge in &mut scene.edges {
+                edge.source_label = Some(1);
+                edge.sink_label = Some(1);
+            }
+            scene
+                .typeset(&[label.clone(), label.clone(), wide.clone()])
+                .unwrap()
+        };
+        for momentum in [false, true] {
+            let mut scene = bubble(momentum);
+            let typeset = combined(&mut scene);
+            assert_half_edge_labels_clear(
+                &format!("bubble, momentum {momentum}"),
+                &scene,
+                &typeset,
+                6,
+                Clearance::Everything,
+            );
+
+            // A self-loop's two halves share one vertex.
+            let mut looped = bubble(momentum);
+            let mut self_loop = looped.graph.edges[2].clone();
+            self_loop.id = Some(4);
+            self_loop.source = self_loop.sink.clone();
+            looped.graph.edges.push(self_loop);
+            looped.edges.push(looped.edges[1].clone());
+            let typeset = combined(&mut looped);
+            assert_half_edge_labels_clear(
+                &format!("self-loop, momentum {momentum}"),
+                &looped,
+                &typeset,
+                8,
+                Clearance::Everything,
+            );
+
+            // The annulus glues the legs across its seam and adds its puncture.
+            // Its faint polar grid is a background guide that no label avoids.
+            let mut annulus = bubble(momentum);
+            annulus.overlays.annulus = Some(AnnulusOverlay {
+                show_grid: false,
+                ..AnnulusOverlay::default()
+            });
+            let typeset = combined(&mut annulus);
+            assert_half_edge_labels_clear(
+                &format!("annulus, momentum {momentum}"),
+                &annulus,
+                &typeset,
+                6,
+                Clearance::Everything,
+            );
+
+            // At the default spacing a half is about half as long as its label.
+            // Labels kept beside the vertex half of their half-edge then need
+            // not all clear the neighbouring edges of a vertex, with or without
+            // momentum, but none may cover an arrowhead, a chevron or a vertex.
+            let mut tight = bubble(momentum);
+            let typeset = combined(&mut tight);
+            tight.layout = bubble(momentum).layout;
+            assert_half_edge_labels_clear(
+                &format!("default spacing, momentum {momentum}"),
+                &tight,
+                &typeset,
+                6,
+                Clearance::MarksAndVertices,
+            );
+
+            // Realistically sized labels at the default spacing, such as the
+            // single-mode `h_k` or the tensor index `μ_k`, clear every painted
+            // mark, momentum arrow and other label, with or without momentum.
+            for (text, metrics) in [("h_k", "9,5,5,8"), ("mu_k", "10,4,4,7")] {
+                let narrow = page(&format!(
+                    r#"<g/><a href="linnest-metrics:{metrics}"><rect/></a>"#
+                ));
+                let mut realistic = bubble(momentum);
+                realistic.pages.push(LabelSource::text(text));
+                for edge in &mut realistic.edges {
+                    edge.source_label = Some(1);
+                    edge.sink_label = Some(1);
+                }
+                let typeset = realistic
+                    .typeset(&[label.clone(), label.clone(), narrow])
+                    .unwrap();
+                assert_half_edge_labels_clear(
+                    &format!("default spacing {text}, momentum {momentum}"),
+                    &realistic,
+                    &typeset,
+                    6,
+                    Clearance::Everything,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn half_edge_labels_stay_within_the_window_of_their_half_edge() {
+        let narrow = page(r#"<g/><a href="linnest-metrics:9,5,5,8"><rect/></a>"#);
+        let label = page(r#"<g/><a href="linnest-metrics:10,8,8,12"><rect/></a>"#);
+        for momentum in [false, true] {
+            // A bubble with a self-loop, whose two halves share their vertex.
+            let mut scene = bubble(momentum);
+            let mut self_loop = scene.graph.edges[2].clone();
+            self_loop.id = Some(4);
+            self_loop.source = self_loop.sink.clone();
+            scene.graph.edges.push(self_loop);
+            scene.edges.push(scene.edges[1].clone());
+            scene.pages.push(LabelSource::text("h_k"));
+            for edge in &mut scene.edges {
+                edge.source_label = Some(1);
+                edge.sink_label = Some(1);
+            }
+            let typeset = scene
+                .typeset(&[label.clone(), label.clone(), narrow.clone()])
+                .unwrap();
+            let graph = TypstGraph::from_spec(scene.graph.clone()).unwrap();
+            let run = ImpredRun::seeded(graph, &Value::Object(scene.layout.clone())).unwrap();
+            let drawing = Drawing::new(&scene, &typeset, Laid::new(&run).unwrap()).unwrap();
+            let drawn = DrawnGraph {
+                scene: &scene,
+                typeset: &typeset,
+                laid: &drawing.laid,
+                edges: &drawing.edges,
+            };
+            let half_edges: Vec<_> = (drawing.placements.iter().zip(&drawing.chosen))
+                .filter_map(|(placement, chosen)| Some((placement, placement.half_edge?, chosen)))
+                .collect();
+            let leaders = leaders(&drawing);
+            assert_eq!(half_edges.len(), 8, "momentum {momentum}");
+            assert_eq!(leaders.len(), 8, "momentum {momentum}");
+            for ((placement, flow, chosen), leader) in half_edges.into_iter().zip(leaders) {
+                assert_eq!(leader.half_edge, flow);
+                let parts = &drawn.edge(placement.edge).unwrap().parts;
+                let half = match flow {
+                    Flow::Source => parts.first(),
+                    Flow::Sink => parts.last(),
+                }
+                .unwrap();
+                // The leader's anchor on the half, at an arc fraction from its
+                // vertex (a sink half ends at its vertex), stays within the
+                // window, `[0.14, 0.85]` from the vertex.
+                let (fraction, off) = from_vertex(half, flow, leader.anchor);
+                assert!(
+                    off < 0.05 && (0.12..=0.88).contains(&fraction),
+                    "momentum {momentum}: the {flow:?} label of edge {} is anchored {off:.2} \
+                     off its half, {fraction:.2} along it from the vertex",
+                    placement.edge
+                );
+                // A label whose center lies nearest the half outside the window,
+                // having stepped out of a crowded vertex, is tied back by a hairline.
+                let center = [
+                    (chosen.left + chosen.right) / 2.0,
+                    (chosen.bottom + chosen.top) / 2.0,
+                ];
+                let (fraction, _) = from_vertex(half, flow, center);
+                assert!(
+                    (0.12..=0.88).contains(&fraction) || leader.end.is_some(),
+                    "momentum {momentum}: the {flow:?} label of edge {} sits {fraction:.2} \
+                     along its half from the vertex without a hairline",
+                    placement.edge
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fully_trimmed_halves_label_their_untrimmed_chord() {
+        let mut scene = bubble(false);
+        for edge in &mut scene.edges {
+            edge.source_label = Some(0);
+            edge.sink_label = Some(0);
+        }
+        let typeset = typeset(&scene);
+        let graph = TypstGraph::from_spec(scene.graph.clone()).unwrap();
+        let run = ImpredRun::seeded(graph, &Value::Object(scene.layout.clone())).unwrap();
+        // Move the whole drawing well away from the origin.
+        let shift = [50.0, 40.0];
+        let mut laid = Laid::new(&run).unwrap();
+        let translate = |point: &mut Option<TypstPoint>| {
+            if let Some(point) = point {
+                point.x += shift[0];
+                point.y += shift[1];
+            }
+        };
+        laid.nodes
+            .iter_mut()
+            .for_each(|node| translate(&mut node.pos));
+        for edge in &mut laid.edges {
+            translate(&mut edge.pos);
+            translate(&mut edge.label_pos);
+        }
+        for point in laid.carriers.iter_mut().flatten() {
+            point[0] += shift[0];
+            point[1] += shift[1];
+        }
+        // Vertices wider than the internal edges trim both halves away.
+        let span = laid.node(0)[0] - laid.node(1)[0];
+        for node in &mut scene.nodes {
+            node.radius = span.abs();
+        }
+        let drawing = Drawing::new(&scene, &typeset, laid.clone()).unwrap();
+        let internal = &drawing.edges[1].parts;
+        assert!(internal.iter().all(|part| curves::length(part) <= ACCURACY));
+
+        let labels: Vec<_> = drawing
+            .layers
+            .iter()
+            .filter_map(|layer| match layer {
+                Element::Label {
+                    bounds,
+                    half_edge: Some(_),
+                    ..
+                } => Some(*bounds),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels.len(), 6);
+        // Each label sits beside the segment from a vertex to an edge anchor.
+        let distance = |p: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy).max(1e-12))
+                .clamp(0.0, 1.0);
+            (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
+        };
+        let chords: Vec<_> = laid
+            .edges
+            .iter()
+            .flat_map(|edge| {
+                let anchor = edge.pos.as_ref().map(|p| [p.x, p.y]).unwrap();
+                [&edge.source, &edge.sink]
+                    .into_iter()
+                    .flatten()
+                    .map(move |end| (end.node, anchor))
+            })
+            .map(|(node, anchor)| (laid.node(node), anchor))
+            .collect();
+        for label in labels {
+            let center = [
+                (label.left + label.right) / 2.0,
+                (label.bottom + label.top) / 2.0,
+            ];
+            let reach = (label.right - label.left).hypot(label.top - label.bottom);
+            assert!(
+                chords
+                    .iter()
+                    .any(|&(vertex, anchor)| distance(center, vertex, anchor) <= reach),
+                "half-edge label {label:?} is far from every half-edge"
+            );
+        }
+        // The leaders of the trimmed halves start on their untrimmed chords.
+        let drawn = DrawnGraph {
+            scene: &scene,
+            typeset: &typeset,
+            laid: &drawing.laid,
+            edges: &drawing.edges,
+        };
+        let labelled = (drawing.placements.iter()).filter_map(|placement| {
+            let parts = &drawn.edge(placement.edge)?.parts;
+            match placement.half_edge? {
+                Flow::Source => parts.first(),
+                Flow::Sink => parts.last(),
+            }
+        });
+        let mut chorded = 0;
+        for (Leader { anchor, .. }, half) in leaders(&drawing).into_iter().zip(labelled) {
+            if curves::length(half) <= ACCURACY {
+                chorded += 1;
+                assert!(
+                    (chords.iter()).any(|&(vertex, end)| distance(anchor, vertex, end) <= 1e-9),
+                    "the leader at {anchor:?} is off every chord"
+                );
+            }
+        }
+        assert!(chorded >= 2);
     }
 
     #[test]
@@ -1967,7 +3158,7 @@ mod tests {
         scene.nodes = vec![drawing; 4];
         // The root deliberately is not node zero. A contraction between the
         // leaves must not put either leaf below its sibling.
-        scene.layout = serde_json::from_value(serde_json::json!({
+        scene.layout = serde_json::from_value(json!({
             "layout-algo": "dot", "layout-roots": [3], "tree-dx": 0.35, "tree-dy": 2.2,
         }))
         .unwrap();
@@ -2493,14 +3684,14 @@ mod tests {
         assert!(curves::length(source) > 0.05 && curves::length(sink) > 0.05);
         let opening = close[0] - open[0];
         assert!(
-            opening > 0.0 && opening <= SPLIT_GAP_SHARE * 0.4 + 2.0 * curves::ACCURACY,
+            opening > 0.0 && opening <= SPLIT_GAP_SHARE * 0.4 + 2.0 * ACCURACY,
             "{opening}"
         );
         // Long edges keep the requested gap.
         let (_, parts) = Drawing::split_edge(&curve, 0.1, 0.1, true, SplitGap::new(0.78)).unwrap();
         let open = curves::end_frame(&parts[0], false).unwrap().point;
         let close = curves::end_frame(&parts[1], true).unwrap().point;
-        assert!((close[0] - open[0] - 0.78).abs() < 2.0 * curves::ACCURACY);
+        assert!((close[0] - open[0] - 0.78).abs() < 2.0 * ACCURACY);
 
         // The same short dashed edge, cut and inspected: the pole shrinks with
         // the cut instead of both collapsing onto the cap.
@@ -2517,7 +3708,7 @@ mod tests {
         let cut = opening(PoleRole::Cut, PoleCutOverlay::CUT_GAP);
         let pole = opening(PoleRole::Surface, PoleCutOverlay::POLE_GAP);
         assert!(
-            (cut - SPLIT_GAP_SHARE * 0.4).abs() < 2.0 * curves::ACCURACY,
+            (cut - SPLIT_GAP_SHARE * 0.4).abs() < 2.0 * ACCURACY,
             "{cut}"
         );
         assert!(cut > pole && pole < cut * 0.6, "{cut} vs {pole}");
@@ -2583,7 +3774,7 @@ mod tests {
             panic!("two halves");
         };
         let (source_length, sink_length) = (curves::length(source), curves::length(sink));
-        let tolerance = 2.0 * curves::ACCURACY;
+        let tolerance = 2.0 * ACCURACY;
         assert!((source_length - 0.2).abs() < tolerance, "{source_length}");
         assert!((sink_length - 0.2).abs() < tolerance, "{sink_length}");
         let open = curves::end_frame(source, false).unwrap().point;
@@ -3166,7 +4357,7 @@ mod tests {
             minimal.band_spacing,
             EnergyLayerConfig::default().band_spacing
         );
-        let pole: PoleCutOverlay = serde_json::from_value(serde_json::json!({
+        let pole: PoleCutOverlay = serde_json::from_value(json!({
             "edge": 1, "role": "surface", "pole_sign": -1, "incidence": 0,
             "gap": 0.24, "color": "#000000", "order": 1
         }))
@@ -3177,9 +4368,7 @@ mod tests {
     #[test]
     fn impred_trace_captures_seed_steps_and_conformal_wrap() {
         let mut scene = bubble(true);
-        scene
-            .layout
-            .insert("impred-steps".into(), serde_json::json!(40));
+        scene.layout.insert("impred-steps".into(), json!(40));
         scene.overlays.cuts.push(CutOverlay::new(vec![1, 2]));
         let trace = scene
             .record_layout_trace(&TraceOptions {

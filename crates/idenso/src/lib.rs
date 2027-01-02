@@ -72,6 +72,7 @@ pub mod tensor;
 pub mod color;
 pub mod cook;
 pub mod dirac;
+pub mod display;
 pub mod epsilon;
 // pub mod parsing_ind;
 #[cfg(any(test, feature = "reference-cases"))]

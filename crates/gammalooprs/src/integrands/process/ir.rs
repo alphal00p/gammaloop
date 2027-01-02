@@ -3109,7 +3109,7 @@ mod tests {
             variant_ids: None,
             overlap_groups_with_kinematics: vec![
                 crate::subtraction::amplitude_counterterm::OverlapGroupWithKinematics {
-                    overlap_group: crate::subtraction::overlap::OverlapGroup {
+                    overlap_group: crate::subtraction::overlap_subspace::OverlapGroup {
                         existing_esurfaces: vec![ExistingEsurfaceId::from(1usize)],
                         complement: vec![],
                         center: vec![ThreeMomentum::new(
@@ -3119,13 +3119,12 @@ mod tests {
                         )]
                         .into_iter()
                         .collect(),
-                        prefactor_evaluator: None,
                     },
                     loop_momenta_at_esurface: ti_vec![Some(threshold_point.clone())],
                     approach_centers_at_esurface: None,
                 },
                 crate::subtraction::amplitude_counterterm::OverlapGroupWithKinematics {
-                    overlap_group: crate::subtraction::overlap::OverlapGroup {
+                    overlap_group: crate::subtraction::overlap_subspace::OverlapGroup {
                         existing_esurfaces: vec![ExistingEsurfaceId::from(0usize)],
                         complement: vec![],
                         center: vec![ThreeMomentum::new(
@@ -3135,7 +3134,6 @@ mod tests {
                         )]
                         .into_iter()
                         .collect(),
-                        prefactor_evaluator: None,
                     },
                     loop_momenta_at_esurface: ti_vec![Some(test_momentum_sample(vec![
                         ThreeMomentum::new(F::from_f64(2.0), F::from_f64(3.0), F::from_f64(4.0),),
@@ -3193,7 +3191,7 @@ mod tests {
             variant_ids: Some(ti_vec![variant_id]),
             overlap_groups_with_kinematics: vec![
                 crate::subtraction::amplitude_counterterm::OverlapGroupWithKinematics {
-                    overlap_group: crate::subtraction::overlap::OverlapGroup {
+                    overlap_group: crate::subtraction::overlap_subspace::OverlapGroup {
                         existing_esurfaces: vec![ExistingEsurfaceId::from(0usize)],
                         complement: vec![],
                         // This deliberately differs from the per-variant full center. The
@@ -3212,7 +3210,6 @@ mod tests {
                         ]
                         .into_iter()
                         .collect(),
-                        prefactor_evaluator: None,
                     },
                     loop_momenta_at_esurface: ti_vec![Some(threshold_point.clone())],
                     approach_centers_at_esurface: Some(ti_vec![Some(full_center.clone())]),
@@ -3252,7 +3249,7 @@ mod tests {
                 variant_ids: None,
                 overlap_groups_with_kinematics: vec![
                     crate::subtraction::amplitude_counterterm::OverlapGroupWithKinematics {
-                        overlap_group: crate::subtraction::overlap::OverlapGroup {
+                        overlap_group: crate::subtraction::overlap_subspace::OverlapGroup {
                             existing_esurfaces: vec![ExistingEsurfaceId::from(0usize)],
                             complement: vec![],
                             center: vec![ThreeMomentum::new(
@@ -3262,7 +3259,6 @@ mod tests {
                             )]
                             .into_iter()
                             .collect(),
-                            prefactor_evaluator: None,
                         },
                         loop_momenta_at_esurface: ti_vec![None],
                         approach_centers_at_esurface: None,

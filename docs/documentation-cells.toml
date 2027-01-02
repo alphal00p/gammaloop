@@ -454,10 +454,10 @@ depends = []
 depends = ["docs/products/spenso/content/python.typ:1"]
 
 [cell."docs/products/spenso/content/python.typ:3"]
-depends = ["docs/products/spenso/content/python.typ:2"]
+depends = ["docs/products/spenso/content/python.typ:1"]
 
 [cell."docs/products/spenso/content/python.typ:4"]
-depends = []
+depends = ["docs/products/spenso/content/python.typ:2"]
 
 [cell."docs/products/spenso/content/python.typ:5"]
 depends = []
@@ -481,10 +481,10 @@ depends = []
 depends = []
 
 [cell."docs/products/spenso/content/python.typ:12"]
-depends = ["docs/products/spenso/content/python.typ:11"]
+depends = []
 
 [cell."docs/products/spenso/content/python.typ:13"]
-depends = []
+depends = ["docs/products/spenso/content/python.typ:12"]
 
 [cell."docs/products/spenso/content/python.typ:14"]
 depends = []
@@ -493,17 +493,20 @@ depends = []
 depends = []
 
 [cell."docs/products/spenso/content/python.typ:16"]
-depends = ["docs/products/spenso/content/python.typ:15"]
-setup = "numerator = trace"
+depends = []
 
 [cell."docs/products/spenso/content/python.typ:17"]
-depends = []
+depends = ["docs/products/spenso/content/python.typ:16"]
+setup = "numerator = trace"
 
 [cell."docs/products/spenso/content/python.typ:18"]
 depends = []
 
 [cell."docs/products/spenso/content/python.typ:19"]
-depends = ["docs/products/spenso/content/python.typ:18"]
+depends = []
+
+[cell."docs/products/spenso/content/python.typ:20"]
+depends = ["docs/products/spenso/content/python.typ:19"]
 
 [cell."docs/products/spenso/content/quickstart-python.typ:1"]
 depends = []

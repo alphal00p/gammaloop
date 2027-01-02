@@ -135,6 +135,13 @@
   }
 }
 
+// The `(width, height)` of a CeTZ circle radius: a scalar or an `(rx, ry)`
+// ellipse.
+#let _radius-diameters(radius) = if type(radius) == array {
+  let (rx, ry) = radius
+  (2 * rx, 2 * ry)
+} else { (2 * radius, 2 * radius) }
+
 #let _edge-geometry-defaults = (
   offset: 0,
   length: none,
@@ -162,7 +169,20 @@
   label-gap: 0.15,
   label-gap-tiers: (),
   label-arrow-avoid-edges: false,
+  // Tag an unlabelled physics momentum arrow layer so it paints over half-edge
+  // leaders without reordering unrelated bounded offset decorations.
+  fixed-arrow: false,
   label-side: auto,
+  // Arc fractions `(low, high)` of the carrier a movable label slides in;
+  // `none` uses the whole carrier. Half-edge labels keep near their vertex.
+  label-range: none,
+  // `(direction: ±1, tiers: ((extra:, bias:), ..))`: at the tier steps of its
+  // range, a movable label may also trail along its carrier, forward or
+  // backward by `direction`, its box beginning at its point on the carrier,
+  // at each tier's extra gap and cost. `none` keeps boxes centred.
+  label-along: none,
+  // This label's extra collision padding; `none` uses the shared default.
+  label-padding: none,
 )
 
 #let _edge-routing-defaults = (
@@ -416,6 +436,26 @@
   let data = record.at("data", default: none)
   if type(data) == dictionary { data } else { (:) }
 }
+
+// Whether `overlays.to-annulus` glued this dangling leg to the annulus seam,
+// directly or through its data. Such a leg has no free tip to label.
+#let _is-glued-seam(edge) = (
+  edge.at("annulus-seam", default: false) == true
+    or _data-fields(edge).at("annulus-seam", default: false) == true
+)
+
+// The render `label-offset` of an edge whose label sits past its free tip.
+// Such a label has no position to move, so the offset widens its clearance.
+#let _endpoint-label-offset(edge) = {
+  let offset = _data-fields(edge).at("label-offset", default: none)
+  if type(offset) in (int, float) { offset } else { 0 }
+}
+
+// Whether the edge's label position was authored rather than computed by
+// layout, as recorded by the `label-pos-set` field of the edge record.
+#let _authored-label-pos(edge) = (
+  edge.at("label-pos", default: none) != none and edge.at("label-pos-set", default: false) == true
+)
 
 #let _pattern-name(style) = _style-value(style, "pattern")
 
@@ -2232,6 +2272,11 @@
   ))))
 }
 
+// A `label-range` holds `_label-range-steps + 1` evenly spaced candidate
+// positions; gap tiers step out at the `_label-range-tier-steps` among them.
+#let _label-range-steps = 16
+#let _label-range-tier-steps = (0, 4, 8, 12, 16)
+
 #let _layer-label-element(ctx, path, style, label-pos, data, href: none, fixed-position: none, endpoint-direction: none, placement: false) = {
   let label = _layer-label(style, data)
   if label == none { return none }
@@ -2278,6 +2323,7 @@
   })
   let attachment = clear-box and fixed-position == none
   let carrier-segments = if attachment and path != none { curve-api.segments(path) } else { () }
+  let label-range = _style-value(style, "label-range")
   let path-options = paths.map(candidate-path => {
     let total = if candidate-path == none { 0 } else { curve-api.length(candidate-path, accuracy: accuracy) }
     let preferred = calc.clamp(total / 2 + shift, 0, total)
@@ -2293,6 +2339,13 @@
       high = calc.clamp(total - half-length - relative-shift, low, total)
       preferred = calc.clamp(preferred, low, high)
     }
+    if movable and label-range != none {
+      // A window of arc fractions, such as the half of a half-edge nearer its
+      // vertex. Candidates step evenly through it rather than the carrier.
+      low = calc.clamp(label-range.at(0) * total, low, high)
+      high = calc.clamp(label-range.at(1) * total, low, high)
+      preferred = calc.clamp(preferred, low, high)
+    }
     (
       total: total, preferred: preferred, low: low, high: high,
     )
@@ -2301,10 +2354,16 @@
   let packets = ()
   let extra-batches = ()
   let extra-packets = ()
+  let along-batches = ()
+  let along-packets = ()
   let candidate-count = 0
   let configured-tiers = _style-value(style, "label-gap-tiers")
   let extra-tiers = if movable and clear-box and type(configured-tiers) == array {
     configured-tiers
+  } else { () }
+  let along = _style-value(style, "label-along")
+  let along-tiers = if movable and clear-box and along != none and label-range != none {
+    along.tiers
   } else { () }
   let avoid-arrow-edges = _style-value(style, "label-arrow-avoid-edges") == true
   let arrow-unit = if attached == none { 1 } else {
@@ -2312,10 +2371,14 @@
   }
   for (path-index, options) in path-options.enumerate() {
     let positions = (options.preferred,)
+    // Even steps through a label range, of which the tier steps step out.
+    let range-step(i) = options.low + (options.high - options.low) * i / _label-range-steps
     if movable {
       // Stay inside the carrier; endpoints belong to the vertex labels.
-      positions += range(3, 30).map(i => calc.clamp(options.total * i / 32, options.low, options.high))
-        .dedup().filter(at => calc.abs(at - options.preferred) > accuracy)
+      let slides = if label-range == none {
+        range(3, 30).map(i => calc.clamp(options.total * i / 32, options.low, options.high))
+      } else { range(_label-range-steps + 1).map(range-step) }
+      positions += slides.dedup().filter(at => calc.abs(at - options.preferred) > accuracy)
     }
     let candidate-path = paths.at(path-index)
     let candidate-side = sides.at(path-index)
@@ -2359,9 +2422,11 @@
       side: candidate-side, path-index: path-index))
     candidate-count += positions.len()
     if arrows != none { packets.push(arrows) }
-    if extra-tiers.len() > 0 {
-      let tier-positions = (options.preferred,) + (5, 11, 16, 21, 27)
-        .map(i => calc.clamp(options.total * i / 32, options.low, options.high))
+    if extra-tiers.len() > 0 or along-tiers.len() > 0 {
+      let tier-slides = if label-range == none {
+        (5, 11, 16, 21, 27).map(i => calc.clamp(options.total * i / 32, options.low, options.high))
+      } else { _label-range-tier-steps.map(range-step) }
+      let tier-positions = (options.preferred,) + tier-slides
         .dedup().filter(at => calc.abs(at - options.preferred) > accuracy)
       let tier-frames = curve-api.frames(candidate-path,
         tier-positions.map(at => options.total / 2 + (at - options.total / 2)),
@@ -2377,49 +2442,68 @@
           format: "cbor", unit: if type(arrow-unit) in (int, float) { arrow-unit } else { 1 },
         )
       }
-      let tier-specs = extra-tiers.map(tier => (
-        extra: float(tier.extra),
-        bias: float(tier.at("bias", default: 0.0)),
-      ))
-      let tier-resolved = _plugin.label_candidates(cbor.encode((
-        frames: tier-frames,
-        positions: tier-positions.map(float), transform: ctx.transform.map(row => row.map(float)),
-        origin: origin.map(float), corners: corners.map(corner => corner.map(float)),
-        total: float(options.total), preferred: float(options.preferred),
-        accuracy: float(accuracy), side: float(candidate-side), preferred-side: float(side),
-        path-index: path-index,
-        path-shift: float(if attached == none { 0 } else { _style-value(attached, "shift") - shift }),
-        gap: float(gap), tiers: tier-specs,
-        avoid-arrow-edges: avoid-arrow-edges, clear-box: clear-box, fixed: false,
-        endpoint-direction: if endpoint-direction == none { none } else { _point(endpoint-direction) },
-        attachment: if attachment {
-          (carrier: carrier-segments, paths: if tier-arrows == none {
-            tier-positions.map(_ => ())
-          } else { tier-arrows.layers })
-        } else { none },
-      )))
-      let repeated-positions = extra-tiers.map(_ => tier-positions).flatten()
-      extra-batches.push((candidates: tier-resolved, positions: repeated-positions,
-        side: candidate-side, path-index: path-index))
-      candidate-count += repeated-positions.len()
-      if tier-arrows != none {
-        for _ in extra-tiers { extra-packets.push(tier-arrows) }
+      // One batch per tier list at the shared tier frames, its boxes moved
+      // `along` the carrier.
+      let tier-batch(tiers, along) = {
+        let resolved = _plugin.label_candidates(cbor.encode((
+          frames: tier-frames,
+          positions: tier-positions.map(float), transform: ctx.transform.map(row => row.map(float)),
+          origin: origin.map(float), corners: corners.map(corner => corner.map(float)),
+          total: float(options.total), preferred: float(options.preferred),
+          accuracy: float(accuracy), side: float(candidate-side), preferred-side: float(side),
+          path-index: path-index,
+          path-shift: float(if attached == none { 0 } else { _style-value(attached, "shift") - shift }),
+          gap: float(gap), tiers: tiers.map(tier => (
+            extra: float(tier.extra),
+            bias: float(tier.at("bias", default: 0.0)),
+          )),
+          along: float(along),
+          avoid-arrow-edges: avoid-arrow-edges, clear-box: clear-box, fixed: false,
+          endpoint-direction: if endpoint-direction == none { none } else { _point(endpoint-direction) },
+          attachment: if attachment {
+            (carrier: carrier-segments, paths: if tier-arrows == none {
+              tier-positions.map(_ => ())
+            } else { tier-arrows.layers })
+          } else { none },
+        )))
+        (candidates: resolved, positions: tiers.map(_ => tier-positions).flatten(),
+          side: candidate-side, path-index: path-index)
+      }
+      if extra-tiers.len() > 0 {
+        let batch = tier-batch(extra-tiers, 0)
+        extra-batches.push(batch)
+        candidate-count += batch.positions.len()
+        if tier-arrows != none {
+          for _ in extra-tiers { extra-packets.push(tier-arrows) }
+        }
+      }
+      if along-tiers.len() > 0 {
+        let batch = tier-batch(along-tiers, along.direction)
+        along-batches.push(batch)
+        candidate-count += batch.positions.len()
+        if tier-arrows != none {
+          for _ in along-tiers { along-packets.push(tier-arrows) }
+        }
       }
     }
   }
-  batches += extra-batches
-  packets += extra-packets
+  batches += extra-batches + along-batches
+  packets += extra-packets + along-packets
   let candidates = (
     batches: batches, count: candidate-count,
     footprints: if placement and attached != none {
       _annotation-candidate-bounds(ctx, packets, attached)
     } else { none },
-    interleave: attached == none and sides.len() == 2 and batches.len() == 2,
+    // `[left, right, left tiers, right tiers, left along, right along]`:
+    // alternate sides for the base and then for each tier, in native SVG's
+    // candidate order.
+    interleave: attached == none and sides.len() == 2 and calc.rem(batches.len(), 2) == 0,
   )
   if placement {
     (
       label: label, style: label-style, candidates: candidates,
       edge: data.at("eid", default: none), paths: paths, path-style: attached,
+      label-padding: _style-value(style, "label-padding"),
     )
   } else {
     let first = cbor(_plugin.label_first(cbor.encode(candidates)))
@@ -2429,13 +2513,25 @@
 
 // Base pair padding is shared between the two boxes. Extra label padding
 // enlarges only label boxes; the collision overlay uses the same clearances.
-#let _label-collision-padding = (labels: 0.35, obstacles: 0.08, extra: 0.6)
+// Beside half-edge labels, other labels take the compact `half-edges` extra
+// padding: the larger `extra` would keep them far from every small
+// half-edge label sharing their edge, off their own curve.
+#let _label-collision-padding = (labels: 0.35, obstacles: 0.08, extra: 0.6, half-edges: 0.15)
+
+// Extra clearances `(extra, bias)` a crowded carrier-following edge label may
+// step out to, as native SVG's `linnest::overlays::DEFAULT_GAP_TIERS`.
+#let _carrier-label-gap-tiers = ((extra: 0.30, bias: 0.10), (extra: 0.62, bias: 0.35))
 
 // Use the painted paths, including waves, coils and crossing gaps. Collision
 // scoring must not turn their empty surrounding space into an edge obstacle.
 // Native dash styles use the continuous stroke envelope, as for a solid edge.
+// Overlay callbacks may contribute `none` for an empty group (no cuts, say).
 #let _edge-collision-lines(ctx, elements) = {
-  let painted = cetz.process.many(ctx, elements.flatten(), compute-bounds: false)
+  let painted = cetz.process.many(
+    ctx,
+    elements.flatten().filter(element => element != none),
+    compute-bounds: false,
+  )
   let spans = ()
   let curves = ()
   for drawable in painted.drawables {
@@ -2499,11 +2595,21 @@
   let obstacles = if coordinated { obstacles.filter(obstacle => (
     obstacle.at("edge", default: none) == none or obstacle.at("self-loop", default: false)
   )) } else { obstacles }
+  // A placement's own `label-padding`, such as a small half-edge label's,
+  // replaces the shared extra padding of its boxes. A half-edge label's
+  // `leader` joins the collision geometry from its fixed anchor, else from each
+  // candidate's own anchor on its half.
   let geometry = cbor.encode((
-    placements: placements.map(label => (
-      edge: label.at("edge", default: none),
-      candidates: label.candidates,
-    )),
+    placements: placements.map(label => {
+      let padding = label.at("label-padding", default: none)
+      let leader = label.at("leader", default: none)
+      (
+        edge: label.at("edge", default: none),
+        candidates: label.candidates,
+      ) + if padding == none { (:) } else { (label-padding: float(padding)) } + if leader == none {
+        (:)
+      } else { (leader: (anchor: leader.anchor)) }
+    }),
     obstacles: obstacles, label-padding: label-padding,
     fixed-arrows: fixed-arrows, coordinated: coordinated, edge-lines: edge-lines,
     fixed: fixed,
@@ -3003,39 +3109,340 @@
   }
 }
 
-#let _half-edge-label(half-edge, show-ids) = {
+// The displayed ID of `half-edge` on `side` of an edge with `inspection`
+// identities: explicit `diagram-hedge` endpoint data, then the inspection
+// `{side}-hedge`, then the original half-edge of an opened cut, then the drawn
+// half-edge. Physics labels resolve the same precedence, so a label's text and
+// its identity link agree.
+#let _half-edge-display-id(half-edge, side, inspection) = {
+  let data = half-edge.at("data", default: none)
+  if type(data) == dictionary and data.at("diagram-hedge", default: none) != none {
+    return data.at("diagram-hedge")
+  }
+  if type(inspection) == dictionary {
+    let id = inspection.at(side + "-hedge", default: none)
+    if id != none { return id }
+  }
+  // `graph.join` and `graph.join-edges` store `origin: none` on new halves.
+  let origin = half-edge.at("origin", default: none)
+  if origin != none { origin } else { half-edge.hedge }
+}
+
+// The fields that name an edge, its vertices and its half-edges. Only the drawn
+// topology and the inspection data of the whole edge set them, never the details
+// of one half, as in native SVG's `HALF_EDGE_TOPOLOGY`.
+#let _half-edge-topology = (
+  "edge", "source", "sink", "orientation", "source-hedge", "sink-hedge",
+  "half-edge", "node", "flow", "pair",
+)
+
+// The inspection `details` of an edge, extended for one half with the fields of
+// its `own` details, which win except for `_half-edge-topology`. The
+// `properties` of both are listed together, the edge's first and without the
+// rows whose label the half lists itself, as native SVG merges them.
+#let _half-edge-details(details, own) = {
+  if type(own) != dictionary { return details }
+  for key in _half-edge-topology {
+    if key in own { let _ = own.remove(key) }
+  }
+  let merged = details + own
+  let shared = details.at("properties", default: none)
+  if type(shared) == array and type(own.at("properties", default: none)) == array {
+    let listed = own.properties.map(row => row.first())
+    merged.properties = shared.filter(row => row.first() not in listed) + own.properties
+  }
+  merged
+}
+
+// Explicit endpoint data labels win, then the configured callback; IDs are
+// the fallback when the callback is absent or returns `none`.
+#let _half-edge-label(half-edge, label, show-ids) = {
   let data = half-edge.at("data", default: (:))
   if type(data) == dictionary and data.keys().contains("label") {
-    _as-content(data.label)
+    return _as-content(data.label)
+  }
+  let generated = if label == none { none } else {
+    _as-content(_call(label, half-edge))
+  }
+  if generated != none {
+    generated
   } else if show-ids {
-    [$h_(#half-edge.hedge)$]
+    let inspection = half-edge.edge.at("inspection", default: none)
+    [$h_(#_half-edge-display-id(half-edge, half-edge.side, inspection))$]
   } else {
     none
   }
 }
 
-#let _half-edge-label-pos(segments, t, side, fallback) = {
-  if segments == none or segments.len() == 0 {
-    return fallback
-  }
-  let target = t * segments.len()
-  let segment = segments.last()
-  let segment-t = 1
-  for (index, candidate) in segments.enumerate() {
-    if target >= index and target < index + 1 {
-      segment = candidate
-      segment-t = target - index
+// Extra clearances `(extra, bias)` a crowded movable half-edge label may step
+// out to after sliding along its half and, with an automatic side, crossing it:
+// about a half, one and one and a half label heights (3, 6 and 9.5pt at the
+// 13.5pt unit), so a step clears a colliding neighbour or curve while the
+// leader ties the label back. A costlier step of nearly three heights
+// (15.5pt) lets a label of a crowded vertex leave the pocket between short
+// halves for open space, and two last steps (21.6 and 28.4pt) let a label
+// whose scripts stack step past a neighbour as tall, or past a momentum label,
+// while the search keeps its leader off other labels. Native SVG uses the same
+// tiers.
+#let _half-edge-label-gap-tiers = (
+  (extra: 0.22, bias: 0.10),
+  (extra: 0.45, bias: 0.25),
+  (extra: 0.70, bias: 0.50),
+  (extra: 1.15, bias: 0.80),
+  (extra: 1.60, bias: 1.00),
+  (extra: 2.10, bias: 1.30),
+)
+// Clearances `(extra, bias)` at which a half-edge label with gap tiers may
+// also trail away from its vertex, its box beginning at its point on the half
+// instead of straddling it: beside the carrier and one or three label heights
+// out. A wide label on a short half otherwise reaches over its vertex, where
+// the leader of a neighbour must cross it. Native SVG uses the same tiers.
+#let _half-edge-label-along-tiers = (
+  (extra: 0.0, bias: 0.20),
+  (extra: 0.45, bias: 0.35),
+  (extra: 1.15, bias: 0.90),
+)
+
+// A half-edge label prefers `_half-edge-label-position` of its half from its
+// vertex and slides within `_half-edge-label-range`: arc fractions of a source
+// half, which starts at its vertex. A sink half ends at its vertex and mirrors
+// both, which also holds for a self-loop's halves. The range keeps leader dots
+// off the vertex and spans most of the half, so the labels around a crowded
+// vertex can stagger along their halves.
+#let _half-edge-label-position = 0.25
+#let _half-edge-label-range = (0.14, 0.85)
+// Collision padding of the small half-edge label boxes, in place of
+// `_label-collision-padding.extra`, so they can stay beside their vertex.
+#let _half-edge-label-padding = 0.08
+// The text size of half-edge labels, relative to the surrounding text: 5.4pt
+// at 9pt, as the physics `half-edge-label-size` and native SVG's
+// `mathsize="60%"`. A label setting its own absolute size keeps it.
+#let _half-edge-label-size = 0.60em
+// A half-edge label's leader, as Linnest's native SVG paints it: a hairline
+// from the label's anchor on its half toward the box center, stopping `pad`
+// graph units outside the box, unless less than `1 - max-exit` of that way
+// remains, and a dot of physical `radius` at the anchor with a paper halo:
+// like the hairline and halo widths, the dot keeps its size at any drawing
+// unit. The default color is the subordinate half-edge ink.
+#let _half-edge-leader = (
+  color: rgb("#6d597a"),
+  pad: 0.08,
+  max-exit: 0.96,
+  thickness: 0.55pt,
+  opacity: 65%,
+  radius: 1.15pt,
+  halo: 0.45pt,
+  paper: rgb("#ffffff"),
+)
+
+// A half-edge label side as `1` (left of source -> sink travel) or `-1`.
+#let _half-edge-label-side(side, key) = if side == "left" { 1 } else if side == "right" {
+  -1
+} else if type(side) in (int, float) {
+  if side < 0 { -1 } else { 1 }
+} else {
+  panic("half-edge-label-style " + key + " must be \"left\", \"right\", or a signed number")
+}
+
+// Split placement keys from the style forwarded to `cetz.draw.content`. An
+// automatic anchor clears the measured box by `offset`; an explicit anchor is
+// placed `offset` along the normal. `position` and the sliding `range` are arc
+// fractions of the half in its own direction, so a sink half's vertex is at 1.
+// `leader` is the leader's color, or `none` without a leader.
+#let _half-edge-label-placement(style, source) = {
+  let style = if type(style) == dictionary { style } else { (:) }
+  let position = style.at("position", default: auto)
+  let side = style.at("side", default: auto)
+  let preferred-side = style.at("preferred-side", default: auto)
+  let offset = style.at("offset", default: auto)
+  let gap-tiers = style.at("gap-tiers", default: auto)
+  let leader = style.at("leader", default: auto)
+  let leader-color = style.at("leader-color", default: auto)
+  for key in ("position", "side", "preferred-side", "offset", "gap-tiers", "leader", "leader-color") {
+    if style.keys().contains(key) {
+      let _ = style.remove(key)
     }
   }
-  let point = curve-api.cubic-point(segment, segment-t)
-  let tangent = curve-api.cubic-tangent(segment, segment-t)
+  assert(leader in (auto, true, false), message: "half-edge-label-style leader must be auto, true, or false")
+  if type(side) == str { side = side.trim("\"") }
+  if type(preferred-side) == str { preferred-side = preferred-side.trim("\"") }
+  // An explicit side is fixed; an automatic side starts from `preferred-side`,
+  // else the left of source halves and the right of sink halves.
+  let free-side = side in (auto, "auto")
+  side = if not free-side {
+    _half-edge-label-side(side, "side")
+  } else if preferred-side not in (auto, "auto") {
+    _half-edge-label-side(preferred-side, "preferred-side")
+  } else if source { 1 } else { -1 }
+  gap-tiers = if gap-tiers == auto { _half-edge-label-gap-tiers } else if gap-tiers == none { () } else {
+    gap-tiers
+  }
+  let (low, high) = _half-edge-label-range
+  let range = if source { (low, high) } else { (1 - high, 1 - low) }
+  position = if position == auto {
+    if source { _half-edge-label-position } else { 1 - _half-edge-label-position }
+  } else {
+    assert(
+      type(position) in (int, float) and position >= 0 and position <= 1,
+      message: "half-edge-label-style position must be auto or a number in [0, 1]",
+    )
+    position
+  }
+  // Less the leader pad, the default offset leaves even a straight half's
+  // leader 2.43pt long at the 13.5pt drawing unit, well past its dot and
+  // halo (1.375pt).
+  offset = if offset == auto { 0.26 } else { offset }
+  (
+    position: position,
+    // An explicit position outside the window widens it.
+    range: (calc.min(range.at(0), position), calc.max(range.at(1), position)),
+    side: side,
+    free-side: free-side,
+    offset: offset,
+    gap-tiers: gap-tiers,
+    // Away from the vertex: forward along a source half, back along a sink's.
+    along: if gap-tiers.len() == 0 { none } else {
+      (direction: if source { 1 } else { -1 }, tiers: _half-edge-label-along-tiers)
+    },
+    leader: if leader == false { none } else if leader-color == auto {
+      _half-edge-leader.color
+    } else { leader-color },
+    style: (padding: 0) + style,
+  )
+}
+
+// The frame at arc fraction `t` of the half's segments, as the automatic
+// placement measures `position`, or `none` without segments.
+#let _half-edge-frame(segments, t, accuracy) = {
+  if segments == none or segments.len() == 0 {
+    return none
+  }
+  let path = _segments-path(segments)
+  let total = curve-api.length(path, accuracy: accuracy)
+  curve-api.frames(path, (t * total,), accuracy: accuracy).first()
+}
+
+// The point `offset` along the normal at arc fraction `t` of the half's
+// segments, else `fallback`.
+#let _half-edge-label-pos(segments, t, side, fallback, offset, accuracy) = {
+  let frame = _half-edge-frame(segments, t, accuracy)
+  if frame == none {
+    return fallback
+  }
+  let point = frame.point
+  let tangent = frame.tangent
   let length = _point-length(tangent)
   let normal = if length <= 1e-9 {
-    (0, 0.12 * side)
+    (0, offset * side)
   } else {
-    _point-scale((-_point-y(tangent), _point-x(tangent)), 0.12 * side / length)
+    _point-scale((-_point-y(tangent), _point-x(tangent)), offset * side / length)
   }
   _point-add(point, normal)
+}
+
+// A half-edge label joins the collision search like an edge label, with the
+// smaller `_half-edge-label-padding`. With an automatic anchor its measured box
+// clears this half's carrier by the offset at the requested position and may
+// slide within `placement.range`, most of the half from near its vertex. An
+// automatic side prefers `placement.side` but may cross when that side is
+// crowded; an explicit side never crosses. A movable label may also step out
+// by its gap tiers. An explicit anchor, or a half without curve segments, stays
+// at its point; `fallback` is then its label point and `fallback-anchor` its
+// point on the untrimmed chord. `href` links the label text to the half-edge's
+// inspection identity. Unless `placement.leader` is `none`, the placement
+// carries its `leader`: its `color` and, for a label pinned off its half, its
+// fixed `anchor` in canvas coordinates. A sliding label's leader starts at the
+// chosen candidate's own `anchor`, its point on the half. The search keeps
+// other labels off every leader and leaders off one another.
+// Every half-edge placement is marked `half-edge: true`.
+#let _half-edge-label-element(
+  ctx, label, segments, placement, fallback, edge-data, href: none, fallback-anchor: none,
+) = {
+  // `_label-side` reads the preferred automatic side from the offset sign.
+  let style = (
+    label: label,
+    label-style: placement.style,
+    label-gap-tiers: placement.gap-tiers,
+    label-along: placement.along,
+    label-range: placement.range,
+    label-padding: _half-edge-label-padding,
+  ) + if placement.free-side {
+    (label-side: auto, offset: placement.side)
+  } else { (label-side: placement.side) }
+  let clear-box = placement.style.at("anchor", default: auto) in (auto, "auto")
+  let accuracy = _style-value(style, "accuracy")
+  let sliding = clear-box and segments != none and segments.len() > 0
+  let leader = (color: placement.leader, anchor: none)
+  let element = if sliding {
+    let path = _segments-path(segments)
+    let total = curve-api.length(path, accuracy: accuracy)
+    _layer-label-element(
+      ctx, path,
+      style + (label-gap: placement.offset, label-shift: (placement.position - 0.5) * total),
+      none, edge-data, href: href, placement: true,
+    )
+  } else {
+    let frame = _half-edge-frame(segments, placement.position, accuracy)
+    let anchor = if frame == none { fallback-anchor } else { frame.point }
+    if placement.leader != none and anchor != none {
+      let (x, y, _) = cetz.matrix.mul4x4-vec3(ctx.transform, (_point-x(anchor), _point-y(anchor), 0))
+      leader.anchor = (float(x), float(y))
+    }
+    _layer-label-element(
+      ctx, none, style, none, edge-data, href: href, placement: true,
+      fixed-position: _half-edge-label-pos(
+        segments, placement.position, placement.side, fallback, placement.offset, accuracy,
+      ),
+    )
+  }
+  if element == none { return none }
+  element += (half-edge: true)
+  if placement.leader == none or (not sliding and leader.anchor == none) {
+    return element
+  }
+  element + (leader: leader)
+}
+
+// The leader of a half-edge label placed at `candidate` (see
+// `_half-edge-label-element`), as Linnest's native SVG paints it and the label
+// search scores it, in the canvas coordinates of the candidate's `bounds`: a
+// dot at the anchor on the half and, unless the anchor lies within
+// `_half-edge-leader.max-exit` of the padded label box, a hairline toward the
+// box center ending on that box. `pad` and `max-exit` match Linnest's
+// `LEADER_BOX_PAD` and `LEADER_MAX_EXIT`.
+#let _half-edge-leader-elements(ctx, leader, candidate) = {
+  let (ax, ay) = if leader.anchor != none { leader.anchor } else { candidate.anchor }
+  let box = candidate.bounds
+  let (cx, cy) = ((box.left + box.right) / 2, (box.bottom + box.top) / 2)
+  let (dx, dy) = (ax - cx, ay - cy)
+  let style = _half-edge-leader
+  // A zero component never reaches its sides.
+  let exit(half, delta) = if delta == 0 { float.inf } else { (half + style.pad) / calc.abs(delta) }
+  let t = calc.min(exit((box.right - box.left) / 2, dx), exit((box.top - box.bottom) / 2, dy))
+  // Only a plain color fades: a gradient or tiling paints the hairline as is.
+  let hairline = if type(leader.color) == color {
+    leader.color.transparentize(100% - style.opacity)
+  } else { leader.color }
+  cetz.draw.scope({
+    cetz.draw.set-transform(none)
+    if t < style.max-exit {
+      cetz.draw.line(
+        (ax, ay),
+        (cx + t * dx, cy + t * dy),
+        stroke: (
+          paint: hairline,
+          thickness: style.thickness,
+          cap: "round",
+        ),
+      )
+    }
+    cetz.draw.circle(
+      (ax, ay),
+      radius: cetz.util.resolve-number(ctx, style.radius),
+      fill: leader.color,
+      stroke: (paint: style.paper, thickness: style.halo),
+    )
+  })
 }
 
 #let _drawing-edge-record(e, nodes, node-boxes, scope) = {
@@ -3265,6 +3672,8 @@
   let subgraph = options.subgraph
   let debug = options.debug
   let show-half-edge-ids = options.show-half-edge-ids
+  let half-edge-label = options.half-edge-label
+  let half-edge-label-style = options.half-edge-label-style
   let node-radius = options.node-radius
   let node-min-radius = options.node-min-radius
   let node-label-padding = options.node-label-padding
@@ -3309,6 +3718,13 @@
   let graph-edge-label = graph-style.at("edge-label", default: none)
   edge-label = if edge-label == none { graph-edge-label } else { edge-label }
   let graph-edge-label-style = graph-style.at("edge-label-style", default: (:))
+  half-edge-label = if half-edge-label == none {
+    graph-style.at("half-edge-label", default: none)
+  } else { half-edge-label }
+  let graph-half-edge-label-style = graph-style.at(
+    "half-edge-label-style",
+    default: (:),
+  )
   let debug-level = _debug-level(debug)
   let diagram-content = cetz.canvas(
     length: _canvas-length(unit),
@@ -3331,6 +3747,7 @@
         let edge-targets = ()
         let label-placements = ()
         let fixed-arrows = ()
+        let fixed-arrow-elements = ()
         let edge-layers = ()
         let label-obstacles = ()
         let debug-level = _debug-level(debug)
@@ -3397,11 +3814,12 @@
             "layout-height",
             default: none,
           )
+          let (diameter-x, diameter-y) = _radius-diameters(node-style.radius)
           let node-width = if boundary { 0 } else if layout-width == none {
-            2 * node-style.radius
+            diameter-x
           } else { layout-width }
           let node-height = if boundary { 0 } else if layout-height == none {
-            2 * node-style.radius
+            diameter-y
           } else { layout-height }
           let box = (
             name: "n" + str(i),
@@ -3418,11 +3836,20 @@
           )
           node-boxes.push(box)
           if not boundary {
+            // Labels avoid the drawn circle too: a draw-time `node-radius` or
+            // `node-min-radius` may exceed the size measured for layout.
+            let (drawn-width, drawn-height) = if draw-node == auto {
+              (diameter-x, diameter-y)
+            } else { (0, 0) }
+            let (obstacle-width, obstacle-height) = (
+              calc.max(node-width, drawn-width),
+              calc.max(node-height, drawn-height),
+            )
             let corners = ()
             for sign in ((-1, -1), (-1, 1), (1, -1), (1, 1)) {
               corners.push(cetz.matrix.mul4x4-vec3(ctx.transform, (
-                _point-x(pos) + sign.at(0) * node-width / 2,
-                _point-y(pos) + sign.at(1) * node-height / 2,
+                _point-x(pos) + sign.at(0) * obstacle-width / 2,
+                _point-y(pos) + sign.at(1) * obstacle-height / 2,
                 0,
               )))
             }
@@ -3595,7 +4022,10 @@
             )
         ))
         let crossing-paths = if has-crossings or edge-records.any(record => (
-          record.ev-label != none and _statement-number(record.edge, "layout-label-gap") != none
+          record.ev-label != none and (
+            _statement-number(record.edge, "layout-label-gap") != none
+              or _is-glued-seam(record.edge)
+          )
         )) {
           _crossing-path-index(
             edge-records,
@@ -3650,6 +4080,20 @@
                 details.insert(key, value)
               }
             }
+            // Every link names both half-edges, by the IDs that their labels
+            // display unless the inspection data renames them.
+            for (side, half-edge) in (("source", source-half-edge), ("sink", sink-half-edge)) {
+              if side + "-hedge" not in details {
+                details.insert(side + "-hedge", if half-edge == none { none } else {
+                  _half-edge-display-id(half-edge, side, inspection)
+                })
+              }
+            }
+            // Each half alone carries the details of its own side.
+            let own-details = (:)
+            for side in ("source", "sink") {
+              own-details.insert(side, details.remove(side + "-details", default: none))
+            }
             let half-hrefs = ()
             let edge-hrefs = ()
             for (side, half-edge, pair) in (
@@ -3659,13 +4103,18 @@
               let owner = if half-edge == none { pair } else { half-edge }
               let flow = if half-edge != none { side } else if side == "source" { "sink" } else { "source" }
               let other = if flow == "source" { "sink" } else { "source" }
-              let hedge = inspection.at(flow + "-hedge", default: owner.hedge)
+              // The IDs that the half-edge labels display.
+              let hedge = _half-edge-display-id(owner, flow, inspection)
+              let pair-hedge = if half-edge == none or pair == none {
+                inspection.at(other + "-hedge", default: none)
+              } else { _half-edge-display-id(pair, other, inspection) }
               let half-details = details + ("half-edge": hedge)
               edge-hrefs.push(_identity-href("edge", details.edge, half-details))
-              half-hrefs.push(_identity-href("halfedge", hedge, half-details + (
+              half-hrefs.push(_identity-href("halfedge", hedge, _half-edge-details(half-details, own-details.at(flow)) + (
+                "half-edge": hedge,
                 node: owner.node,
                 flow: flow,
-                pair: inspection.at(other + "-hedge", default: if half-edge == none or pair == none { none } else { pair.hedge }),
+                pair: pair-hedge,
               )))
             }
             (
@@ -4207,15 +4656,27 @@
                 }
               }
             }
-            // An unlabelled bounded offset layer is a fixed decoration, such
-            // as an external momentum arrow whose text stays at the endpoint.
-            // Other painted paths participate only when they intersect text.
-            if (source-draw-style, sink-draw-style).any(style => (
+            // Unlabelled tagged momentum arrows (including offset 0) paint with
+            // the movable arrows, above half-edge leaders, and repel labels.
+            // Other unlabelled bounded offset decorations keep their layer order
+            // while still contributing collision bounds.
+            let is-fixed-arrow = (source-draw-style, sink-draw-style).any(style => (
+              style != none and not _style-value(style, "label-only")
+                and _layer-label(style, edge-data) == none
+                and _style-value(style, "fixed-arrow") == true
+            ))
+            let is-offset-decoration = (source-draw-style, sink-draw-style).any(style => (
               style != none and not _style-value(style, "label-only")
                 and _layer-label(style, edge-data) == none
                 and _style-value(style, "offset") != 0
                 and (_style-value(style, "length") != none or _style-value(style, "ratio") != none)
-            )) {
+            ))
+            if is-fixed-arrow {
+              let fixed = elements.slice(layer-start)
+              fixed-arrows += _annotation-bounds(ctx, (fixed,)).first()
+              fixed-arrow-elements += fixed
+              elements = elements.slice(0, layer-start)
+            } else if is-offset-decoration {
               fixed-arrows += _annotation-bounds(ctx, (elements.slice(layer-start),)).first()
             } else {
               edge-layers.push((ctx: ctx, elements: elements.slice(layer-start)))
@@ -4243,6 +4704,11 @@
 
           if ev-label != none {
             let gap = _statement-number(edge, "layout-label-gap")
+            // A leg glued across an annulus seam ends on the seam ray, not at a
+            // free tip: its label follows the carrier, as a paired edge's does,
+            // with or without an explicit label gap.
+            let glued-seam = _is-glued-seam(edge)
+            if glued-seam and gap == none { gap = 0 }
             if gap != none {
               // Carrier-following labels clear the painted band, and plain
               // lines by at least their label gap.
@@ -4251,9 +4717,14 @@
               ))
             }
             let carrier = crossing-paths.ids.at(str(edge.edge), default: none)
-            let follows-path = gap != none and carrier != none
+            // An authored label position stays where it was put.
+            let follows-path = gap != none and carrier != none and not _authored-label-pos(edge)
             let endpoint-direction = none
-            if edge.label-pos == none and (source-half-edge == none or sink-half-edge == none) {
+            if (
+              edge.label-pos == none
+                and (source-half-edge == none or sink-half-edge == none)
+                and not (glued-seam and follows-path)
+            ) {
               // Follow the rendered endpoint tangent, including routed edges.
               // The text-box measurement below supplies clearance at any angle.
               let segments = if source-half-edge == none { sink-label-segments } else { source-label-segments }
@@ -4271,7 +4742,15 @@
             label-placements.push(_layer-label-element(
               ctx,
               if follows-path { carrier.path } else { none },
-              (label: ev-label, label-style: edge-label-draw-style, label-gap: if endpoint-direction != none { options.external-label-gap } else if gap == none { 0 } else { gap }),
+              (
+                label: ev-label,
+                label-style: edge-label-draw-style,
+                label-gap: if endpoint-direction != none {
+                  calc.max(0, options.external-label-gap + _endpoint-label-offset(edge))
+                } else if gap == none { 0 } else { gap },
+                // A crowded carrier label may step out, as in native SVG.
+                label-gap-tiers: if follows-path { _carrier-label-gap-tiers } else { () },
+              ),
               label-pos,
               edge-data,
               href: href,
@@ -4282,42 +4761,59 @@
           }
 
           for half-edge in (source-half-edge, sink-half-edge) {
-            if half-edge != none {
-              let label = _half-edge-label(half-edge, show-half-edge-ids)
+            // Like its ordinary label, a hidden edge (no style layers) shows
+            // no half-edge labels or their identity links.
+            if half-edge != none and layer-count > 0 {
+              let source = (
+                source-half-edge != none
+                  and half-edge.hedge == source-half-edge.hedge
+              )
+              // Callbacks see the endpoint record, its side, and the edge data.
+              let half-edge-data = half-edge + (
+                side: if source { "source" } else { "sink" },
+                edge: edge-data,
+              )
+              let label = _half-edge-label(
+                half-edge-data,
+                half-edge-label,
+                show-half-edge-ids,
+              )
               if label != none {
+                let placement = _half-edge-label-placement(
+                  _style(graph-half-edge-label-style, half-edge-data)
+                    + _style(half-edge-label-style, half-edge-data),
+                  source,
+                )
+                // Without curve segments, measure from the endpoint node toward
+                // the edge point; that direction reverses the sink half.
                 let node-pos = _node-pos(nodes.at(half-edge.node))
                 let fallback-direction = _point-sub(edge.pos, node-pos)
                 let fallback-length = _point-length(fallback-direction)
+                let fallback-offset = placement.offset * placement.side * if source { 1 } else { -1 }
                 let fallback-normal = if fallback-length <= 1e-9 {
-                  (0, 0.12)
+                  (0, fallback-offset)
                 } else {
                   _point-scale(
                     (
                       -_point-y(fallback-direction),
                       _point-x(fallback-direction),
                     ),
-                    0.12 / fallback-length,
+                    fallback-offset / fallback-length,
                   )
                 }
-                let fallback = _point-add(
-                  _point-lerp(node-pos, edge.pos, 0.38),
-                  fallback-normal,
-                )
-                let source = (
-                  source-half-edge != none
-                    and half-edge.hedge == source-half-edge.hedge
-                )
-                let segments = if source {
-                  source-label-segments
-                } else {
-                  sink-label-segments
-                }
-                let t = if source or self-loop { 0.38 } else { 0.62 }
-                let side = if source { 1 } else { -1 }
-                elements.push(cetz.draw.content(
-                  _half-edge-label-pos(segments, t, side, fallback),
-                  text(size: 0.65em)[#label],
-                  padding: 0,
+                let fallback-anchor = _point-lerp(node-pos, edge.pos, if source {
+                  placement.position
+                } else { 1 - placement.position })
+                label-placements.push(_half-edge-label-element(
+                  ctx,
+                  text(size: _half-edge-label-size)[#label],
+                  if source { source-label-segments } else { sink-label-segments },
+                  placement,
+                  _point-add(fallback-anchor, fallback-normal),
+                  edge-data,
+                  // Identity links list the source half first and the sink last.
+                  href: if hrefs == none { none } else if source { hrefs.first() } else { hrefs.last() },
+                  fallback-anchor: fallback-anchor,
                 ))
               }
             }
@@ -4393,7 +4889,22 @@
           }
         }
         let label-padding = options.label-collision-padding
+        if label-padding == auto {
+          label-padding = if label-placements.any(label => label.at("half-edge", default: false)) {
+            _label-collision-padding.half-edges
+          } else { _label-collision-padding.extra }
+        }
         let relaxed = _relax-label-placements(label-placements, label-obstacles, label-padding: label-padding, fixed-arrows: fixed-arrows, edge-lines: edge-lines)
+        // Half-edge leaders lie over the painted edges, under momentum arrows
+        // (fixed ones included), labels and vertices. The search has kept the
+        // other labels off them.
+        for (label, candidate) in label-placements.zip(relaxed) {
+          let leader = label.at("leader", default: none)
+          if leader != none {
+            elements.push(_half-edge-leader-elements(ctx, leader, candidate))
+          }
+        }
+        elements += fixed-arrow-elements
         for (label, candidate) in label-placements.zip(relaxed) {
           if label.path-style != none {
             let path-mark = label.path-style.at("mark", default: none)
@@ -4429,13 +4940,22 @@
           // inside this floating overlay, so it cannot change graph bounds.
           elements.push(cetz.draw.floating(cetz.draw.scope({
             cetz.draw.set-transform(none)
-            for (boxes, padding, color, dashed) in (
-              (label-obstacles, _label-collision-padding.obstacles / 2, rgb("#f59e0b"), false),
-              (relaxed.map(candidate => candidate.bounds), _label-collision-padding.labels / 2 + label-padding, rgb("#a855f7"), true),
-              (relaxed.map(candidate => candidate.bounds), _label-collision-padding.obstacles / 2 + label-padding, rgb("#06b6d4"), false),
-              (relaxed.map(candidate => candidate.arrow-bounds).flatten() + fixed-arrows, _label-collision-padding.labels / 2, rgb("#22c55e"), true),
+            // Each chosen label box with its own extra padding, if any.
+            let label-boxes(base) = label-placements.zip(relaxed).map(((label, candidate)) => {
+              let own = label.at("label-padding", default: none)
+              (candidate.bounds, base + if own == none { label-padding } else { own })
+            })
+            let fixed-boxes(boxes, padding) = boxes.map(box => (box, padding))
+            for (boxes, color, dashed) in (
+              (fixed-boxes(label-obstacles, _label-collision-padding.obstacles / 2), rgb("#f59e0b"), false),
+              (label-boxes(_label-collision-padding.labels / 2), rgb("#a855f7"), true),
+              (label-boxes(_label-collision-padding.obstacles / 2), rgb("#06b6d4"), false),
+              (fixed-boxes(
+                relaxed.map(candidate => candidate.arrow-bounds).flatten() + fixed-arrows,
+                _label-collision-padding.labels / 2,
+              ), rgb("#22c55e"), true),
             ) {
-              for box in boxes {
+              for (box, padding) in boxes {
                 cetz.draw.rect(
                   (box.left - padding, box.bottom - padding),
                   (box.right + padding, box.top + padding),

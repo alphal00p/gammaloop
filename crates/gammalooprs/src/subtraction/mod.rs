@@ -29,8 +29,8 @@ use crate::{
         process::{GenericEvaluator, evaluators::evaluate_evaluator},
     },
     momentum::{
-        Energy, FourMomentum,
-        sample::{MomentumSample, SubspaceData},
+        Energy, FourMomentum, ThreeMomentum,
+        sample::{LoopIndex, LoopMomenta, MomentumSample, SubspaceData},
     },
     processes::EvaluatorSettings,
     settings::runtime::{
@@ -43,9 +43,13 @@ use crate::{
 };
 
 pub mod amplitude_counterterm;
+mod bounded_float;
+mod dyadic;
+mod dyadic_ball;
 pub mod lu_counterterm;
 pub mod overlap;
 pub mod overlap_subspace;
+mod ring_series;
 mod wide_float;
 
 /// The UV damper `b(r, r*)` of a pole at `r*`, at scalar or dual radii.
@@ -194,30 +198,37 @@ fn gamma_series_bound<T: FloatLike>(order: usize, reference: &F<T>) -> F<T> {
 /// `r(D, M)/(1 - q(D, M))` relative to its first term, for `q(D, M) < 1`. The first `D` terms
 /// carry no coefficient of degree `D` at all, so the high derivatives of a hyperdual need `D`
 /// terms beyond the convergence of the value.
-fn gamma_series_terms<T: FloatLike>(order: usize, y: &F<T>, degree: usize) -> usize {
+///
+/// `None` if `y₀` is not finite, or if a bound `r(D, M)` overflows, far beyond
+/// [`gamma_series_bound`]: no number of terms would then meet the criterion.
+fn gamma_series_terms<T: FloatLike>(order: usize, y: &F<T>, degree: usize) -> Option<usize> {
     let epsilon = y.epsilon();
     let mut bound = y.one();
     let mut extra = 0;
-    loop {
+    while !(y.is_nan() || y.is_infinite() || bound.is_nan() || bound.is_infinite()) {
         let ratio = y.from_usize(degree + extra + 1) * y
             / (y.from_usize(order + degree + extra + 1) * y.from_usize(extra + 1));
         if ratio < y.one() && bound <= epsilon.clone() * (y.one() - &ratio) {
-            return degree + extra;
+            return Some(degree + extra);
         }
         bound *= ratio;
         extra += 1;
     }
+    None
 }
 
 /// `S_N(y) = Σ_{i≥0} N! y^i / (N+i)!` for `0 ≤ y₀ ≤` [`gamma_series_bound`], summed over the
-/// terms of [`gamma_series_terms`].
+/// terms of [`gamma_series_terms`], or NaN in every coefficient without such a number of terms.
 ///
 /// It writes the regularized lower incomplete gamma function as `P(N, y) = e^(-y) y^N S_N(y)/N!`,
 /// without the cancellation of `1 - e^(-y) Σ_{j<N} y^j/j!` at small `y`, and `S_0(y) = e^y`. Its
 /// terms are positive, and `1 ≤ S_N(y) ≤ S_N(N - 1/2) = O(√N)`. Each term divides by its integer
 /// directly, not through the reciprocal series of a hyperdual, whose cost grows with its order.
 fn gamma_series<'s, T: FloatLike>(order: usize, y: &WideSeries<'s, T>) -> WideSeries<'s, T> {
-    let terms = gamma_series_terms(order, &y.value().to_float(), y.shape().degree());
+    let Some(terms) = gamma_series_terms(order, &y.value().to_float(), y.shape().degree()) else {
+        let nan = F::from_f64(f64::NAN);
+        return y.clone() * &WideFloat::new(nan);
+    };
     let mut term = WideSeries::constant(y.shape(), y.value().one());
     let mut sum = term.clone();
     for i in 1..terms {
@@ -330,7 +341,8 @@ struct DynamicWidth<T: FloatLike> {
 }
 
 impl<'a, T: FloatLike, X: DamperNumber<T>> SliverPosition<'a, T, X> {
-    /// The position of `radius` around `radius_star`, or `None` on or beyond the sliver edge.
+    /// The position of `radius` around `radius_star`, or `None` on or beyond the sliver edge, and
+    /// for a scalar radius, threshold or scale that is not finite.
     ///
     /// The scalar radius lies strictly inside the sliver when its [`edge_distance`]
     /// `W₀ - |r₀ - r*₀|` is positive, whose sign is exact for the exact width `W₀ = s k` of the
@@ -396,7 +408,8 @@ impl<'a, T: FloatLike, X: DamperNumber<T>> SliverPosition<'a, T, X> {
         let u = u.into_coefficients();
         let scale = scale.abs();
         let distance = edge_distance(radius.value(), radius_star.value(), &sliver_width, &scale);
-        distance.is_positive().then(|| {
+        // A finite positive distance has a finite width and finite scalar radii.
+        (distance.is_positive() && distance.is_finite()).then(|| {
             let complement = &distance / &(&WideFloat::new(scale) * &setting);
             let gap = &complement * &(&complement.integer(2) - &complement);
             let ratio = uv_sliver_edge_ratio(radius.value(), settings);
@@ -862,6 +875,55 @@ fn evaluate_integrated_ct_normalisation_dual<T: FloatLike>(
     }
 }
 
+/// The displacement `D(t)` from the center and the center `C(t)` of the counterterm ray through the
+/// loop momenta `K(t) = t k + s` on a raised cut, as duals in the LU rescaling `t`. `rescaling` is
+/// the index of its variable and its value `t*`. Without that variable, both are constant.
+///
+/// The external momentum `s` which the defining edges of the parent basis carry, `external_shift`,
+/// does not scale with `t`, so the center is `C(t) = s + (t/t*)(C - s)`, with the value `C` of
+/// `center` at `t*`. Then `D(t) = K(t) - C(t) = (t/t*)(K(t*) - C)` keeps the direction of the ray
+/// and scales its radius by `t/t*`.
+///
+/// The subtracted counterterm integrates to zero at every `t` for any center inside the threshold,
+/// so the integral does not depend on how the center moves, and its motion adds no Jacobian. Any
+/// other motion leaves a derivative of `D(t)` which does not vanish at the center itself. The
+/// derivative of the counterterm `(r*/r)^(d-1)` then has a dipole term `~ 1/r^d`, which is not
+/// absolutely integrable.
+///
+/// Every `t`-derivative of a ray has to use this center: `α(t)` solves for the threshold on the same
+/// ray on which the counterterm is evaluated. Only the coordinates of `subspace` have a center. The
+/// others keep their momentum `K(t)` as the displacement.
+fn comoving_ray<T: FloatLike>(
+    momenta: &LoopMomenta<HyperDual<F<T>>>,
+    center: &LoopMomenta<F<T>>,
+    external_shift: &LoopMomenta<F<T>>,
+    rescaling: Option<(usize, &F<T>)>,
+    subspace: &SubspaceData,
+) -> [LoopMomenta<HyperDual<F<T>>>; 2] {
+    let shape = &momenta[LoopIndex(0)].px;
+    let constant = |momentum: &ThreeMomentum<F<T>>| {
+        momentum.map_ref(&|component| new_constant(shape, component))
+    };
+    // `at_t_star + (t/t* - 1) growing`.
+    let moving = |at_t_star: &ThreeMomentum<F<T>>, growing: &ThreeMomentum<F<T>>| match rescaling {
+        Some((t_variable, t_star)) => {
+            let offset = shape.variable(t_variable, t_star.zero());
+            constant(at_t_star)
+                + growing.map_ref(&|component| offset.clone() * &(component / t_star))
+        }
+        None => constant(at_t_star),
+    };
+    let mut displacement = momenta.clone();
+    let mut moving_center = center.iter().map(constant).collect::<LoopMomenta<_>>();
+    for index in subspace.iter_lmb_indices() {
+        let displacement_at_t_star =
+            &momenta[index].map_ref(&|component| component.values[0].clone()) - &center[index];
+        displacement[index] = moving(&displacement_at_t_star, &displacement_at_t_star);
+        moving_center[index] = moving(&center[index], &(&center[index] - &external_shift[index]));
+    }
+    [displacement, moving_center]
+}
+
 #[derive(Clone, Encode, Decode)]
 #[trait_decode(trait = GammaLoopContext)]
 pub(crate) struct RstarTDependenceEvaluator {
@@ -883,6 +945,7 @@ impl RstarTDependenceEvaluator {
             t_star,
             alpha,
             overlap_center,
+            external_shift,
             subspace,
             unrescaled_momentum_sample,
             representative_sample,
@@ -927,16 +990,13 @@ impl RstarTDependenceEvaluator {
             momentum.pz.values[0] = base.pz.clone();
         }
 
-        let dualized_overlap_center = overlap_center
-            .iter()
-            .map(|momentum| momentum.map_ref(&|x| new_constant(&dual, x)))
-            .collect::<crate::momentum::sample::LoopMomenta<_>>();
-
-        let shifted_t_dependent_momenta = lmb_transform
-            .iter()
-            .zip(dualized_overlap_center.iter())
-            .map(|(momentum, center)| momentum.clone() - center.clone())
-            .collect::<crate::momentum::sample::LoopMomenta<_>>();
+        let [shifted_t_dependent_momenta, dualized_overlap_center] = comoving_ray(
+            &lmb_transform,
+            overlap_center,
+            external_shift,
+            Some((1, t_star)),
+            subspace,
+        );
 
         let dualized_external_fourmomenta = dualized_externals_three_momenta
             .into_iter()
@@ -956,7 +1016,7 @@ impl RstarTDependenceEvaluator {
             .iter()
             .zip(dualized_overlap_center.iter())
             .map(|(momentum, center)| momentum.clone() + center.clone())
-            .collect::<crate::momentum::sample::LoopMomenta<_>>();
+            .collect::<LoopMomenta<_>>();
 
         let dual_esurface = threshold_esurface.compute_from_dual_momenta(
             subspace.get_lmb(all_lmbs),
@@ -1012,7 +1072,9 @@ impl RstarTDependenceEvaluator {
 pub(crate) struct RstarTDependenceInput<'a, T: FloatLike> {
     pub t_star: &'a F<T>,
     pub alpha: &'a F<T>,
-    pub overlap_center: &'a crate::momentum::sample::LoopMomenta<F<T>>,
+    pub overlap_center: &'a LoopMomenta<F<T>>,
+    /// The external momentum of the defining edges of the parent basis, see [`comoving_ray`].
+    pub external_shift: &'a LoopMomenta<F<T>>,
     pub subspace: &'a SubspaceData,
     pub unrescaled_momentum_sample: &'a MomentumSample<T>,
     pub representative_sample: &'a MomentumSample<T>,
@@ -3231,7 +3293,7 @@ mod tests {
             let one = exact::<T>(1.0);
             let digits = -one.epsilon().into_ff64().0.ln();
             for order in [1, 10, 178, 1000] {
-                let terms = gamma_series_terms(order, &gamma_series_bound(order, &one), 0);
+                let terms = gamma_series_terms(order, &gamma_series_bound(order, &one), 0).unwrap();
                 let bound = 16.0 + 2.0 * ((order + 1) as f64 * digits).sqrt();
                 assert!(
                     terms as f64 <= bound,
@@ -3285,9 +3347,9 @@ mod tests {
     fn hard_profiles_sum_their_gamma_series_to_the_degree_of_their_argument() {
         let order = 254;
         let y0 = exact::<f64>(0.75 * 15.921_875 * 15.921_875);
-        let value_terms = gamma_series_terms(order, &y0, 0);
+        let value_terms = gamma_series_terms(order, &y0, 0).unwrap();
         for degree in [1, 10, 100, 254] {
-            let terms = gamma_series_terms(order, &y0, degree);
+            let terms = gamma_series_terms(order, &y0, degree).unwrap();
             assert!(
                 terms >= degree + value_terms,
                 "{terms} terms of S_{order} at the degree {degree}, {value_terms} at zero"
@@ -4398,6 +4460,65 @@ mod tests {
         }
     }
 
+    /// A scale, radius or threshold that is not finite has no position in a sliver, so its dampers
+    /// vanish as they do beyond the edge: an infinite scale `k` of a fixed width would leave
+    /// `1 - |u₀| = ∞/∞`. A [`gamma_series`] of an argument that is not finite, or whose terms
+    /// overflow, ends with NaN.
+    #[test]
+    fn slivers_reject_arguments_that_are_not_finite() {
+        fn check<T: FloatLike>() {
+            let float = exact::<T>;
+            let [infinity, nan] = [f64::INFINITY, f64::NAN].map(float);
+            let [radius, threshold, scale] = [1.25, 1.0, 1.0].map(float);
+            for (dynamic_width, smooth_sliver) in
+                [(false, false), (false, true), (true, false), (true, true)]
+            {
+                let settings = UVLocalisationSettings {
+                    sliver_width: 0.5,
+                    gaussian_width: 1.0,
+                    dynamic_width,
+                    smooth_sliver,
+                    ..Default::default()
+                };
+                // The hard edge order one, for a simple and for a raised pole.
+                for (derivative_order, max_pole_order) in [(1, 1), (0, 2)] {
+                    let profile =
+                        ThresholdDamperProfile::new(&settings, derivative_order, max_pole_order);
+                    let dampers = |radius: &F<T>, threshold: &F<T>, scale: &F<T>| {
+                        let mut dampers =
+                            vec![profile.simple_pole_damper(radius, threshold, scale)];
+                        dampers.extend(profile.raised_pole_dampers(radius, threshold, scale));
+                        dampers
+                    };
+                    let is_zero = |dampers: Vec<F<T>>| dampers.iter().all(|h| *h == h.zero());
+                    assert!(!is_zero(dampers(&radius, &threshold, &scale)));
+                    for value in [&infinity, &-infinity.clone(), &nan] {
+                        assert!(is_zero(dampers(value, &threshold, &scale)));
+                        assert!(is_zero(dampers(&radius, value, &scale)));
+                        // Only a fixed width takes the scale.
+                        if !dynamic_width {
+                            assert!(is_zero(dampers(&radius, &threshold, value)));
+                        }
+                    }
+                }
+            }
+
+            let shape = TaylorShape::scalar();
+            for order in [0, 1, 5] {
+                for value in [infinity.clone(), -infinity.clone(), nan.clone()] {
+                    assert_eq!(gamma_series_terms(order, &value, 0), None);
+                    let y = WideSeries::constant(&shape, WideFloat::new(value));
+                    assert!(gamma_series(order, &y).value().to_float().is_nan());
+                }
+            }
+        }
+        check::<f64>();
+        check::<Q>();
+        check::<ArbPrec>();
+        // The terms `10^(3m)/m!` of `S_0` overflow before they fall.
+        assert_eq!(gamma_series_terms(0, &F(1000.0), 0), None);
+    }
+
     /// The [`edge_distance`] takes the exact width `W₀ = s a` of a dynamic sliver as well as the
     /// exact offset `r - a`, so the rounding of neither moves a radius across the sliver edge. At
     /// `s = g = 3`, so `R = 1`, the radius `r = 4a` lies on the edge `|r - a| = 3a = W₀` around
@@ -4826,6 +4947,54 @@ mod tests {
             [pow2(-104), 1.0 + pow2(-52), 0.0],
         ];
         assert_dynamic_quotient_coefficient(series, -0.020_361_091_56);
+    }
+
+    /// The exact quotient `r/a` of a dynamic width does not depend on a common scale, also beyond
+    /// every binary64 exponent. In 1000-bit precision, `a(t) = K (3 + t/ε)` and
+    /// `r(t) = K (3ε² + (3 + 4ε) t + (1/ε + 1) t²)` with `ε = 2^-999` have the quotient
+    /// `r/a = ε² + (1 + ε) t + O(t³)` for every `K`. A rounded scaled quotient `9 + 8ε` of its first
+    /// order, whose exact value is `9 + 9ε`, would leave a coefficient of `t²` near `1/9`.
+    #[test]
+    fn dynamic_divisions_stay_exact_at_any_scale() {
+        let settings = UVLocalisationSettings {
+            sliver_width: 2.0,
+            gaussian_width: 2.0,
+            dynamic_width: true,
+            ..Default::default()
+        };
+        let x = exact::<ArbPrec>;
+        let epsilon = x(pow2(-999));
+        let inverse = x(pow2(999));
+        let threshold = [x(3.0), inverse.clone(), x(0.0)];
+        let radius = [
+            x(3.0) * &epsilon * &epsilon,
+            x(3.0) + x(4.0) * &epsilon,
+            inverse + x(1.0),
+        ];
+        let line = [epsilon.clone() * &epsilon, x(1.0) + &epsilon, x(0.0)];
+        // 2^(±(2^20 + 1))
+        let far = |step: f64| (0..20).fold(x(step), |power, _| power.clone() * &power) * x(step);
+        for scale in [x(1.0), far(2.0), far(0.5)] {
+            let [radius, threshold] =
+                [&radius, &threshold].map(|series| series.clone().map(|c| c * &scale));
+            let like = HyperDual::<F<ArbPrec>>::new(simple_n_deriv_shape(2));
+            let shape = TaylorShape::new(&like);
+            let quotient = WideSeries::float_quotient(&shape, &radius, &threshold);
+            for (actual, expected) in quotient.into_coefficients().iter().zip_eq(&line) {
+                assert_eq!(actual.to_float(), *expected);
+            }
+            for max_pole_order in [1, 2] {
+                let dampers =
+                    taylor_dampers(&settings, 2, max_pole_order, [&radius, &threshold], &x(1.0));
+                let reference =
+                    taylor_dampers(&settings, 2, max_pole_order, [&line, &[x(1.0)]], &x(1.0));
+                for (damper, expected) in dampers.iter().zip_eq(&reference) {
+                    for (actual, expected) in damper.values.iter().zip_eq(&expected.values) {
+                        assert_relative_in(actual, expected, pow2(-980), "scaled quotient");
+                    }
+                }
+            }
+        }
     }
 
     /// The [`edge_distance`] takes the offset `r - a` and the width as [`WideFloat`]s, which never
