@@ -381,7 +381,8 @@ impl Graph {
         )
     }
 
-    pub(crate) fn global_numerator(&self) -> color_eyre::Result<SymbolicTensor<IndexedStructure>> {
+    /// The product of `num`, `projector` and the evaluated `overall_factor`.
+    pub fn global_numerator(&self) -> color_eyre::Result<SymbolicTensor<IndexedStructure>> {
         let factor =
             SymbolicTensor::infer_indexed(evaluate_overall_factor(self.overall_factor.as_view()))?;
         eyre::ensure!(

@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use clap::Args;
-use gammalooprs::graph::FeynmanGraph;
+use gammalooprs::graph::{FeynmanGraph, Graph};
 use gammalooprs::processes::{AmplitudeGraph, AnalyticalEvaluationConfig};
 use gammalooprs::uv::UltravioletGraph;
 
@@ -16,10 +16,15 @@ use serde::{Deserialize, Serialize};
 use color_eyre::Result;
 use colored::Colorize;
 use gammalooprs::settings::RuntimeSettings;
-use idenso::tensor::SymbolicTensor;
+use gammalooprs::utils::GS;
+use idenso::dirac::GammaSimplifySettings;
+use idenso::tensor::{AlgebraSettings, SymbolicTensor};
+use idenso::{CookMode, CookSettings};
 use linnet::half_edge::subgraph::SubSetLike;
+use spenso::structure::abstract_index::AIND_SYMBOLS;
+use spenso::structure::slot::{SlotMatch, SlotMatcher};
 use spenso::structure::IndexedStructure;
-use symbolica::atom::{Atom, AtomCore};
+use symbolica::atom::{Atom, AtomCore, Symbol};
 use tracing::{info, warn};
 
 use crate::completion::CompletionArgExt;
@@ -105,7 +110,25 @@ impl Evaluate {
 
         let mut full_evaluation: Option<SymbolicTensor<IndexedStructure>> = None;
 
-        for graph_term in amplitude.graphs.iter() {
+        for source in amplitude.graphs.iter() {
+            refuse_fixed_slots(&source.graph)?;
+            // The projector and the overall factor are integrated with the rest of the numerator. Only if
+            // their product is a scalar without any momentum of a line or a loop, it is simplified in its
+            // own dimensions first.
+            let mut graph_term = source.clone();
+            let num = &source.graph.global_prefactor.num;
+            graph_term.graph.global_prefactor.num = SymbolicTensor::infer_indexed(Atom::one())?;
+            let mut factors = graph_term.graph.global_numerator()?;
+            let momenta = [GS.emr_mom, GS.emr_vec, GS.loop_mom];
+            let depends = |&head: &Symbol| factors.expression().contains_symbol(head);
+            if factors.is_scalar() && !momenta.iter().any(depends) {
+                factors = factors.simplify_algebra(&AlgebraSettings {
+                    gamma: Some(GammaSimplifySettings::default()),
+                    epsilon: true,
+                    ..Default::default()
+                })?;
+            }
+            graph_term.graph.global_prefactor.num = num.try_mul(&factors)?;
             let g = &graph_term.graph;
             // A dummy line carries no momentum: it is no propagator and connects nothing.
             let lines = g.no_dummy();
@@ -127,12 +150,12 @@ impl Evaluate {
                     graph_term.graph.name
                 ));
             }
-            if connected_components.len() > 1 && !g.global_prefactor.num.expression().is_one() {
+            if connected_components.len() > 1 && !num.expression().is_one() {
                 warn!(
                     "Graph named: {} has more than one ({}) connected components and its expression contains a global numerator ({}), which will only be applied to the first connected component. Make sure this is intended.",
                     graph_term.graph.name,
                     connected_components.len(),
-                    feynkit_graph::NumeratorInterface::export(&g.global_prefactor.num).0
+                    feynkit_graph::NumeratorInterface::export(num).0
                 );
             }
             for (i_gc, gc) in connected_components.iter().enumerate() {
@@ -157,13 +180,9 @@ impl Evaluate {
                 complete_evaluation_for_this_graph =
                     complete_evaluation_for_this_graph.try_mul(&component)?;
             }
-            let overall_factor = SymbolicTensor::infer_indexed(g.overall_factor.clone())?;
-            let complete = complete_evaluation_for_this_graph
-                .try_mul(&g.global_prefactor.scoped_projector()?)?
-                .try_mul(&overall_factor)?;
             full_evaluation = Some(match full_evaluation {
-                Some(sum) => sum.try_add(&complete)?,
-                None => complete,
+                Some(sum) => sum.try_add(&complete_evaluation_for_this_graph)?,
+                None => complete_evaluation_for_this_graph,
             });
         }
 
@@ -213,6 +232,36 @@ impl Evaluate {
 
         Ok(full_evaluation)
     }
+}
+
+/// A product sums over a fixed slot such as `mink(4, cind(0))` as if it was an index. So this looks at
+/// each numerator of `graph` by itself.
+fn refuse_fixed_slots(graph: &Graph) -> Result<()> {
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+    let mut slots = SlotMatcher::default();
+    let heads = [AIND_SYMBOLS.cind, AIND_SYMBOLS.find];
+    let global = &graph.global_prefactor;
+    let (num, projector) = (global.num.expression(), global.projector.expression());
+    let edges = (graph.iter_edges()).map(|(_, _, line)| line.data.num.expression());
+    let vertices = (graph.iter_nodes()).map(|(_, _, vertex)| vertex.num.expression());
+    let factors = [num, projector, &graph.overall_factor];
+    for numerator in edges.chain(vertices).chain(factors) {
+        let numerator = cooking.uncook(numerator.as_view());
+        let mut fixed = false;
+        numerator.visitor(&mut |part| {
+            if let SlotMatch::Explicit(slot) = slots.classify(part) {
+                fixed |= heads.iter().any(|&head| slot.index().contains_symbol(head));
+            }
+            !fixed
+        });
+        if fixed {
+            return Err(color_eyre::eyre::eyre!(
+                "Graph named: {}: the numerator {numerator} contains a fixed slot such as `mink(4, cind(0))`, which a product would sum over. A component is written as `Q(0, cind(0))`; one of a loop momentum is not supported in this form either.",
+                graph.name
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -373,6 +422,11 @@ mod tests {
     /// The symbolic value of one vacuum graph of `scalar_1` with unit line and vertex factors where none
     /// are given, at the masses 1 and 2 of `scalar_1` and `scalar_2` and mu_r^2 = 1/2.
     fn vacuum_value(body: &str) -> color_eyre::Result<Atom> {
+        vacuum_result(body, false)
+    }
+
+    /// The same, as a number if `numerical` is set.
+    fn vacuum_result(body: &str, numerical: bool) -> color_eyre::Result<Atom> {
         test_initialise()?;
         let temp = tempfile::tempdir()?;
         let mut state = State::new_test();
@@ -400,7 +454,7 @@ mod tests {
             process: None,
             graphs_group_name: None,
             result_path: None,
-            numerical: false,
+            numerical,
             number_of_terms_in_epsilon_expansion: None,
         }
         .run(&mut state, &cli_settings, &RuntimeSettings::default())?;
@@ -691,6 +745,336 @@ mod tests {
                 Err(error) => format!("{error:#}"),
             };
             assert!(error.contains(message), "{graph}: {error}");
+        }
+    }
+
+    /// `projector` and `overall_factor` are integrated with the `num` of the graph.
+    #[test]
+    fn evaluate_integrates_the_momenta_of_the_projector_and_the_overall_factor(
+    ) -> color_eyre::Result<()> {
+        // With m = 1 and x = q^2-1, (q^2)^n/x^2 = 1/x^2 + n/x + ..., and the integral of 1/x is that of
+        // 1/x^2 divided by 1-eps: the factor q^2 to the power n multiplies the ring by 1 + n/(1-eps).
+        let ring = |n: usize| series(&format!("1i/(16*pi^2)*(({n}+1)*(1/eps-log(2))+{n})"));
+        let two_squared = series(
+            "1i/(16*pi^2)*(1/eps-log(2)+eps*(log(2)^2/2+pi^2/12))\
+             *1i/(16*pi^2)*(2/eps-2*log(2)+1+eps*(log(2)^2-log(2)+1+pi^2/6))",
+        );
+        let one_squared = series("(1i/(16*pi^2)*(1/eps-log(2)+eps*(log(2)^2/2+pi^2/12)))^2");
+        let pole = series("1i/(16*pi^2)*(1/eps^2-log(2)/eps+log(2)^2/2+pi^2/12)");
+        let (q, k) = (squared_momentum("Q", 0), squared_momentum("K", 0));
+        let vector = "Q(0,spenso::mink(4,11))";
+        let vectors = format!("{vector}*Q(0,spenso::mink(4,12))");
+        let metric = "spenso::g(spenso::mink(4,11),spenso::mink(4,12))";
+        let gamma = |a, b, index| {
+            format!("spenso::gamma(spenso::bis(4,{a}),spenso::bis(4,{b}),spenso::mink(4,{index}))")
+        };
+        let trace = |index| format!("{}*{}", gamma(1, 2, 11), gamma(2, 1, index));
+        let wrap = format!(
+            "{}*{}*{}",
+            gamma(1, 2, 13),
+            gamma(2, 3, 11),
+            gamma(3, 4, 13)
+        );
+        let close = format!("{}*{vectors}", gamma(4, 1, 12));
+        let wrapped = ring(1) * (Atom::num(2) - Atom::var(GS.dim));
+        let gamma0 = |a, b| format!("spenso::gamma0(spenso::bis(4,{a}),spenso::bis(4,{b}))");
+        for (graph, factor, value) in [
+            (
+                format!("{RING} projector=3; overall_factor=5;"),
+                15,
+                &ring(0),
+            ),
+            (format!("{RING} num=\"{q}\";"), 1, &ring(1)),
+            (
+                format!("{RING} projector=\"{q}\"; overall_factor=5;"),
+                5,
+                &ring(1),
+            ),
+            (format!("{RING} projector=\"{k}\";"), 1, &ring(1)),
+            (
+                format!("{RING} projector=3; overall_factor=\"{q}\";"),
+                3,
+                &ring(1),
+            ),
+            (format!("{RING} overall_factor=\"{k}\";"), 1, &ring(1)),
+            (
+                format!("{RING} num=\"{vector}\"; projector=\"{vector}\";"),
+                1,
+                &ring(1),
+            ),
+            // The summed indices of each factor are its own.
+            (
+                format!("{RING} num=\"{q}\"; projector=\"{q}\"; overall_factor=\"{q}\";"),
+                1,
+                &ring(3),
+            ),
+            // An index shared with the `num` is in d dimensions, one summed inside a constant factor in
+            // four.
+            (
+                format!("{RING} num=\"{vectors}\"; projector=\"{metric}\";"),
+                1,
+                &ring(1),
+            ),
+            (
+                format!("{RING} num=\"{vectors}\"; projector=\"{}\";", trace(12)),
+                4,
+                &ring(1),
+            ),
+            (
+                format!("{RING} projector=\"{metric}*{metric}\";"),
+                4,
+                &ring(0),
+            ),
+            (format!("{RING} projector=\"{}\";", trace(11)), 16, &ring(0)),
+            (
+                format!("{RING} overall_factor=\"{}\";", trace(11)),
+                16,
+                &ring(0),
+            ),
+            // A sum around a loop momentum is in d dimensions in each of the factors.
+            (format!("{RING} num=\"{wrap}*{close}\";"), 4, &wrapped),
+            (format!("{RING} projector=\"{wrap}*{close}\";"), 4, &wrapped),
+            (
+                format!("{RING} overall_factor=\"{wrap}*{close}\";"),
+                4,
+                &wrapped,
+            ),
+            (
+                format!("{RING} num=\"{close}\"; projector=\"{wrap}\";"),
+                4,
+                &wrapped,
+            ),
+            // The factors of a generation.
+            (
+                format!("{RING} overall_factor=\"gammalooprs::AutG(2)\";"),
+                2,
+                &ring(0),
+            ),
+            (
+                format!(
+                    "{RING} overall_factor=\"gammalooprs::NumeratorDependentGrouping(1,{q},2)\";"
+                ),
+                2,
+                &ring(1),
+            ),
+            // The order that a pole takes away is computed too.
+            (format!("{RING} projector=\"1/gammalooprs::ε\";"), 1, &pole),
+            (
+                format!("{RING} overall_factor=\"1/gammalooprs::ε\";"),
+                1,
+                &pole,
+            ),
+            // They are evaluated with the first component, as the `num` of the graph.
+            (format!("{RINGS} projector=\"{q}\";"), 1, &two_squared),
+            (
+                format!("{RINGS} projector=3; overall_factor=5;"),
+                15,
+                &one_squared,
+            ),
+            // Two `gamma0` are one.
+            (
+                format!("{RING} num=\"{q}*{}*{}\";", gamma0(1, 2), gamma0(2, 1)),
+                4,
+                &ring(1),
+            ),
+            // A component of a momentum that is zero, or that cancels.
+            (
+                format!("{RING} a -> b [id=2 is_dummy=true num=\"1+Q(2,spenso::cind(0))^2\"];"),
+                1,
+                &ring(0),
+            ),
+            (
+                format!("{RING} num=\"1+Q(0,spenso::cind(0))-Q(1,spenso::cind(0))\";"),
+                1,
+                &ring(0),
+            ),
+        ] {
+            let found = vacuum_value(&graph)?;
+            assert!(
+                (&found - value * Atom::num(factor)).expand().is_zero(),
+                "{graph}: {found}, not {factor} times {value}"
+            );
+        }
+        Ok(())
+    }
+
+    /// These are not integrated. Before, the result was zero or kept a part of the numerator, or the
+    /// reduction failed.
+    #[test]
+    fn evaluate_refuses_spatial_momenta_and_single_components() {
+        let dot = |a: &str, b: &str| {
+            format!("spenso::dot({a}(0,spenso::mink(4)),{b}(0,spenso::mink(4)))")
+        };
+        let on_line = |num: &str| RING.replacen("[id=0 ", &format!("[id=0 num=\"{num}\" "), 1);
+        let spatial = "a spatial momentum `Q3` or a fixed component of a loop momentum";
+        let time = |index| format!("spenso::δ(spenso::cind(0),spenso::mink(4{index}))");
+        // The square of the trace of `matrix` and a loop momentum.
+        let traces = |matrix: &str| {
+            let trace = |[a, b, mu, nu]: [usize; 4]| {
+                let (a, b) = (format!("spenso::bis(4,{a})"), format!("spenso::bis(4,{b})"));
+                let (mu, nu) = (
+                    format!("spenso::mink(4,{mu})"),
+                    format!("spenso::mink(4,{nu})"),
+                );
+                let matrix = matrix.replace("bb", &format!("{b},{a}")).replace("nu", &nu);
+                format!("spenso::gamma({a},{b},{mu})*Q(0,{mu})*{matrix}")
+            };
+            format!("{}*{}", trace([1, 2, 11, 12]), trace([3, 4, 13, 14]))
+        };
+        let space = "spenso::gamma(bb,nu)*spenso::δ(spenso::cind(1),nu)";
+        for (graph, message) in [
+            (on_line(&dot("Q3", "Q3")), spatial),
+            (on_line(&dot("Q3", "Q")), spatial),
+            (on_line("Q(0,spenso::cind(0))^2"), spatial),
+            (on_line("K(0,spenso::cind(3))^2"), spatial),
+            (on_line("Q3(0,spenso::cind(1))^2"), spatial),
+            (on_line("Q(0,spenso::find(0))^2"), spatial),
+            (
+                format!("{RING} projector=\"K(0,spenso::find(3))^2\";"),
+                spatial,
+            ),
+            (
+                on_line(&format!("spenso::dot({},Q(0,spenso::mink(4)))^2", time(""))),
+                spatial,
+            ),
+            (
+                on_line(&format!(
+                    "{}*Q(0,spenso::mink(4,11))*{}*Q(0,spenso::mink(4,12))",
+                    time(",11"),
+                    time(",12")
+                )),
+                spatial,
+            ),
+            (on_line(&traces("spenso::gamma0(bb)")), spatial),
+            (on_line(&traces(space)), spatial),
+            (format!("{RING} num=\"{}\";", dot("Q3", "Q")), spatial),
+            (
+                format!("{RING} projector=\"{}\";", dot("Q3", "Q3")),
+                spatial,
+            ),
+            (
+                format!("{RING} overall_factor=\"{}\";", dot("Q3", "Q")),
+                spatial,
+            ),
+            (
+                format!("{RINGS} projector=\"{}\";", squared_momentum("Q", 2)),
+                "contains the momentum of line 2, which belongs to another one",
+            ),
+        ] {
+            let error = match vacuum_value(&graph) {
+                Ok(value) => panic!("{graph}: {value} instead of a refusal"),
+                Err(error) => format!("{error:#}"),
+            };
+            assert!(error.contains(message), "{graph}: {error}");
+        }
+    }
+
+    /// A product sums over such a slot, and the value was that of the full scalar product.
+    #[test]
+    fn evaluate_refuses_fixed_slots_in_each_numerator() {
+        let on_lines = |a: &str, b: &str| {
+            RING.replacen("[id=0 ", &format!("[id=0 num=\"{a}\" "), 1)
+                .replacen("[id=1]", &format!("[id=1 num=\"{b}\"]"), 1)
+        };
+        for slot in [
+            "Q(0,spenso::mink(4,spenso::cind(0)))",
+            "Q(0,spenso::mink(4,spenso::find(0)))",
+            "K(0,spenso::mink(4,spenso::cind(3)))",
+            "Q(0,spenso::mink(4,spenso::aind(spenso::cind(0))))",
+            "Q(0,spenso::mink(4,spenso::dind(spenso::find(0))))",
+        ] {
+            let square = format!("{slot}^2");
+            for graph in [
+                on_lines(&square, "1"),
+                on_lines(slot, slot),
+                format!("{} a [num=\"{slot}\"];", on_lines("1", slot)),
+                format!("{RING} a [num=\"{slot}\"]; b [num=\"{slot}\"];"),
+                format!("{} projector=\"{slot}\";", on_lines(slot, "1")),
+                format!("{RING} num=\"{slot}\"; projector=\"{slot}\";"),
+                format!("{RING} num=\"{square}\";"),
+                format!("{RING} projector=\"{square}\";"),
+                format!("{RING} overall_factor=\"{square}\";"),
+            ] {
+                let error = match vacuum_value(&graph) {
+                    Ok(value) => panic!("{graph}: {value} instead of a refusal"),
+                    Err(error) => format!("{error:#}"),
+                };
+                assert!(error.contains("contains a fixed slot"), "{graph}: {error}");
+            }
+        }
+    }
+
+    /// The energy of a line depends on the spatial loop momentum, and stayed in the result.
+    #[test]
+    fn evaluate_refuses_the_energies_of_the_loop() -> color_eyre::Result<()> {
+        for head in ["OSE(#)", "E(#)"] {
+            let energy =
+                |line: usize| format!("gammalooprs::{head}^2").replace('#', &line.to_string());
+            for (graph, line) in [
+                (
+                    RING.replacen("[id=0 ", &format!("[id=0 num=\"{}\" ", energy(0)), 1),
+                    0,
+                ),
+                (format!("{RING} num=\"{}\";", energy(1)), 1),
+                (format!("{RING} projector=\"{}\";", energy(0)), 0),
+                (format!("{RING} overall_factor=\"{}\";", energy(1)), 1),
+                (rings_with(&energy(2), 2), 2),
+                (format!("{RINGS} projector=\"{}\";", energy(3)), 3),
+            ] {
+                let error = match vacuum_value(&graph) {
+                    Ok(value) => panic!("{graph}: {value} instead of a refusal"),
+                    Err(error) => format!("{error:#}"),
+                };
+                let message = format!("contains the energy of line {line}");
+                assert!(error.contains(&message), "{graph}: {error}");
+            }
+            // A dummy line has no loop momentum.
+            let graph = format!("{RING} a -> b [id=2 is_dummy=true num=\"{}\"];", energy(2));
+            let found = vacuum_value(&graph)?;
+            let value = vacuum_value(RING)? * parse!(energy(2));
+            assert!((&found - &value).expand().is_zero(), "{graph}: {found}");
+        }
+        Ok(())
+    }
+
+    /// `OnShellEnergy(owner, invariant)` is no energy of a line: its invariant decides.
+    #[test]
+    fn evaluate_keeps_an_on_shell_energy_only_if_its_invariant_is_constant(
+    ) -> color_eyre::Result<()> {
+        let ring = vacuum_value(RING)?;
+        let spatial = "spenso::dot(Q3(0,spenso::mink(4)),Q3(0,spenso::mink(4)))";
+        let momenta = [
+            squared_momentum("Q", 0),
+            squared_momentum("K", 0),
+            spatial.to_owned(),
+            "Q(0,spenso::cind(0))".to_owned(),
+        ];
+        for place in ["num", "projector", "overall_factor"] {
+            for power in [1, 2] {
+                let energy =
+                    |invariant: &str| format!("gammalooprs::OnShellEnergy(0,{invariant})^{power}");
+                let constant = energy("gammalooprs::x");
+                let found = vacuum_value(&format!("{RING} {place}=\"{constant}\";"))?;
+                let value = &ring * parse!(constant);
+                assert!((&found - &value).expand().is_zero(), "{place}: {found}");
+                for momentum in &momenta {
+                    let graph = format!("{RING} {place}=\"{}\";", energy(momentum));
+                    if let Ok(value) = vacuum_value(&graph) {
+                        panic!("{graph}: {value} instead of a refusal");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The dimension has no number: an error, and no panic.
+    #[test]
+    fn evaluate_gives_an_error_for_a_symbol_without_a_number() {
+        for place in ["num", "projector", "overall_factor"] {
+            let graph = format!("{RING} {place}=\"gammalooprs::dim\";");
+            let error = format!("{:#}", vacuum_result(&graph, true).unwrap_err());
+            assert!(error.contains("variable dim is not"), "{graph}: {error}");
         }
     }
 

@@ -15,13 +15,14 @@ use color_eyre::Result;
 use momtrop::SampleGenerator;
 
 use crate::cff::EsurfaceID;
-use idenso::dirac::GammaSimplifySettings;
+use idenso::dirac::{AGS, GammaSimplifySettings};
 use idenso::tensor::SymbolicTensor;
 use idenso::{CookMode, CookSettings};
 use rayon::ThreadPool;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
 use spenso::algebra::complex::Complex;
 use spenso::structure::IndexedStructure;
+use spenso::structure::abstract_index::AIND_SYMBOLS;
 use tracing::{info_span, instrument};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 use tracing_indicatif::style::ProgressStyle;
@@ -1498,15 +1499,30 @@ impl AmplitudeGraph {
         // This sets the momentum of every other line to zero, which is right for a dummy line only.
         let integrand = four_dimensional_integrand.expression();
         let others = lines.subtract(component);
-        let foreign = self.graph.iter_edges_of(&others).find(|(_, line, _)| {
-            [GS.emr_mom, GS.emr_vec].iter().any(|&head| {
-                let q = function!(head, line.0, W_.x___).to_pattern();
-                integrand.pattern_match(&q, None, None).next().is_some()
+        let contains = |heads: &[Symbol], line: EdgeIndex| {
+            heads.iter().any(|&head| {
+                let of_line = function!(head, line.0, W_.x___).to_pattern();
+                integrand
+                    .pattern_match(&of_line, None, None)
+                    .next()
+                    .is_some()
             })
-        });
+        };
+        let foreign = (self.graph.iter_edges_of(&others))
+            .find(|(_, line, _)| contains(&[GS.emr_mom, GS.emr_vec], *line));
         if let Some((_, line, _)) = foreign {
             return Err(eyre!(
                 "Graph named: {}: the numerator of one connected component contains the momentum of line {}, which belongs to another one. Move separable factors to their own components, or split the expression into separate graphs.",
+                self.graph.name,
+                line.0
+            ));
+        }
+        let energies = [GS.ose, GS.energy];
+        let energy =
+            (self.graph.iter_edges_of(&lines)).find(|(_, line, _)| contains(&energies, *line));
+        if let Some((_, line, _)) = energy {
+            return Err(eyre!(
+                "Graph named: {}: a numerator contains the energy of line {}. Analytical evaluation does not support the energies `E` and `OSE` of a line that is not a dummy line.",
                 self.graph.name,
                 line.0
             ));
@@ -1536,6 +1552,26 @@ impl AmplitudeGraph {
                 .expression()
                 .replace_multiple(&mom_reps),
         )?;
+        // The integration knows no direction of time: a fixed component of a loop momentum would stay in
+        // the result, or vanish. A fixed vector selects one too, and so does `gamma0` in a trace.
+        let selectors = [AIND_SYMBOLS.cind, AIND_SYMBOLS.find, AGS.gamma0];
+        let selects = |part: AtomView| selectors.iter().any(|&head| part.contains_symbol(head));
+        let integrand = four_dimensional_integrand.expression();
+        let mut fixed = integrand.contains_symbol(GS.emr_vec);
+        if selects(integrand.as_view()) {
+            integrand.visitor(&mut |part| {
+                fixed |= matches!(part, AtomView::Fun(_))
+                    && part.contains_symbol(GS.emr_mom)
+                    && selects(part);
+                !fixed
+            });
+        }
+        if fixed {
+            return Err(eyre!(
+                "Graph named: {}: a numerator contains a spatial momentum `Q3` or a fixed component of a loop momentum. Analytical evaluation integrates full Lorentz vectors `Q` and `K` only.",
+                self.graph.name
+            ));
+        }
 
         // println!("LMB: {}", lmb);
         // let vk_mom = vakint_symbol!("k");
@@ -1580,16 +1616,13 @@ impl AmplitudeGraph {
         let evaluation = if !config.evaluate_numerically {
             analytical_evaluation
         } else {
-            let (numerical_evaluation, _error) = config
-                .vakint
-                .numerical_evaluation(
-                    &true_settings,
-                    analytical_evaluation.as_view(),
-                    &HashMap::default(),
-                    &complex_params_vakint,
-                    None,
-                )
-                .unwrap();
+            let (numerical_evaluation, _error) = config.vakint.numerical_evaluation(
+                &true_settings,
+                analytical_evaluation.as_view(),
+                &HashMap::default(),
+                &complex_params_vakint,
+                None,
+            )?;
 
             // println!("\nVakint numerical evaluation:\n{:#}", numerical_evaluation);
 
