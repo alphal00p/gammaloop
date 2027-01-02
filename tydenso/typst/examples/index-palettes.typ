@@ -19,6 +19,7 @@
     slot(case.rep, 1),
     slot(case.rep, 2),
     slot(case.rep, 5),
+    slot(case.rep, 9),
   )
   ([#case.name], $#to-typst(expression)$)
 }).flatten()
@@ -39,6 +40,6 @@
   column-gutter: 1em,
   row-gutter: 0.45em,
   [first automatic index], $#to-typst(p(slot(mink(4), 1)))$,
-  [after one palette wrap], $#to-typst(p(slot(mink(4), 5)))$,
+  [after one palette wrap], $#to-typst(p(slot(mink(4), 9)))$,
   [manual index], $#to-typst(manual)$,
 )

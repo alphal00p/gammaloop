@@ -5176,8 +5176,8 @@ mod tests {
             html.find(text)
                 .unwrap_or_else(|| panic!("missing {text}: {html}"))
         };
-        // The palette names index 62 `j` and index 61 `i`.
-        assert!(position("<mi>j</mi>") < position("<mi>i</mi>"), "{html}");
+        // The palette names index 62 `n₇` and index 61 `m₇`.
+        assert!(position("<mi>n</mi>") < position("<mi>m</mi>"), "{html}");
     }
 
     fn vector(name: &str, port: PartialSlot) -> SymbolicTensor<PartialStructure> {

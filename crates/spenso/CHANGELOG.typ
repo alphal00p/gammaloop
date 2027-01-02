@@ -7,6 +7,15 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+- `NetworkGraph::hedge_slots` gives the slot that each half-edge of a network owns. An edge
+  stores one slot, the one of its source: the sink of a contraction owns the dual slot, while
+  an operand of a sum or an even power shares the slot of the input it is joined to.
+  `NetworkGraph::slot_inputs` lists these inputs.
+- The built-in index palettes hold more letters before the first subscript:
+  `mink` and `lor` cycle through `μ, ν, ρ, σ, λ, τ, κ, ω`, `euc` and `cof` through
+  `i, j, k, l, m, n, r, s`, `cos` through `I, J, K, L, M, N, R, S`, and `bis` and
+  `coad` through `a, b, c, d, e, f`. `spf` keeps `α, β, γ, δ`. Every length stays
+  coprime to the five lanes of generated graph indices.
 - `network::tags::structured::structured_print` describes tensors, metrics, gamma
   matrices, dot products, chains and traces as Symbolica print templates for plain
   text, LaTeX, Typst and MathML. Symbolica renders, groups and pages the original

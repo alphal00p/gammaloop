@@ -461,8 +461,11 @@ impl Head {
     fn mathml(source: String) -> Self {
         let scripts = MathMlSubset::parse(&source).ok().and_then(|head| {
             (!head.is_compound()).then(|| SourceScripts {
-                // A row of several symbols is a script base only as a whole.
-                scripted: head.needs_power_fence(),
+                // A row of several symbols is a script base only as a whole,
+                // like a head ending in a script on either row, such as `T₄`.
+                scripted: head.needs_power_fence()
+                    || head.ends_in_subscript()
+                    || head.ends_in_superscript(),
                 raised: head.needs_power_fence(),
             })
         });
@@ -502,6 +505,47 @@ impl Head {
             }
         }
         primed(&self.layout)
+    }
+
+    /// Whether the head visibly ends in a script on `row`, which MathML would
+    /// continue with a following script on that row: a subscript of a layout,
+    /// or a trailing `<msub>` of MathML source, read from its structure inside
+    /// any grouping `<mrow>`, as a registered head has. A prime written as an
+    /// operator, as in `A′`, is no script.
+    fn ends_in(&self, row: IndexRow) -> bool {
+        fn ends_in(layout: &PrintFragment, row: IndexRow) -> bool {
+            match layout {
+                PrintFragment::WithPrecedence(_, body)
+                | PrintFragment::WithRole(_, body)
+                | PrintFragment::WithCustomRole(_, body) => ends_in(body, row),
+                PrintFragment::At(_, body) => ends_in(body, row),
+                PrintFragment::Head(body) => ends_in(body, row),
+                PrintFragment::Sequence(parts) => {
+                    parts.last().is_some_and(|part| ends_in(part, row))
+                }
+                PrintFragment::Subscript(..) => row == IndexRow::Bottom,
+                PrintFragment::Superscript(..) => row == IndexRow::Top,
+                PrintFragment::Scripts(..) => true,
+                PrintFragment::MultiScripts { right, .. } => right.iter().any(|script| {
+                    !matches!(
+                        (script, row),
+                        (ScriptPair::Lower(_), IndexRow::Top)
+                            | (ScriptPair::Upper(_), IndexRow::Bottom)
+                    )
+                }),
+                // Raw source is a script base only as a parsed MathML head
+                // (see `Head::mathml`): read its rows from its structure, past
+                // the `<mrow>` that groups a registered head.
+                PrintFragment::Raw(source) => {
+                    MathMlSubset::parse(source).is_ok_and(|source| match row {
+                        IndexRow::Bottom => source.ends_in_subscript(),
+                        IndexRow::Top => source.ends_in_superscript(),
+                    })
+                }
+                _ => false,
+            }
+        }
+        ends_in(&self.layout, row)
     }
 
     /// The head as the callee of parenthesized arguments, as in `(A+B)(x)`.
@@ -1225,6 +1269,11 @@ impl<'a> TensorNotation<'a> {
     /// output format can nest scripts invisibly. `first` is the row of the script
     /// that follows: in LaTeX a prime continues in a superscript, as in `f'^{2}`, but
     /// a subscript ends it, and a later exponent would be a second superscript.
+    ///
+    /// MathML nests scripts invisibly only on the other row: browsers set a lower
+    /// index of `bis₄` at the level of its `4`, reading `bis₄ₐ`, so a script that
+    /// continues the head's own row shows a natural-size fence, `(bis₄)ₐ`, as plain
+    /// text does. Typst and LaTeX instead step such a script past the head's own.
     fn script_base(&self, head: Head, first: IndexRow) -> PrintFragment {
         let primed = first == IndexRow::Bottom
             && self.backend == Some(SpensoPrintBackend::Latex)
@@ -1244,7 +1293,17 @@ impl<'a> TensorNotation<'a> {
                 head.layout,
                 PrintFragment::raw(")"),
             ]),
-            None => head.layout.with_precedence(Precedence::Atom),
+            None => {
+                if head.ends_in(first) {
+                    unit([
+                        PrintFragment::raw(r#"<mo stretchy="false">(</mo>"#),
+                        head.layout,
+                        PrintFragment::raw(r#"<mo stretchy="false">)</mo>"#),
+                    ])
+                } else {
+                    head.layout.with_precedence(Precedence::Atom)
+                }
+            }
         }
     }
 
@@ -3724,7 +3783,8 @@ mod tests {
             let html = export(&palette, &options, context).unwrap();
             assert!(html.contains("<mi>T</mi>") && !html.contains("<mo>(</mo>"));
             assert!(!html.contains('⋯'));
-            assert_eq!(html.matches('𝜇').count(), 25, "{html}");
+            // Indices 1 to 99 cycle through the eight Minkowski letters from 𝜇.
+            assert_eq!(html.matches('𝜇').count(), 13, "{html}");
         }
         // The interactive page reports its fixed markup limit and stays navigable.
         for index in [0, 99] {

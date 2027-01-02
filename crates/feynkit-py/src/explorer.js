@@ -109,7 +109,7 @@ const ALLOWED_ATTRS = new Set([
   'x1', 'y1', 'x2', 'y2', 'd', 'points', 'transform', 'preserveaspectratio', 'overflow',
   'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-linecap',
   'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'stroke-dashoffset',
-  'stroke-opacity', 'opacity', 'color', 'paint-order', 'vector-effect',
+  'stroke-opacity', 'opacity', 'color', 'paint-order', 'vector-effect', 'pointer-events',
   'shape-rendering', 'text-rendering',
   'clip-path', 'clip-rule', 'clippathunits', 'mask', 'marker-start', 'marker-mid', 'marker-end',
   'markerwidth', 'markerheight', 'markerunits', 'refx', 'refy', 'orient',

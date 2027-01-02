@@ -72,14 +72,14 @@
 #assert(slot(color-dual, 1).dual)
 
 #let cases = (
-  (rep: mink(4), labels: ("mu", "nu", "rho", "sigma"), self-dual: true, row: "top"),
-  (rep: euc(4), labels: ("i", "j", "k", "l"), self-dual: true, row: "top"),
-  (rep: lor(4), labels: ("mu", "nu", "rho", "sigma"), self-dual: false, row: "top"),
-  (rep: bis(4), labels: ("a", "b", "c", "d"), self-dual: true, row: "bottom"),
+  (rep: mink(4), labels: ("mu", "nu", "rho", "sigma", "lambda", "tau", "kappa", "omega"), self-dual: true, row: "top"),
+  (rep: euc(4), labels: ("i", "j", "k", "l", "m", "n", "r", "s"), self-dual: true, row: "top"),
+  (rep: lor(4), labels: ("mu", "nu", "rho", "sigma", "lambda", "tau", "kappa", "omega"), self-dual: false, row: "top"),
+  (rep: bis(4), labels: ("a", "b", "c", "d", "e", "f"), self-dual: true, row: "bottom"),
   (rep: spf(4), labels: ("alpha", "beta", "gamma", "delta"), self-dual: false, row: "top"),
-  (rep: cof(3), labels: ("i", "j", "k", "l"), self-dual: false, row: "top"),
-  (rep: coad(8), labels: ("a", "b", "c", "d"), self-dual: true, row: "top"),
-  (rep: cos(6), labels: ("I", "J", "K", "L"), self-dual: false, row: "top"),
+  (rep: cof(3), labels: ("i", "j", "k", "l", "m", "n", "r", "s"), self-dual: false, row: "top"),
+  (rep: coad(8), labels: ("a", "b", "c", "d", "e", "f"), self-dual: true, row: "top"),
+  (rep: cos(6), labels: ("I", "J", "K", "L", "M", "N", "R", "S"), self-dual: false, row: "top"),
 )
 
 #for case in cases {
@@ -95,7 +95,7 @@
 }
 
 #let generic-mink = representation("mink", 4, self-dual: true)
-#assert.eq(generic-mink.indices, ("mu", "nu", "rho", "sigma"))
+#assert.eq(generic-mink.indices, ("mu", "nu", "rho", "sigma", "lambda", "tau", "kappa", "omega"))
 
 #let F = tensor("F", antisymmetric: true)
 #assert.eq(to-string(add(F(mu, nu), F(nu, mu))), "0")

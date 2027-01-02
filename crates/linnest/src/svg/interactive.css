@@ -206,11 +206,12 @@ svg[data-linnet-interactive] .linnet-inspector {
 }
 svg[data-linnet-interactive] .linnet-inspector-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: 4px 6px;
   color: var(--linnet-ui-ink-strong, inherit);
   font-size: 11.5px;
-  white-space: nowrap;
+  white-space: normal;
 }
 svg[data-linnet-interactive] .linnet-inspector-id {
   display: inline-flex;
@@ -224,12 +225,20 @@ svg[data-linnet-interactive] .linnet-inspector-id {
 svg[data-linnet-interactive] .linnet-inspector-chip {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
   font-weight: 600;
   font-size: 11px;
 }
 svg[data-linnet-interactive] .linnet-inspector-badge {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
   font: 700 9px/1 var(--linnet-ui-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
   color: var(--linnet-ui-ink-muted, var(--linnet-note));
 }
@@ -291,6 +300,23 @@ svg[data-linnet-interactive] .linnet-inspector-properties dd {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* What only the pinned card lists, such as exact Spenso atoms to copy. */
+svg[data-linnet-interactive] .linnet-inspector-expanded {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--linnet-ui-hairline, var(--linnet-line));
+}
+svg[data-linnet-interactive] .linnet-inspector-expanded dd {
+  font-family: var(--linnet-ui-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 10px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+svg[data-linnet-interactive] .linnet-inspector-more {
+  margin-top: 3px;
+  font-size: 9.5px;
+  color: var(--linnet-ui-ink-muted, var(--linnet-muted));
+}
 svg[data-linnet-interactive] .linnet-inspector-construction {
   margin-top: 7px;
 }
@@ -345,8 +371,10 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
 
 /* Neutral default paints follow the existing notebook theme bridge. Domain
    palettes have higher specificity; SVG attributes retain light export colors.
-   A literal node fill keeps the color its label ink was chosen for. */
+   A literal node fill keeps the color its label ink was chosen for. Paper
+   strokes, such as the halo of a half-edge leader's dot, follow the paper. */
 :where(svg[data-linnet-interactive]) [fill="#ffffff"]:where(:not([data-linnet-literal-fill])) { fill: var(--linnet-paper); }
+:where(svg[data-linnet-interactive]) [stroke="#ffffff"] { stroke: var(--linnet-paper); }
 :where(svg[data-linnet-interactive]) [fill="#000000"]:where(:not([data-linnet-literal-fill])) { fill: var(--linnet-ink); }
 :where(svg[data-linnet-interactive]) [stroke="#000000"] { stroke: var(--linnet-ink); }
 :where(svg[data-linnet-interactive]) [fill="#333333"]:where(:not([data-linnet-literal-fill])) { fill: var(--linnet-neutral); }
