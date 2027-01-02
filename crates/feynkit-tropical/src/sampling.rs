@@ -489,22 +489,21 @@ fn compute_loop_momenta<T: MomTropFloat, const D: usize>(
 
     (0..num_loops)
         .map(|l| {
-            let (gaussian, shift) = q_vectors.iter().zip(u_vectors.iter()).enumerate().fold(
+            let (raw_gaussian, shift) = q_vectors.iter().zip(u_vectors.iter()).enumerate().fold(
                 (q_vectors[0].new(), q_vectors[0].new()),
-                |(mut gaussian, shift), (l_prime, (q, u))| {
-                    for component in 0..D {
-                        gaussian[component] += &balanced_product([
-                            &q[component],
-                            &q_t_inverse[(l, l_prime)],
-                            &sqrt_v,
-                            &inverse_width,
-                        ]);
-                    }
+                |(gaussian, shift), (l_prime, (q, u))| {
+                    let q_part: Vector<T, D> = q * &q_t_inverse[(l, l_prime)];
                     let u_part: Vector<T, D> = u * &l_inverse[(l, l_prime)];
 
-                    (gaussian, &shift + &u_part)
+                    (&gaussian + &q_part, &shift + &u_part)
                 },
             );
+
+            let mut gaussian = q_vectors[0].new();
+            for component in 0..D {
+                gaussian[component] =
+                    balanced_product([&raw_gaussian[component], &sqrt_v, &inverse_width]);
+            }
 
             &gaussian - &shift
         })
@@ -558,7 +557,7 @@ fn compute_only_shift<T: MomTropFloat, const D: usize>(
 mod tests {
     use std::iter::repeat_with;
 
-    use itertools::Itertools;
+    use itertools::{Itertools, izip};
     use rand::Rng;
     use rand::rngs::mock::StepRng;
 
@@ -833,6 +832,46 @@ mod tests {
             let momentum = sample.loop_momenta[0][0];
             assert_approx_eq(&momentum, &expected, &1.0e-5);
             assert_approx_eq(&momentum, &reference.loop_momenta[0][0].to_f64(), &1.0e-14);
+        }
+    }
+
+    #[test]
+    fn test_cancelling_gaussian_terms_do_not_overflow_loop_momenta() {
+        let edge = Edge {
+            vertices: (0, 1),
+            is_massive: true,
+            weight: 2.0 / 3.0,
+        };
+        let sampler = Graph {
+            edges: vec![edge; 3],
+            externals: vec![0, 1],
+        }
+        .build_sampler::<1>(vec![vec![-1, 0], vec![0, 1], vec![1, -1]])
+        .unwrap();
+        // The scaled contributions of the two Gaussian variates to a loop momentum overflow
+        // individually, but their sum does not.
+        let point = [0.5, 0.5, 0.99, 0.99, 1.0e-310, 0.5, 0.42];
+        let mass = 2.5e153;
+        let edge_data = vec![(Some(mass), Vector::new_from_num(&0.0)); 3];
+        let sample = sampler
+            .generate_sample_from_x_space_point(&point, edge_data, &METADATA, None)
+            .unwrap();
+
+        let builder = TestFloat::new(160, 0.0);
+        let wide_point = point.map(|x| builder.from_f64(x));
+        let edge_data = vec![(Some(builder.from_f64(mass)), Vector::new_from_num(&builder)); 3];
+        let reference = sampler
+            .generate_sample_from_x_space_point(&wide_point, edge_data, &METADATA, None)
+            .unwrap();
+
+        for (momentum, reference, expected) in izip!(
+            &sample.loop_momenta,
+            &reference.loop_momenta,
+            [-1.539_800_31e308, 1.413_449_73e308],
+        ) {
+            assert!(momentum[0].is_finite(), "{sample:?}");
+            assert_approx_eq(&momentum[0], &expected, &1.0e-8);
+            assert_approx_eq(&momentum[0], &reference[0].to_f64(), &1.0e-13);
         }
     }
 
