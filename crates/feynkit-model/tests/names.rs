@@ -380,6 +380,14 @@ fn an_index_with_a_declared_name_is_refused() {
         let text = format!("Gamma(mu,1,2)*Metric(mu,3+complexconjugate({name})-conj({name}))");
         assert_refused(with(STRUCTURE, &text), &[&format!("'{name}', {reason}")]);
     }
+    let text = "Gamma(3+complexconjugate*(complexconjugate(1)-1),1,2)";
+    let name = "complexconjugate";
+    let coupling = json!({"name": name, "expression": "1𝑖*ee", "orders": [], "value": null});
+    for (list, new) in [("couplings", coupling), ("parameters", external(name, 1.0))] {
+        let mut definition = with(STRUCTURE, text);
+        push(&mut definition, list, new);
+        assert_refused(definition, &[&format!("'{name}', {reason}")]);
+    }
     // Another symbol than the parameter `half`.
     let other = "Gamma(symbolica::half,1,2)*Metric(symbolica::half,3)";
     read(&with(STRUCTURE, other)).unwrap();
