@@ -170,7 +170,7 @@ impl InterfaceInference {
     /// reads, such as a broadcast, bracket or symmetry projector, is a bare
     /// scalar literal like `mink(4, i)` in a product: inference assigns it no
     /// port and it binds nothing, although it reserves its name.
-    pub(in crate::tensor) fn structural_port_position(parent: Symbol, position: usize) -> bool {
+    pub(crate) fn structural_port_position(parent: Symbol, position: usize) -> bool {
         if parent == SPENSO_TAG.chain {
             position < 2
         } else {

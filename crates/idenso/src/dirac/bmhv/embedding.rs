@@ -5,6 +5,7 @@ use crate::dirac::AGS;
 use crate::epsilon::EPSILON_SYMBOL;
 use crate::tensor::SymbolicTensor;
 use crate::tensor::composition::{self, SeparatedDummies};
+use crate::tensor::inference::InterfaceInference;
 use spenso::network::library::symbolic::ETS;
 use spenso::network::parsing::ParseState;
 use spenso::network::tags::SPENSO_TAG;
@@ -17,13 +18,13 @@ use symbolica::atom::representation::FunView;
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 
 #[derive(Clone, Copy)]
-enum LinearPort {
+pub(super) enum LinearPort {
     Lorentz,
     Matrix,
 }
 
 impl LinearPort {
-    fn at(head: Symbol, position: usize) -> Option<Self> {
+    pub(super) fn at(head: Symbol, position: usize) -> Option<Self> {
         if head == *EPSILON_SYMBOL
             || [ETS.proj, ETS.metric, SPENSO_TAG.dot].contains(&head)
             || (position == 2 && [AGS.gamma, AGS.gammaconj, AGS.gammaadj].contains(&head))
@@ -37,6 +38,21 @@ impl LinearPort {
         } else {
             None
         }
+    }
+
+    /// Whether `head` is linear in its `argument` at `position`: a port
+    /// [`Self::at`], the index or the compact vector of a tensor, or a bracket.
+    /// No other argument is known to be linear, such as the label of a tensor.
+    pub(super) fn holds(
+        spaces: &BmhvSpaces,
+        head: Symbol,
+        position: usize,
+        argument: AtomView<'_>,
+    ) -> bool {
+        let port = spaces.argument_space(argument).is_some();
+        Self::at(head, position).is_some()
+            || head == SPENSO_TAG.bracket
+            || port && InterfaceInference::structural_port_position(head, position)
     }
 }
 
@@ -83,7 +99,7 @@ impl<'a> MomentumEmbedding<'a> {
             // coordinate, so it is not an occurrence of the full vector.
             if f.get_symbol() == ETS.delta
                 && f.iter().last().is_some_and(|port| {
-                    self.spaces.representation_space(port) == Some(LorentzSpace::Hat)
+                    self.spaces.representation_space(port) == Some(Some(LorentzSpace::Hat))
                 })
             {
                 return false;

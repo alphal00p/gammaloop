@@ -57,6 +57,16 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 === Fixed
 
+- `BmhvSpaces::physical_projection` keeps the index pairs of different sums apart
+  when it multiplies them out. With one index name in several sums it returned
+  `(k.p)^2 - k^2 p^2` as zero.
+- `BmhvSpaces::physical_projection` drops a term only if a free hatted object is a
+  factor of it, stands at a tensor port, or is a letter of a chain or a trace. Before,
+  `1/(1 + khat^2)` and `qhat^2/(q^2 - qbar^2)` became zero and not one. A place that is
+  not linear and has no known limit is refused (`BmhvError::HattedScalarArgument`), and
+  so are unresolved contractions over an index without a name, two hatted coordinate
+  vectors in a surviving term, and other slices of the full space. A summed index keeps
+  apart from an index of another space with its name.
 - The default Dirac scheme no longer moves `gamma5` through gammas of symbolic or
   unknown Lorentz dimension to cancel a pair of `gamma5` in a trace, which applied
   the naive anticommuting prescription without being asked. The pair is reduced

@@ -5640,9 +5640,18 @@ class TensorExpression(Expression):
         Raises
         ------
         ValueError
-            A full or hatted index is still summed: the projection does not commute
-            with contractions, so reduce the expression first. Also raised for
-            dimensions that are not two different single symbols.
+            A surviving term has an unresolved full or hatted contraction, or two
+            hatted coordinate vectors: the projection does not commute with
+            contractions, so reduce the expression first. Also raised for a place that
+            is not linear and has no known limit, even if another factor vanishes, for
+            a hatted object in a sum that is not expanded, and for another slice of
+            the full space than the barred and the hatted one and those within the
+            barred one. A place that is not linear is a power whose exponent is no
+            positive integer, base and exponent together, or all the arguments of one
+            call that are not linear, together. It passes only without a Lorentz object,
+            with only scalar products of two full vectors, or with only barred and
+            native objects that have indices in at most one of these two spaces. Also
+            raised for dimensions that are not two different single symbols.
         """
     def wrap_indices(self, header: Expression, *, dummies_only: builtins.bool = False) -> TensorExpression:
         r"""
