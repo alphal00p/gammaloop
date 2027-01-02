@@ -61,9 +61,11 @@ pub use kks::{KksTrace, KksTraceError};
 mod larin;
 pub use larin::Larin;
 mod chirality;
+mod open_chain;
 mod trace_kernel;
 
 use chirality::Chirality;
+use open_chain::ChainReduction;
 
 // gamma(a) gamma(b) gamma(c): the metric part of the 4D decomposition.
 // The remaining term is -epsilon(a,b,c,d) gamma(d) gamma5.
@@ -376,6 +378,7 @@ impl GammaSimplifySettings {
             settings: self,
             epsilon_convention: EpsilonConvention::default(),
             output,
+            chain_schedule: ChainSchedule::uncontextual(),
         }
         .rewrite_expression(expr.as_view(), &dummies, &mut SeparatedDummies::default())
     }
@@ -735,6 +738,92 @@ pub(crate) struct DiracSimplifier<'settings> {
     settings: &'settings GammaSimplifySettings,
     epsilon_convention: EpsilonConvention,
     output: trace_kernel::TraceOutput,
+    chain_schedule: ChainSchedule,
+}
+
+/// How many chain identities one rewrite of an open gamma chain applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChainSchedule {
+    /// Reduce every repeated letter of an admitted pure-gamma chain at once;
+    /// see [`open_chain::reduce`]. Each chain reaches its own single-chain
+    /// stepwise fixed point. Chains coupled by summed indices also reduce
+    /// independently, so their product can take a Clifford-equivalent form
+    /// that differs from the one lockstep stepwise passes reach.
+    Complete,
+    /// Apply one identity per rewrite. Callback normalizers observe each
+    /// intermediate word, so contextual callback passes keep this schedule,
+    /// as do the selections excluded by [`Self::for_selection`].
+    Stepwise,
+}
+
+/// Inputs governing whether pure-gamma open chains reduce in one pass.
+struct ChainSelection {
+    intrinsic: bool,
+    collect_coefficients: bool,
+    has_unevaluated_traces: bool,
+    max_passes: Option<usize>,
+}
+
+impl ChainSchedule {
+    /// The schedule of rewrites that no callback observes.
+    fn uncontextual() -> Self {
+        #[cfg(test)]
+        if chain_schedule_test_switch::is_stepwise() {
+            return Self::Stepwise;
+        }
+        Self::Complete
+    }
+
+    /// The schedule of a selected domain outside contextual callback passes.
+    /// The complete reduction publishes only the collected fixed point of each
+    /// chain. Normalizers the callback scan misses, such as those of broadcast
+    /// wrappers, would observe its skipped intermediate words; uncollected
+    /// coefficients promise the nested recurrence output; unevaluated traces
+    /// in the same selection can introduce metrics that change repeated-pair
+    /// choices on the next pass; and a pass budget counts single identities.
+    /// Each keeps the stepwise schedule.
+    fn for_selection(selection: ChainSelection) -> Self {
+        if selection.intrinsic
+            && selection.collect_coefficients
+            && !selection.has_unevaluated_traces
+            && selection.max_passes.is_none()
+        {
+            Self::uncontextual()
+        } else {
+            Self::Stepwise
+        }
+    }
+}
+
+/// Force the stepwise schedule on this thread, so tests can compare the
+/// complete open-chain reduction with the stepwise passes it replaces.
+#[cfg(test)]
+pub(crate) mod chain_schedule_test_switch {
+    use std::cell::Cell;
+
+    thread_local! {
+        static STEPWISE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) struct Guard {
+        previous: bool,
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            STEPWISE.with(|flag| flag.set(self.previous));
+        }
+    }
+
+    pub(crate) fn force_stepwise() -> Guard {
+        Guard {
+            previous: STEPWISE.with(|flag| flag.replace(true)),
+        }
+    }
+
+    pub(super) fn is_stepwise() -> bool {
+        STEPWISE.with(Cell::get)
+    }
 }
 
 impl SymbolicTensor<PartialStructure> {
@@ -836,6 +925,7 @@ impl SymbolicTensor<PartialStructure> {
                             settings: &settings,
                             epsilon_convention,
                             output,
+                            chain_schedule: ChainSchedule::Stepwise,
                         }
                         .rewrite_expression(
                             current.as_view(),
@@ -874,6 +964,13 @@ impl SymbolicTensor<PartialStructure> {
                         settings: &settings,
                         epsilon_convention,
                         output,
+                        chain_schedule: ChainSchedule::for_selection(ChainSelection {
+                            intrinsic: selected.normalization_is_intrinsic(),
+                            collect_coefficients,
+                            has_unevaluated_traces: settings.evaluate_traces
+                                && expression.contains_symbol(T.trace),
+                            max_passes,
+                        }),
                     };
                     if settings.evaluate_traces
                         && selected.normalization_is_intrinsic()
@@ -967,6 +1064,7 @@ impl<'settings> DiracSimplifier<'settings> {
             settings,
             epsilon_convention: EpsilonConvention::default(),
             output: trace_kernel::TraceOutput::Factored,
+            chain_schedule: ChainSchedule::uncontextual(),
         }
     }
 
@@ -1772,6 +1870,14 @@ impl<'settings> DiracSimplifier<'settings> {
             return Some(rewritten);
         }
 
+        if self.completes_pure_gamma_chains() && !factor_kinds.has_non_pure_gamma() {
+            match open_chain::reduce(*start, *end, &factors, self.settings.chain_ordering) {
+                ChainReduction::Reduced(reduced) => return Some(reduced),
+                ChainReduction::Irreducible => return None,
+                ChainReduction::Unsupported => {}
+            }
+        }
+
         self.contract_gamma_pair(DiracWord::Chain(*start, *end), &factors)
             .or_else(|| {
                 factor_kinds
@@ -1828,6 +1934,18 @@ impl<'settings> DiracSimplifier<'settings> {
 }
 
 impl DiracSimplifier<'_> {
+    /// Whether pure-gamma open chains may be reduced in one rewrite. The
+    /// complete reduction replays only the scheme-independent identities of
+    /// ordinary gammas. BMHV splits the Lorentz space and owns its words, and
+    /// the four-dimensional gamma5-epsilon expansion of three gammas runs
+    /// between those identities, so both keep the stepwise schedule.
+    fn completes_pure_gamma_chains(self) -> bool {
+        self.chain_schedule == ChainSchedule::Complete
+            && !matches!(self.settings.scheme, GammaScheme::Bmhv(_))
+            && !(self.settings.expand_three_gamma_epsilon
+                && self.settings.scheme != GammaScheme::Larin)
+    }
+
     /// Contract equal-index gamma pairs, adjacent or around physical gamma0.
     /// The temporal sandwich uses its summed Lorentz dimension, not four.
     /// Both ordinary gammas may be transposed, without transposing other factors.
@@ -3320,6 +3438,7 @@ mod tests {
 
     mod collected_trace;
     mod contracted_trace;
+    mod open_chain_kernel;
     mod sliced_trace;
 
     #[test]

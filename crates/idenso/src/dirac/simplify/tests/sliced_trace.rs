@@ -143,6 +143,7 @@ fn three_gamma_expansion_sums_over_the_space_of_its_gammas() {
         settings: &settings,
         epsilon_convention: EpsilonConvention::default(),
         output: trace_kernel::TraceOutput::Expanded,
+        chain_schedule: ChainSchedule::Stepwise,
     }
     .four_dim_three_gamma_epsilon_expansion(
         DiracWord::Chain(arguments[0], arguments[1]),

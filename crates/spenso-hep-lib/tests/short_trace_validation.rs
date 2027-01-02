@@ -773,6 +773,62 @@ enum IndexOrder {
     Reversed,
 }
 
+/// A gamma of an open chain whose repeated letters contract inside it.
+#[derive(Clone, Copy, Debug)]
+enum ChainLetter {
+    /// A Lorentz dummy occurring twice in the chain.
+    Summed(usize),
+    /// A gamma slashed by the validation momentum with this position.
+    Slash(usize),
+}
+
+use ChainLetter::{Slash, Summed};
+
+/// `gamma^mu S gamma_mu` with five slashed gammas in `S`.
+const LONG_SANDWICH: &[ChainLetter] = &[
+    Summed(0),
+    Slash(0),
+    Slash(1),
+    Slash(2),
+    Slash(3),
+    Slash(4),
+    Summed(0),
+];
+const NESTED_PAIRS: &[ChainLetter] = &[Summed(0), Summed(1), Slash(0), Summed(1), Summed(0)];
+const CROSSING_PAIRS: &[ChainLetter] = &[
+    Summed(0),
+    Summed(1),
+    Slash(0),
+    Summed(0),
+    Slash(1),
+    Summed(1),
+];
+const THREE_CROSSING_PAIRS: &[ChainLetter] = &[
+    Summed(0),
+    Summed(1),
+    Summed(2),
+    Slash(0),
+    Summed(0),
+    Summed(1),
+    Slash(1),
+    Summed(2),
+];
+/// The open chain of the `chain/*/contracted_8` benchmark.
+const INTERLEAVED_PAIRS: &[ChainLetter] = &[
+    Summed(0),
+    Slash(1),
+    Summed(1),
+    Slash(3),
+    Summed(0),
+    Slash(5),
+    Summed(1),
+    Slash(7),
+];
+const REPEATED_SLASHES: &[ChainLetter] =
+    &[Slash(0), Slash(1), Slash(2), Slash(0), Slash(3), Slash(1)];
+const SLASHES_AROUND_A_PAIR: &[ChainLetter] =
+    &[Slash(0), Summed(0), Slash(1), Slash(0), Summed(0), Slash(2)];
+
 impl Dimension {
     fn symbol() -> Atom {
         Atom::var(symbol!("spenso::sharing_validation_dimension"))
@@ -807,10 +863,14 @@ impl TraceEvaluation {
     const SECOND_WORD_MOMENTA: usize = 7;
 
     fn simplify(expression: &Atom) -> Atom {
+        Self::simplify_with(expression, GammaSimplifySettings::default())
+    }
+
+    fn simplify_with(expression: &Atom, settings: GammaSimplifySettings) -> Atom {
         SymbolicTensor::infer(expression.clone())
             .unwrap()
             .simplify_algebra(&AlgebraSettings {
-                gamma: Some(GammaSimplifySettings::default()),
+                gamma: Some(settings),
                 epsilon: true,
                 ..Default::default()
             })
@@ -970,6 +1030,55 @@ impl TraceEvaluation {
             );
         }
         assert!(nonzero, "{label} must be nontrivial");
+    }
+
+    /// The open chain of `letters`, with slashes by the validation momenta.
+    fn open_chain(&self, dimension: Dimension, letters: &[ChainLetter]) -> Atom {
+        let [start, end] = Self::spinor_endpoints();
+        let dimension = dimension.atom();
+        let mink = symbol!("spenso::mink");
+        chain!(start, end; letters.iter().map(|&letter| match letter {
+            Summed(label) => gamma!(function!(
+                mink,
+                &dimension,
+                Atom::var(symbol!(format!("open_chain_validation_mu{label}")))
+            )),
+            Slash(position) => gamma!(function!(
+                self.momenta[position].get_symbol().unwrap(),
+                function!(mink, &dimension)
+            )),
+        }))
+    }
+
+    /// Compare every spinor component of an open chain whose repeated
+    /// letters all contract inside it, in both dimensions and orderings.
+    fn assert_open_chain(letters: &[ChainLetter]) {
+        let evaluations = [0, 1, 2].map(Self::generic);
+        for dimension in [Dimension::Four, Dimension::Symbolic] {
+            for settings in [
+                GammaSimplifySettings::repeated_pairs(),
+                GammaSimplifySettings::canonical(),
+            ] {
+                let expression = evaluations[0].open_chain(dimension, letters);
+                let simplified = Self::simplify_with(&expression, settings);
+                let label = format!(
+                    "open chain {letters:?}, {dimension:?}, {:?}",
+                    settings.chain_ordering
+                );
+                Self::assert_rewritten(&expression, &simplified, &label);
+                let expression = dimension.specialize(&expression);
+                let simplified = dimension.specialize(&simplified);
+                let mut nonzero = false;
+                for (sample, evaluation) in evaluations.iter().enumerate() {
+                    nonzero |= evaluation.assert_open_simplification(
+                        &expression,
+                        &simplified,
+                        &format!("{label}, sample {sample}"),
+                    );
+                }
+                assert!(nonzero, "{label} must be nontrivial");
+            }
+        }
     }
 }
 
@@ -1147,6 +1256,15 @@ trace_cases!(assert_trace_chain;
     symbolic_dimension_trace_chain_6_4_shared_2: ([6, 4, 2], Dimension::Symbolic),
     symbolic_dimension_trace_chain_6_5_shared_4: ([6, 5, 4], Dimension::Symbolic),
     symbolic_dimension_trace_chain_8_6_shared_4: ([8, 6, 4], Dimension::Symbolic),
+);
+trace_cases!(assert_open_chain;
+    open_chain_long_sandwich: LONG_SANDWICH,
+    open_chain_nested_pairs: NESTED_PAIRS,
+    open_chain_crossing_pairs: CROSSING_PAIRS,
+    open_chain_three_crossing_pairs: THREE_CROSSING_PAIRS,
+    open_chain_interleaved_pairs: INTERLEAVED_PAIRS,
+    open_chain_repeated_slashes: REPEATED_SLASHES,
+    open_chain_slashes_around_a_pair: SLASHES_AROUND_A_PAIR,
 );
 
 #[test]
