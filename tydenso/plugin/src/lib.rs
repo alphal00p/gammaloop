@@ -1575,25 +1575,29 @@ mod tests {
             (
                 "spenso::mink",
                 RepresentationClass::InlineMetric,
-                &["mu", "nu", "rho", "sigma"][..],
+                &[
+                    "mu", "nu", "rho", "sigma", "lambda", "tau", "kappa", "omega",
+                ][..],
                 IndexRow::Top,
             ),
             (
                 "spenso::euc",
                 RepresentationClass::SelfDual,
-                &["i", "j", "k", "l"][..],
+                &["i", "j", "k", "l", "m", "n", "r", "s"][..],
                 IndexRow::Top,
             ),
             (
                 "spenso::lor",
                 RepresentationClass::Dualizable,
-                &["mu", "nu", "rho", "sigma"][..],
+                &[
+                    "mu", "nu", "rho", "sigma", "lambda", "tau", "kappa", "omega",
+                ][..],
                 IndexRow::Top,
             ),
             (
                 "spenso::bis",
                 RepresentationClass::SelfDual,
-                &["a", "b", "c", "d"][..],
+                &["a", "b", "c", "d", "e", "f"][..],
                 IndexRow::Bottom,
             ),
             (
@@ -1605,19 +1609,19 @@ mod tests {
             (
                 "spenso::cof",
                 RepresentationClass::Dualizable,
-                &["i", "j", "k", "l"][..],
+                &["i", "j", "k", "l", "m", "n", "r", "s"][..],
                 IndexRow::Top,
             ),
             (
                 "spenso::coad",
                 RepresentationClass::SelfDual,
-                &["a", "b", "c", "d"][..],
+                &["a", "b", "c", "d", "e", "f"][..],
                 IndexRow::Top,
             ),
             (
                 "spenso::cos",
                 RepresentationClass::Dualizable,
-                &["I", "J", "K", "L"][..],
+                &["I", "J", "K", "L", "M", "N", "R", "S"][..],
                 IndexRow::Top,
             ),
         ];
@@ -2491,10 +2495,12 @@ mod tests {
             (
                 "indices",
                 Value::Array(
-                    ["mu", "nu", "rho", "sigma"]
-                        .into_iter()
-                        .map(|label| Value::Text(label.to_owned()))
-                        .collect(),
+                    [
+                        "mu", "nu", "rho", "sigma", "lambda", "tau", "kappa", "omega",
+                    ]
+                    .into_iter()
+                    .map(|label| Value::Text(label.to_owned()))
+                    .collect(),
                 ),
             ),
         ]);
@@ -2516,6 +2522,10 @@ mod tests {
         );
         assert_eq!(
             declaration.index_palette.resolve(5),
+            Some(IndexDisplay::symbol("lambda").unwrap())
+        );
+        assert_eq!(
+            declaration.index_palette.resolve(9),
             Some(
                 IndexDisplay::symbol("mu")
                     .unwrap()

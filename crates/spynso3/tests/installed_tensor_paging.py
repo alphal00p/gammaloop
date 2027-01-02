@@ -1243,7 +1243,7 @@ class BrowserPagingTests(PagingAssertions):
                 if subscript.tag.rsplit("}", 1)[-1] == "msub"
                 and len(subscript) == 2
                 and unicodedata.normalize("NFKC", subscript[0].text or "")
-                in ("μ", "ν", "ρ", "σ")
+                in ("μ", "ν", "ρ", "σ", "λ", "τ", "κ", "ω")
                 and self.visible(subscript[1]).isdecimal()
                 for child in subscript.iter()
             }
@@ -1260,7 +1260,10 @@ class BrowserPagingTests(PagingAssertions):
             self.assertEqual(labels.count("σ"), page["end"] - page["start"])
             self.assertEqual(labels.count("ρ"), page["end"] - page["start"])
             if page["start"] == 0:
-                self.assertIn("μ1", "".join(map(self.visible, roots)))
+                # The dummies before d_16 fill the six free first-cycle letters
+                # μ, ν, λ, τ, κ, ω, the eight letters of the next cycle, μ2 and
+                # ν2, so d_16, in the first page's z^16 term, reads ρ2.
+                self.assertIn("z16Fσρvρ2wρ2", "".join(map(self.visible, roots)))
             if page["end"] >= 75 or page["next"] is None:
                 break
             page = viewer._action({"action": "next"})
@@ -1334,8 +1337,8 @@ class TensorNotationTests(PagingAssertions):
         cases = [
             ("gamma-indexed", gamma("a", "b", "mu"), None, "γmuab", 0),
             ("gamma-open", gamma("a", "b", AUTO), None, "γ□ab", 0),
-            ("gamma-zero", TensorExpression.gamma0(4)("a", "b"), None, "γ0ab", 0),
-            ("gamma-five", TensorExpression.gamma5(4)("a", "b"), None, "γ5ab", 0),
+            ("gamma-zero", TensorExpression.gamma0(4)("a", "b"), None, "(γ0)ab", 0),
+            ("gamma-five", TensorExpression.gamma5(4)("a", "b"), None, "(γ5)ab", 0),
             ("projector-plus", TensorExpression.projp(4)("a", "b"), None, "P+ab", 0),
             ("projector-minus", TensorExpression.projm(4)("a", "b"), None, "P−ab", 0),
             ("slash-indexed", left("a", "b"), None, "pab", 1),
@@ -1615,7 +1618,10 @@ class TensorNotationTests(PagingAssertions):
             roots = self.notationRoots(wrapped, DisplaySettings(index_style=style))
             texts[style] = self.visible(roots[0])
             self.assertIn("free", texts[style])
-        self.assertRegex(texts["alphabet"], r"[μνρσ]\d+′")
+        # A custom head takes the fifth lane of the eight-letter Minkowski palette
+        # through the 16-bit hash of its name: position 20193128 is ω in cycle
+        # 2524140, whose scoped copy carries a prime.
+        self.assertIn("ω2524140′", texts["alphabet"])
         self.assertNotIn("hedge", texts["alphabet"])
         self.assertIn("2", texts["graph"])
         self.assertIn("1", texts["graph"])

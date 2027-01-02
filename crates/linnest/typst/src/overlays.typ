@@ -571,7 +571,8 @@
   edge-label: none,
   /// Extra style arguments forwarded to `cetz.draw.content` for edge labels. -> dictionary
   edge-label-style: (:),
-  /// Internal vertex circle radius in canvas units. -> int | float
+  /// Internal vertex circle radius in canvas units; `auto` fits each vertex
+  /// label, as in `draw`. -> auto | int | float
   node-radius: 0.16,
   /// Default internal vertex fill. -> color | none
   node-fill: white,
@@ -610,15 +611,24 @@
   /// Number of radial spokes when `show-grid: true`. -> int
   grid-spokes: 4,
   /// Stroke for the optional polar reference grid. -> stroke
-  grid-stroke: 0.35pt + luma(228),
+  grid-stroke: 0.35pt + rgb("#e4e4e7"),
   /// Optional declarative final-state cuts radiating from the shared central puncture; each entry is an edge array or `(edges:, color:, dash:, overhang:, ...)` dictionary. -> array
   cuts: (),
   /// Optional override for `linnest.draw`'s `label-collision-padding`. -> auto | int | float
   label-collision-padding: auto,
   /// Forwarded to `linnest.draw(debug-label-collisions: ...)` to visualize label collision boxes. -> bool
   debug-label-collisions: false,
-  /// Optional post-draw callback receiving `(graph:, annulus-graph:, map:, nodes:, bounds:, seam-angle:, root:, direction:, r-in:, r-out:, puncture-radius:)`. -> none | function
+  /// Optional post-draw callback receiving `(graph:, annulus-graph:, map:, nodes:, bounds:, seam-angle:, root:, direction:, r-in:, r-out:, puncture-radius:, drawn-bounds:)`,
+  /// where `bounds` is the flat strip's and `drawn-bounds` the rendered
+  /// annulus's, as `linnest.draw` passes to its `draw-after`. An array of CeTZ
+  /// elements is drawn as is. -> none | array | function
   draw-after: none,
+  /// Further named `linnest.draw` options, such as `show-half-edge-ids`,
+  /// `half-edge-label-style`, `identity-targets`, `subgraph`,
+  /// `subgraph-edge-underlay`, or `title`. A `label-avoid` value is avoided
+  /// together with the seam, puncture, flag, and declarative cuts.
+  /// -> arguments
+  ..draw-options,
 ) = _impl.draw-annulus(
   solved-graph,
   r-in: r-in,
@@ -665,6 +675,7 @@
   label-collision-padding: label-collision-padding,
   debug-label-collisions: debug-label-collisions,
   draw-after: draw-after,
+  ..draw-options,
 )
 
 /// Draw a final-state cut ray radiating from the shared central puncture of

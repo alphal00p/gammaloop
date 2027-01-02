@@ -1,4 +1,5 @@
 #import "../draw.typ": _overlay-style, draw
+#import "../impl/draw.typ": _is-glued-seam
 #import "../graph.typ" as graph
 #import "../layout.typ": _rank-subgraph, layout as apply-layout
 #import "../overlays.typ" as overlays
@@ -245,8 +246,15 @@
 
 // Label relaxation selects the side first. A per-edge offset then moves the
 // result farther along that radial direction; fixed-gap labels adjust their
-// curve clearance instead. Coincident labels use the oriented edge's left normal.
-#let _apply-label-offsets(g) = {
+// curve clearance instead, from drawing's implicit zero gap on glued seam legs.
+// Coincident labels use the oriented edge's left normal. The moved position stays
+// computed unless it was authored, so carrier-following labels keep their
+// automatic clearance and use it only as a side hint. Unpositioned labels at a
+// free tip get no position: drawing adds the offset to their endpoint clearance.
+// With `annulus`, the graph is about to pass through `overlays.to-annulus`,
+// which glues every dangling leg to the seam, so those legs count as glued
+// seam legs before it marks them.
+#let _apply-label-offsets(g, annulus: false) = {
   if not graph._impl._native-data(g).edges.any(value => type(value) == dictionary
     and value.at("label-offset", default: none) != none) {
     return g
@@ -267,13 +275,34 @@
         if type(offset) not in (int, float) {
           panic("EdgeDrawing.label_offset must be a number")
         }
-        let gap = _statement-number(edge, "layout-label-gap", default: none)
-        (
-          label-pos: _edge-label-offset-point(edge, nodes, offset),
-          statements: if gap == none { (:) } else {
-            (layout-label-gap: calc.max(0, gap + offset))
-          },
+        let glued-seam = (
+          _is-glued-seam(edge)
+            or annulus and ((edge.source == none) != (edge.sink == none))
         )
+        let free-tip = (
+          edge.label-pos == none
+            and (edge.source == none or edge.sink == none)
+            and not glued-seam
+        )
+        // A zero offset moves nothing. An unpositioned free tip label keeps
+        // its automatic endpoint clearance, which drawing widens by the offset.
+        if offset == 0 or free-tip {
+          none
+        } else {
+          let gap = _statement-number(edge, "layout-label-gap", default: none)
+          // Drawing gives a glued seam leg an implicit zero layout gap.
+          if gap == none and glued-seam { gap = 0 }
+          let statements = if gap == none { (:) } else {
+            (layout-label-gap: calc.max(0, gap + offset))
+          }
+          if edge.at("label-pos-set", default: false) != true {
+            statements.insert("label-pos-set", "false")
+          }
+          (
+            label-pos: _edge-label-offset-point(edge, nodes, offset),
+            statements: statements,
+          )
+        }
       }
     },
     source: none,
@@ -383,9 +412,26 @@
     "edge-label",
     "edge-label-style",
   ) {
-    if draw-options.keys().contains(key) {
+    // An explicit `auto`, as `draw` takes it, inherits the style's value.
+    if draw-options.at(key, default: auto) != auto {
       result.insert(key, draw-options.at(key))
     }
+  }
+  // As in `draw`, an explicit `half-edge-label: none` inherits the style
+  // callback, so a domain style such as physics keeps its labels.
+  let half-edge-label = draw-options.at("half-edge-label", default: none)
+  if half-edge-label != none {
+    result.half-edge-label = half-edge-label
+  }
+  // A draw-level half-edge label style patches the graph-style one, as
+  // `draw(half-edge-label-style:)` patches `graph.style`: a padding or fill
+  // keeps the placement that a domain style such as physics computes.
+  if draw-options.keys().contains("half-edge-label-style") {
+    let base = result.at("half-edge-label-style", default: (:))
+    let patch = draw-options.half-edge-label-style
+    result.half-edge-label-style = half-edge => (
+      _style(base, half-edge) + _style(patch, half-edge)
+    )
   }
   result
 }
@@ -396,6 +442,8 @@
   let node-style = options.at("node-style", default: (:))
   let edge-label = options.at("edge-label", default: none)
   let edge-label-style = options.at("edge-label-style", default: (:))
+  let half-edge-label = options.at("half-edge-label", default: none)
+  let half-edge-label-style = options.at("half-edge-label-style", default: (:))
   (
     node-label: node => _label(node-label, node, node.at(
       "name",
@@ -409,6 +457,9 @@
     edge-label-style: edge => (
       _style(edge-label-style, edge) + _record-style(edge, "edge-label-style")
     ),
+    // Half-edge callbacks receive endpoint records; Linnest composes them in draw.
+    half-edge-label: half-edge-label,
+    half-edge-label-style: half-edge-label-style,
   )
 }
 
@@ -416,6 +467,11 @@
   let options = _dictionary(config.at("draw", default: (:)), "config.draw")
   if options.keys().contains("annulus") {
     let _ = options.remove("annulus")
+  }
+  // `draw(unit: auto)` inherits the styled unit; dropping it keeps an annulus
+  // `unit` from being overwritten by the forwarded `auto`.
+  if options.at("unit", default: none) == auto {
+    let _ = options.remove("unit")
   }
   if options.keys().contains("subgraph") {
     options.subgraph = _draw-subgraph(g, options.subgraph)
@@ -430,6 +486,91 @@
   options.node-style = (:)
   options.edge-label = none
   options.edge-label-style = (:)
+  options.half-edge-label = none
+  options.half-edge-label-style = (:)
+  options
+}
+
+// Annulus overlay defaults of Linnest's native SVG renderer
+// (`AnnulusOverlay::default()`, `crates/linnest/src/svg/overlays.rs`) and its
+// canvas padding (`PAD`, `svg/output.rs`), so a `layout-graph` annulus, in
+// either form, matches a native one at the same drawing unit: the canonical
+// conformal preset, whose seam opens at the bottom. An explicit `radial-scale`
+// overrides `conformal`. `draw-annulus`'s own standalone defaults (`r-in: 1.0`,
+// `r-out: 2.6`, `unit: 8mm`, `padding: 0.5`, a linear ring seamed at the top)
+// stay for direct callers. The grid ink is the theme palette's `grid`. As in
+// `draw`, vertices fit their labels and keep the `0.16` minimum radius.
+#let _annulus-defaults = (
+  r-in: 2.4,
+  r-out: 8.2,
+  canonical: true,
+  conformal: true,
+  seam-pad: 0.80,
+  show-grid: true,
+  grid-rings: 3,
+  grid-spokes: 6,
+  grid-stroke: 0.35pt + rgb("#e4e4e7"),
+  padding: 0.4,
+  node-radius: auto,
+)
+
+// The annulus options of `layout-graph`: the native defaults patched by the
+// caller's `annulus` dictionary and then by any `r-in` / `r-out` of `draw`, at
+// the layout's resolved drawing `unit`. A caller's single positive radius keeps
+// the native `r-out / r-in` ratio for the other, so that `(r-out: 2.0)` cannot
+// end inside a default `r-in`; a zero `r-in` fills the disc out to the default
+// `r-out`. Both resolved radii must be finite.
+#let _annulus-options(annulus, draw-options, unit) = {
+  let annulus = annulus
+  for key in ("r-in", "r-out") {
+    if draw-options.keys().contains(key) {
+      annulus.insert(key, draw-options.at(key))
+    }
+  }
+  let options = _annulus-defaults
+  let ratio = _annulus-defaults.r-out / _annulus-defaults.r-in
+  let finite(value) = (
+    type(value) in (int, float)
+      and not float.is-nan(float(value))
+      and not float.is-infinite(float(value))
+  )
+  let positive(value) = finite(value) and value > 0
+  let has-in = annulus.keys().contains("r-in")
+  let has-out = annulus.keys().contains("r-out")
+  if has-out and not has-in and positive(annulus.r-out) {
+    options.r-in = annulus.r-out / ratio
+  } else if has-in and not has-out and positive(annulus.r-in) {
+    options.r-out = annulus.r-in * ratio
+  }
+  let resolved = options + annulus + (unit: unit)
+  let (r-in, r-out) = (resolved.r-in, resolved.r-out)
+  assert(
+    finite(r-in) and finite(r-out) and r-in >= 0 and r-out > r-in,
+    message: "layout-graph annulus radii need finite numbers with 0 <= r-in < r-out, got r-in: "
+      + repr(r-in)
+      + " and r-out: "
+      + repr(r-out),
+  )
+  resolved
+}
+
+// `draw-annulus` forwards `draw` options, but its own `draw-after` receives
+// the annulus `info`. Adapt a `draw`-style `(graph, bounds)` callback or
+// element array, after any annulus `draw-after`, which an explicit
+// `draw-after: none` keeps. The radii validated by `_annulus-options`, which
+// already include any `draw` radii, are kept.
+#let _annulus-draw-options(annulus, draw-opts) = {
+  let options = annulus + draw-opts
+  options.r-in = annulus.r-in
+  options.r-out = annulus.r-out
+  let own = annulus.at("draw-after", default: none)
+  let after = draw-opts.at("draw-after", default: none)
+  options.draw-after = if after == none { own } else {
+    info => {
+      if type(own) == function { own(info) } else if own != none { own }
+      if type(after) == function { after(info.annulus-graph, info.drawn-bounds) } else { after }
+    }
+  }
   options
 }
 
@@ -461,11 +602,28 @@
     "linnest-style",
     default: (:),
   )
+  // The annulus resolves first: its `unit`, below an explicit `draw` unit,
+  // is the drawing unit at which labels are measured for layout.
+  let annulus = config.at(
+    "annulus",
+    default: draw-options.at("annulus", default: false),
+  )
+  let annulus-unit = if type(annulus) == dictionary {
+    annulus.at("unit", default: auto)
+  } else { auto }
   let effective = _effective-options(
     defaults + prepared-style,
-    style-options,
+    style-options + if annulus-unit == auto { (:) } else { (unit: annulus-unit) },
     draw-options,
   )
+  // Invalid annulus radii fail before the layout solves.
+  let annulus = if annulus == true or type(annulus) == dictionary {
+    _annulus-options(
+      if annulus == true { (:) } else { annulus },
+      draw-options,
+      effective.unit,
+    )
+  } else { none }
   let callbacks = _callbacks(effective)
   g = graph.style(g, ..(effective + callbacks))
   g = _apply-element-layout-constraints(g)
@@ -485,13 +643,10 @@
     pass.insert("layout-algo", algorithm)
     g = apply-layout(g, ..pass)
   }
-  g = _apply-label-offsets(g)
+  g = _apply-label-offsets(g, annulus: annulus != none)
   let draw-opts = _draw-options(config, g)
-  let annulus = config.at("annulus", default: draw-options.at("annulus", default: false))
-  if annulus == true {
-    overlays.draw-annulus(g, canonical: true, conformal: true, ..draw-opts)
-  } else if type(annulus) == dictionary {
-    overlays.draw-annulus(g, ..annulus, ..draw-opts)
+  if annulus != none {
+    overlays.draw-annulus(g, .._annulus-draw-options(annulus, draw-opts))
   } else {
     draw(g, ..draw-opts)
   }

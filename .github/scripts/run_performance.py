@@ -2,6 +2,7 @@
 """Measure paired fresh generation, grouping and warmed fixed-point CLI benchmarks."""
 
 import argparse
+import errno
 import hashlib
 import json
 import math
@@ -10,12 +11,15 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, datetime
 from decimal import Decimal, Underflow, localcontext
 from fractions import Fraction
@@ -33,6 +37,11 @@ STATE_PROCESSES = {
     "state_save_seconds": "state_save",
     "state_load_seconds": "state_load",
 }
+SHARED_MEMORY = Path("/dev/shm")
+STATE_SCRATCH_PREFIX = "gammaloop-state-io-"
+# Open a folder itself, and fail for a link to one.
+FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+MOUNT_TABLE = Path("/proc/self/mounts")
 THRESHOLDS = {
     "generation_seconds": (0.20, 0.5),
     "state_save_seconds": (0.15, 0.1),
@@ -1398,11 +1407,196 @@ def saved_state_bytes(state):
     return size
 
 
-def measure_state_processes(binary, repository, directory, fixture, deadline):
-    """Time the save and load processes; return the last saved copy to evaluate."""
+def mount_table_path(path):
+    """Escape a path as Linux does in `/proc/self/mounts`, which is not text."""
+    return b"".join(
+        b"\\%03o" % byte if byte in b" \t\n\\" else bytes([byte])
+        for byte in os.fsencode(path)
+    )
+
+
+def is_usable_tmpfs(path, saves):
+    """Check for a writable tmpfs with ample room for all saves of one process."""
+    try:
+        # The mount table shows whether a plain directory has the same path. Split
+        # only at the kernel's separators: other whitespace bytes are not escaped.
+        mounts = [line.split(b" ") for line in MOUNT_TABLE.read_bytes().split(b"\n")]
+        room = os.statvfs(path)
+    except OSError:
+        return False
+    name = mount_table_path(path)
+    # The last mount at a path hides the earlier ones.
+    types = [fields[2] for fields in mounts if len(fields) > 2 and fields[1] == name]
+    return (
+        types[-1:] == [b"tmpfs"]
+        and os.access(path, os.W_OK | os.X_OK)
+        # One save takes about 0.5 MiB in 21 files and folders.
+        and room.f_bavail * room.f_frsize >= max(64 * 1024**2, saves * 3 * 1024**2)
+        # A tmpfs without an inode limit reports zero inodes in total.
+        and (not room.f_files or room.f_favail >= max(2048, saves * 40))
+    )
+
+
+@contextmanager
+def cleanup_warning(path, errors=OSError):
+    """Report a failed removal without failing the measurement it follows."""
+    try:
+        yield
+    except errors as error:
+        print(f"Warning: could not clean up {path}: {error}", file=sys.stderr)
+
+
+@contextmanager
+def open_validated_save_root(root, expected_identity=None):
+    """Yield a descriptor and the identity of a folder that this runner may empty.
+
+    The name alone proves nothing: a link or a folder of another user can have it.
+    The checks apply to the open folder, so replacing its path cannot evade them.
+    """
+    refusal = f"Refusing to empty {root}, a folder that the runner did not create"
+    if not root.name.startswith(STATE_SCRATCH_PREFIX):
+        raise ValueError(refusal)
+    try:
+        fd = os.open(root, FOLDER_FLAGS)
+    except OSError as error:
+        # A link, a file, or a folder whose identity the runner may not even read.
+        if error.errno in (errno.ELOOP, errno.ENOTDIR, errno.EACCES):
+            raise ValueError(refusal) from error
+        raise
+    try:
+        status = os.fstat(fd)
+        identity = (status.st_dev, status.st_ino)
+        if (
+            not stat.S_ISDIR(status.st_mode)
+            or status.st_uid != os.geteuid()
+            or expected_identity not in (None, identity)
+        ):
+            raise ValueError(refusal)
+        yield fd, identity
+    finally:
+        os.close(fd)
+
+
+def empty_directory_fd(fd, label, *, warn_children=False):
+    """Empty an open folder through its descriptor, never through its path.
+
+    `label` only names the folder in warnings. With `warn_children`, a failed
+    removal is reported and does not keep the other children from being removed.
+    """
+    with os.scandir(fd) as entries:
+        children = list(entries)
+    for child in children:
+        path = label / child.name
+        with cleanup_warning(path) if warn_children else nullcontext():
+            remove_child(fd, child, path)
+
+
+def remove_child(fd, entry, label):
+    """Remove one entry of an open folder without following a link."""
+    if not entry.is_symlink() and entry.is_dir(follow_symlinks=False):
+        try:
+            child = os.open(entry.name, FOLDER_FLAGS, dir_fd=fd)
+        except OSError as error:
+            # Since the listing, the folder became a link or a file.
+            if error.errno not in (errno.ELOOP, errno.ENOTDIR):
+                raise
+        else:
+            try:
+                empty_directory_fd(child, label)
+            finally:
+                os.close(child)
+            os.rmdir(entry.name, dir_fd=fd)
+            return
+    os.unlink(entry.name, dir_fd=fd)
+
+
+def parse_save_root_identity(text):
+    """Read the `device:inode` that the parent passes along with its folder."""
+    match = re.fullmatch(r"([0-9]+):([0-9]+)", text or "")
+    if match is None:
+        raise ValueError("Missing or malformed identity of the folder for the saves")
+    return int(match[1]), int(match[2])
+
+
+@contextmanager
+def state_save_root(fallback, saves):
+    """Yield a new folder on tmpfs and its identity, or else `fallback` and None.
+
+    The identity is read only once, right after the creation. Every later user of
+    the folder must receive this one, because the path can be replaced.
+
+    Every save calls fsync on each file and folder it writes. The wait for a
+    shared runner disk varies by more than the gated threshold; on tmpfs the
+    same system calls return without waiting for a device.
+    """
+    scratch = None
+    if is_usable_tmpfs(SHARED_MEMORY, saves):
+        with suppress(OSError):
+            scratch = Path(
+                tempfile.mkdtemp(prefix=STATE_SCRATCH_PREFIX, dir=SHARED_MEMORY)
+            )
+    if scratch is None:
+        yield fallback, None
+        return
+    with open_validated_save_root(scratch) as (_, identity):
+        pass
+    try:
+        yield scratch, identity
+    finally:
+        # The evidence may be sealed already, so a failure here must not reject it.
+        with (
+            cleanup_warning(scratch, (OSError, ValueError)),
+            open_validated_save_root(scratch, identity) as (fd, _),
+        ):
+            empty_directory_fd(fd, scratch, warn_children=True)
+            # Only a path can name the folder itself, so check it once more.
+            # `rmdir` follows no link and removes nothing but an empty folder.
+            with open_validated_save_root(scratch, identity):
+                os.rmdir(scratch)
+
+
+@contextmanager
+def emptied_save_root(root, expected_identity=None):
+    """Lend the comparison's folder on tmpfs to one trial, empty at both ends.
+
+    Gammabench runs the trials one after another. Creating nothing here means that
+    a trial cannot fail for lack of a folder after the storage was chosen.
+    """
+    with open_validated_save_root(root, expected_identity) as (fd, identity):
+        # A killed trial leaves its saves behind; the next one needs unused paths.
+        empty_directory_fd(fd, root)
+    # A replaced folder is never emptied. It also rejects the trial, unless the
+    # trial has already failed with an error of its own.
+    reported = (OSError, ValueError)
+    try:
+        yield root
+        reported = OSError
+    finally:
+        with (
+            cleanup_warning(root, reported),
+            open_validated_save_root(root, identity) as (fd, _),
+        ):
+            empty_directory_fd(fd, root, warn_children=True)
+
+
+@contextmanager
+def trial_save_root(directory, save_root, saves, save_root_identity=None):
+    """Apply the storage chosen for the comparison; choose it only without one."""
+    if save_root is None:
+        with state_save_root(directory, saves) as (root, _):
+            yield root
+    elif save_root == directory:
+        yield directory
+    else:
+        with emptied_save_root(save_root, save_root_identity):
+            yield save_root
+
+
+def measure_state_processes(binary, repository, directory, root, fixture, deadline):
+    """Time saves into `root` and a load; return the last copy, in `directory`."""
     state = directory / "state"
     copies = [
-        directory / f"resaved-state-{index}"
+        root / f"resaved-state-{index}"
         for index in range(fixture.config["state_saves_per_process"])
     ]
     commands = {
@@ -1429,7 +1623,10 @@ def measure_state_processes(binary, repository, directory, fixture, deadline):
     metadata["resaved_symbolica_state_bytes"] = [
         saved_state_bytes(copy) for copy in copies
     ]
-    return copies[-1], metrics, metadata
+    resaved = directory / copies[-1].name
+    if root != directory:
+        shutil.copytree(copies[-1], resaved)
+    return resaved, metrics, metadata
 
 
 def timed_generation(binary, repository, directory, fixture, deadline):
@@ -1704,7 +1901,16 @@ def precise_result(path, fixture, commit):
     return evaluations[1]["evaluator_seconds"], evaluations[1]["output"], value
 
 
-def measure(binary, repository, directory, fixture, deadline, prepared=None):
+def measure(
+    binary,
+    repository,
+    directory,
+    fixture,
+    deadline,
+    prepared=None,
+    save_root=None,
+    save_root_identity=None,
+):
     if isinstance(fixture, GroupingFixture):
         return fixture.measure(binary, repository, directory, deadline)
     if fixture.precise:
@@ -1735,9 +1941,11 @@ def measure(binary, repository, directory, fixture, deadline, prepared=None):
     if fixture.state_processes:
         # Evaluate a resaved copy, so the correctness check covers a complete
         # load, save and reload of the generated state.
-        state, state_metrics, state_metadata = measure_state_processes(
-            binary, repository, directory, fixture, deadline
-        )
+        saves = fixture.config["state_saves_per_process"]
+        with trial_save_root(directory, save_root, saves, save_root_identity) as root:
+            state, state_metrics, state_metadata = measure_state_processes(
+                binary, repository, directory, Path(root), fixture, deadline
+            )
         metrics |= state_metrics
         generation_metadata |= state_metadata
     benchmark_card = fixture.benchmark_card(directory)
@@ -2052,8 +2260,6 @@ def run_case(args, suite, name):
         **({"confirm_on_correctness_failure": True} if fixture.precise else {}),
         **fixture.qualification_policy(),
     }
-    write_json(prepared / "suite.json", definition)
-    write_json(prepared / "policy.json", policy)
     capture = (
         "gammaloop-"
         + args.candidate_commit
@@ -2064,13 +2270,37 @@ def run_case(args, suite, name):
         + "-"
         + name
     )
-    return run(
-        prepared / "suite.json",
-        args.output_dir,
-        policy_path=prepared / "policy.json",
-        private_work_dir=args.work_dir,
-        label=capture,
+    # Both revisions must save to the same storage. This process owns the folder on
+    # tmpfs, because gammabench kills an adapter that exceeds the budget before
+    # the adapter can remove its own files.
+    trial = "{workdir}/trial"
+    storage = (
+        state_save_root(trial, fixture.config["state_saves_per_process"])
+        if fixture.state_processes
+        else nullcontext((None, None))
     )
+    with storage as (root, identity):
+        if root is not None:
+            # The scope is part of the metric's identity: times from different
+            # storage must not share a history.
+            metrics["state_save_seconds"]["scope"] += (
+                " next to the generated state" if identity is None else " on tmpfs"
+            )
+            arguments = ["--state-save-root", str(root)]
+            if identity is not None:
+                device, inode = identity
+                arguments += ["--state-save-root-id", f"{device}:{inode}"]
+            for task in definition["tasks"]:
+                task["argv"].extend(arguments)
+        write_json(prepared / "suite.json", definition)
+        write_json(prepared / "policy.json", policy)
+        return run(
+            prepared / "suite.json",
+            args.output_dir,
+            policy_path=prepared / "policy.json",
+            private_work_dir=args.work_dir,
+            label=capture,
+        )
 
 
 def sample_main():
@@ -2083,6 +2313,8 @@ def sample_main():
     parser.add_argument("--side", choices=("baseline", "candidate"), required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--producer", type=Path)
+    parser.add_argument("--state-save-root", type=Path)
+    parser.add_argument("--state-save-root-id")
     args = parser.parse_args(sys.argv[2:])
     value = json.loads(args.fixture.read_text())
     if value["config"].get("family") == "idenso":
@@ -2129,6 +2361,12 @@ def sample_main():
             ):
                 raise ValueError("Prepared source-zero certificate identity changed")
             fixture.certified_imaginary_zero = certificate
+    save_root_identity = None
+    if fixture.state_processes:
+        if args.state_save_root is None:
+            raise ValueError("Missing the storage chosen for both revisions' saves")
+        if args.state_save_root != args.work_dir / "trial":
+            save_root_identity = parse_save_root_identity(args.state_save_root_id)
     # Gammabench creates private/phase/repeat/role. This cache belongs only to
     # the current fresh capture and shares each expensive precise preparation
     # across its five native samples and any independent confirmation.
@@ -2170,6 +2408,8 @@ def sample_main():
         fixture,
         args.deadline,
         prepared,
+        args.state_save_root,
+        save_root_identity,
     )
     if fixture.precise:
         # Raw native decimal output and source proof remain in trial/sample.json;

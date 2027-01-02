@@ -747,6 +747,16 @@ impl ModelGammaLoopExt for Model {
   let callbacks = style(typst-fields: typst-fields, ..options.named())
   (callbacks.edge-label)(edge)
 }
+
+#let half-edge-label(half-edge, typst-fields: "plain", ..options) = {
+  let callbacks = style(typst-fields: typst-fields, ..options.named())
+  (callbacks.half-edge-label)(half-edge)
+}
+
+#let half-edge-label-style(half-edge, typst-fields: "plain", ..options) = {
+  let callbacks = style(typst-fields: typst-fields, ..options.named())
+  (callbacks.half-edge-label-style)(half-edge)
+}
 "#,
         );
         fs::write(template_path, content)

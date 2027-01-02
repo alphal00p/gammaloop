@@ -1812,6 +1812,75 @@ mod tests {
         assert_eq!(value.as_view().get_data(), original);
     }
 
+    /// A registered MathML head, which Symbolica groups in an `<mrow>`, is read
+    /// structurally: an index continuing the row of its own trailing script is
+    /// fenced, `(T₄)ᵤ`, while an index on the other row is not. Primes written
+    /// as operators are no script. Power grouping stays independent: an
+    /// exponent fences heads with a superscript or of several parts only.
+    #[test]
+    fn registered_mathml_heads_fence_indices_continuing_their_script_row() {
+        let fence = r#"<mo stretchy="false">(</mo>"#;
+        let upper = mink!(4, symbol!("registered_script_heads::mu"));
+        let lower = dind!(lor!(4, symbol!("registered_script_heads::nu")));
+        // Per head: fenced with the lower index first, with the upper index
+        // first, and as the base of an exponent.
+        let cases = [
+            (
+                tensor_symbol!("registered_script_heads::T4"),
+                "<msub><mi>T</mi><mn>4</mn></msub>",
+                (true, false, false),
+            ),
+            (
+                tensor_symbol!("registered_script_heads::T4star"),
+                "<msubsup><mi>T</mi><mn>4</mn><mi>*</mi></msubsup>",
+                (true, true, true),
+            ),
+            (
+                tensor_symbol!("registered_script_heads::Aprime"),
+                "<msup><mi>A</mi><mo>′</mo></msup>",
+                (false, true, true),
+            ),
+            (
+                tensor_symbol!("registered_script_heads::Aprimed"),
+                "<mi>A′</mi>",
+                (false, false, false),
+            ),
+            (
+                tensor_symbol!("registered_script_heads::Aoperator"),
+                "<mi>A</mi><mo>′</mo>",
+                (false, false, true),
+            ),
+        ];
+        let options = options();
+        for (symbol, head, (lower_first, upper_first, power)) in cases {
+            Notation {
+                mathml: Some(MathMlSubset::parse(head).unwrap()),
+                ..Notation::default()
+            }
+            .register(symbol)
+            .unwrap();
+            for (value, fenced) in [
+                (function!(symbol, &lower, &upper), lower_first),
+                (function!(symbol, &upper, &lower), upper_first),
+            ] {
+                for html in [scoped(&value, &options), exported(&value)] {
+                    assert!(html.contains("<mmultiscripts>"), "{head}: {html}");
+                    assert_eq!(
+                        html.matches(fence).count(),
+                        usize::from(fenced),
+                        "{head}: {html}"
+                    );
+                    assert!(html.contains("<mi>mu</mi>"), "{head}: {html}");
+                    assert!(html.contains("<mi>nu</mi>"), "{head}: {html}");
+                }
+            }
+            let scalar = Atom::var(symbol);
+            let role = PrintRole::PowerBase;
+            let html = render(scalar.as_view(), &options, role, &|_, _| None).unwrap();
+            assert_eq!(fences(&html), usize::from(power), "{head}: {html}");
+        }
+    }
+
     #[test]
     fn parsed_legacy_display_metadata_does_not_style_unregistered_heads() {
         let symbol = SymbolBuilder::new(NamespacedSymbol::parse("legacy_notation::LegacyHead"))
@@ -2024,8 +2093,13 @@ mod tests {
         }
         let dual = dind!(function!(rep.symbol(), 3, index));
         let html = render(dual.as_view(), &options, PrintRole::Root, &|_, _| None).unwrap();
+        // The lower index continues the head's subscript row, so a fence keeps
+        // it apart from the dimension, as plain text does: `(standalone_space₃*)ᵢ`.
         assert!(
-            html.contains("<mi>*</mi></msubsup><mi>standalone_i</mi>"),
+            html.contains(
+                "<mi>*</mi></msubsup><mrow><mo stretchy=\"false\">)</mo></mrow></mrow>\
+                 <mi>standalone_i</mi>"
+            ),
             "{html}"
         );
         let role = PrintRole::PowerBase;
