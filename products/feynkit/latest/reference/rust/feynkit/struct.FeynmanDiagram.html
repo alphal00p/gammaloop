@@ -110,6 +110,16 @@ contain paired initial-state edges, opened for drawing by default with the
 templates’ <code>open-initial-states</code>, which also opens them in DOT drawings. Set
 <code>options.split-initial-state</code> to false to retain their sewn appearance.
 Inspection and highlighting always refer to the original diagram.</p>
+<p>The document binds <code>tensor-index-labels</code>, the labels of every half-edge
+with tensor indices in every index style, with and without dimensions, as
+the tensor display prints them together with the numerator: trusted math
+content keyed by native half-edge ID. It reaches the physics style as the
+<code>tensor-index-labels</code> render option, which selects them with its
+<code>index-style</code> and <code>show-dimensions</code> options; endpoint data carries none.</p>
+<p>It also binds <code>half-edge-details</code>, what inspecting each half-edge shows in
+every index style: its particle, side, indices, representations and Spenso
+slots. Edges refer to them in their <code>inspection</code> data, whether or not the
+drawing labels the indices.</p>
 <p>A native half-edge selection highlights the corresponding structural
 halves while retaining the complete graph and its particle styles.
 The complement is faded and dotted; an empty selection fades everything.

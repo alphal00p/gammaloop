@@ -777,7 +777,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Choose tensor notation, index labels, and component presentation.\n\nExamples\n--------\n>>> from symbolica.community.tensor import DisplaySettings\n>>> settings = DisplaySettings(component_style=\"array\", tensor_view=\"matrix\")\n\nParameters\n----------\ntensor_layout : str, default \"ports\"\n    Rich layout: \"ports\" places indices by tensor axes; \"schoonschip\"\n    uses compact contracted-vector notation; \"call\" uses function-call notation.\nshow_dimensions : bool, default False\n    Include representation dimensions in index notation and scalar invariants.\n    Invariants then show their degree and representation, such as C_2(F_3).\nparentheses : bool, default True\n    Include the optional grouping parentheses used by tensor notation.\ncommas : bool or None, default None\n    Show comma separators. None follows the layout: enabled for \"call\",\n    disabled otherwise.\nsymbol_scripts : bool, default True\n    Render index and component information using symbol scripts where supported.\nindex_gap : str, default \"0.08em\"\n    Spacing between rendered indices, as a finite length using\n    pt, mm, cm, in, em, or %.\n    Tensor notation in HTML uses Symbolica's own spacing.\nfactor_gap : str, default \"0.12em\"\n    Spacing between rendered factors, using the same length units as index_gap.\n    Tensor notation in HTML uses Symbolica's own spacing.\nindex_style : str, default \"alphabet\"\n    \"alphabet\" assigns representation-specific letters to generated indices;\n    \"graph\" shows graph identities; \"raw\" retains the original labels.\ncomponent_style : str, default \"superscript\"\n    Concrete component labels: \"superscript\" for A(x,7)^{0,1},\n    or \"array\" for A(x,7)[0,1]. Scalar arguments stay in parentheses.\ntensor_view : str, default \"interactive\"\n    Concrete-tensor HTML: \"interactive\" provides a component explorer with\n    a Memory grid / Matrix toggle; \"matrix\" selects static mathematical output.\n\ninvariant_style : {\"compact\", \"explicit\"}, default \"compact\"\n    Compact quadratic color notation uses C_F, C_A and T_R. Explicit\n    notation uses C_2(F), C_2(A) and I_2(F). Both use C_k(R), I_k(R)\n    and G_k(R, S) for higher invariants. show_dimensions adds the\n    dimension to each representation label and disables quadratic aliases.\n    Older scalar symbols have no representation dimension to display.\n\nReturns\n-------\nDisplaySettings\n    Immutable settings to pass to formatting methods.\n\nNotes\n-----\nThe tensor_view option affects concrete tensor HTML, not symbolic\nTensorExpression algebra or TensorNetwork graph rendering."
+                  "body": "Choose tensor notation, index labels, and component presentation.\n\nExamples\n--------\n>>> from symbolica.community.tensor import DisplaySettings\n>>> settings = DisplaySettings(component_style=\"array\", tensor_view=\"matrix\")\n\nParameters\n----------\ntensor_layout : str, default \"ports\"\n    Rich layout: \"ports\" places indices by tensor axes; \"schoonschip\"\n    uses compact contracted-vector notation; \"call\" uses function-call notation.\nshow_dimensions : bool, default False\n    Include representation dimensions in index notation and scalar invariants.\n    Invariants then show their degree and representation, such as C_2(F_3).\nparentheses : bool, default True\n    Include the optional grouping parentheses used by tensor notation.\ncommas : bool or None, default None\n    Show comma separators. None follows the layout: enabled for \"call\",\n    disabled otherwise.\nsymbol_scripts : bool, default True\n    Render index and component information using symbol scripts where supported.\nindex_gap : str, default \"0.08em\"\n    Spacing between rendered indices, as a finite length using\n    pt, mm, cm, in, em, or %.\n    Tensor notation in HTML uses Symbolica's own spacing.\nfactor_gap : str, default \"0.12em\"\n    Spacing between rendered factors, using the same length units as index_gap.\n    Tensor notation in HTML uses Symbolica's own spacing.\nindex_style : str, default \"alphabet\"\n    \"alphabet\" assigns representation-specific letters to generated indices;\n    \"graph\" shows graph identities; \"raw\" retains the original labels.\ncomponent_style : str, default \"superscript\"\n    Concrete component labels: \"superscript\" for A(x,7)^{0,1},\n    or \"array\" for A(x,7)[0,1]. Scalar arguments stay in parentheses.\ntensor_view : str, default \"interactive\"\n    Concrete-tensor HTML: \"interactive\" provides a component explorer with\n    a Memory grid / Matrix toggle; \"matrix\" selects static mathematical output.\n\ninvariant_style : {\"compact\", \"explicit\"}, default \"compact\"\n    Compact quadratic color notation uses C_F, C_A and T_R. Explicit\n    notation uses C_2(F), C_2(A) and I_2(F). Both use C_k(R), I_k(R)\n    and G_k(R, S) for higher invariants. show_dimensions adds the\n    dimension to each representation label and disables quadratic aliases.\n    Older scalar symbols have no representation dimension to display.\n\nReturns\n-------\nDisplaySettings\n    Immutable settings to pass to formatting methods.\n\nNotes\n-----\nThe tensor_view option affects concrete tensor HTML, not symbolic\nTensorExpression algebra or TensorNetwork graph rendering. The labels\nof a TensorNetwork graph use the other options."
                 },
                 "signature": "def __new__(cls, tensor_layout: Literal['ports', 'schoonschip', 'call'] = 'ports', show_dimensions: bool = False, parentheses: bool = True, commas: Optional[bool] = None, symbol_scripts: bool = True, index_gap: str = '0.08em', factor_gap: str = '0.12em', index_style: Literal['alphabet', 'graph', 'raw'] = 'alphabet', component_style: Literal['superscript', 'array'] = 'superscript', tensor_view: Literal['interactive', 'matrix'] = 'interactive', invariant_style: Literal['compact', 'explicit'] = 'compact') -> DisplaySettings:",
                 "default": null,
@@ -1026,7 +1026,7 @@
             "source": {
               "identifier": "spynso3::ExecutionMode",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 707,
+              "line": 708,
               "column": 1
             }
           },
@@ -1121,7 +1121,7 @@
             "source": {
               "identifier": "spynso3::ExecutionStatus",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 746,
+              "line": 747,
               "column": 1
             }
           },
@@ -1439,7 +1439,7 @@
             "source": {
               "identifier": "spynso3::FactorProjector",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 889,
+              "line": 890,
               "column": 1
             }
           },
@@ -1467,7 +1467,7 @@
             "source": {
               "identifier": "spynso3::NetworkToolingError",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 1245,
+              "line": 1246,
               "column": 1
             }
           },
@@ -1698,7 +1698,7 @@
             "source": {
               "identifier": "spynso3::PortPattern",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 1263,
+              "line": 1264,
               "column": 1
             }
           },
@@ -1771,7 +1771,7 @@
             "source": {
               "identifier": "spynso3::ReductionStatus",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 1437,
+              "line": 1438,
               "column": 1
             }
           },
@@ -2409,7 +2409,7 @@
             "source": {
               "identifier": "spynso3::Representation",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 1471,
+              "line": 1472,
               "column": 1
             }
           },
@@ -2552,7 +2552,7 @@
             "source": {
               "identifier": "spynso3::RepresentationName",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 2077,
+              "line": 2078,
               "column": 1
             }
           },
@@ -2770,7 +2770,7 @@
             "source": {
               "identifier": "spynso3::Slot",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 2201,
+              "line": 2202,
               "column": 1
             }
           },
@@ -2843,7 +2843,7 @@
             "source": {
               "identifier": "spynso3::SymbolicParallelism",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 2366,
+              "line": 2367,
               "column": 1
             }
           },
@@ -4257,7 +4257,7 @@
             "source": {
               "identifier": "spynso3::Tensor",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 2398,
+              "line": 2399,
               "column": 1
             }
           },
@@ -4604,7 +4604,7 @@
             "source": {
               "identifier": "spynso3::TensorEvaluator",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 3877,
+              "line": 3878,
               "column": 1
             }
           },
@@ -8061,7 +8061,7 @@
             "source": {
               "identifier": "spynso3::TensorExpression",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 3945,
+              "line": 3946,
               "column": 1
             }
           },
@@ -8146,7 +8146,7 @@
             "source": {
               "identifier": "spynso3::TensorFunctionLibrary",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 7576,
+              "line": 7577,
               "column": 1
             }
           },
@@ -8462,7 +8462,7 @@
             "source": {
               "identifier": "spynso3::TensorLibrary",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 7647,
+              "line": 7648,
               "column": 1
             }
           },
@@ -9168,7 +9168,7 @@
             "source": {
               "identifier": "spynso3::TensorName",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 8119,
+              "line": 8120,
               "column": 1
             }
           },
@@ -9655,9 +9655,9 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Export a self-contained Typst document embedding the native SVG graph.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import Tensor\n>>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])\n>>> from symbolica.community.tensor import TensorNetwork\n>>> network = TensorNetwork(tensor)\n>>> output = network.to_linnest()\n\nParameters\n----------\nconfig : RenderSettings, optional\n    Graph layout and rendering options. Omit for the standard network view.\n\nReturns\n-------\nstr\n    Typst source containing the complete SVG and its typeset labels.\n\nNotes\n-----\nThis depicts the current graph, including execution progress. For the\nsymbolic computation in tensor notation, use formatted() or to_svg().\nGraph geometry is drawn in Rust. Static exports reuse completed measurements,\notherwise use optional Typst or estimated MathML label sizes."
+                  "body": "Export a self-contained Typst document embedding the native SVG graph.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import Tensor\n>>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])\n>>> from symbolica.community.tensor import TensorNetwork\n>>> network = TensorNetwork(tensor)\n>>> output = network.to_linnest()\n>>> output = network.to_linnest(show_half_edge_index=True)\n\nParameters\n----------\nconfig : RenderSettings, optional\n    Graph layout and rendering options. Omit for the standard network view.\nsettings : DisplaySettings, optional\n    Tensor notation of the nodes and of the index of every tensor slot. Among\n    others, index_style selects the index labels and show_dimensions adds the\n    representation and dimension to them. Defaults to DisplaySettings().\nshow_half_edge_index : bool, optional\n    Label every half-edge with its ID h_k, on tensor slots and on\n    expression dependencies. The label of a tensor slot stays in the middle\n    of its edge. Defaults to False.\n\nReturns\n-------\nstr\n    Typst source containing the complete SVG and its typeset labels.\n\nNotes\n-----\nThis depicts the current graph, including execution progress. For the\nsymbolic computation in tensor notation, use formatted() or to_svg().\nGraph geometry is drawn in Rust. Static exports reuse completed measurements,\notherwise use optional Typst or estimated MathML label sizes.\n\nRaises ValueError for invalid settings."
                 },
-                "signature": "def to_linnest(self, *, config: Optional[RenderSettings] = None) -> str:",
+                "signature": "def to_linnest(self, *, config: Optional[RenderSettings] = None, settings: Optional[DisplaySettings] = None, show_half_edge_index: bool = False) -> str:",
                 "default": null,
                 "members": [
                   {
@@ -9670,6 +9670,28 @@
                     "signature": "Optional[RenderSettings]",
                     "default": "None",
                     "members": []
+                  },
+                  {
+                    "name": "settings",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Tensor notation of the nodes and of the index of every tensor slot. Among others, index_style selects the index labels and show_dimensions adds the representation and dimension to them. Defaults to DisplaySettings()."
+                    },
+                    "signature": "Optional[DisplaySettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "show_half_edge_index",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Label every half-edge with its ID h_k, on tensor slots and on expression dependencies. The label of a tensor slot stays in the middle of its edge. Defaults to False."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
                   }
                 ]
               },
@@ -9678,9 +9700,9 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Render a displayable snapshot of the current network graph.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import Tensor\n>>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])\n>>> from symbolica.community.tensor import TensorNetwork\n>>> network = TensorNetwork(tensor)\n>>> output = network.render()\n\nParameters\n----------\nconfig : RenderSettings, optional\n    Graph layout and rendering options. Omit for the standard network view.\n\nReturns\n-------\nDiagramRender\n    Interactive graph snapshot with SVG/HTML exports and notebook display.\n\nNotes\n-----\nThis depicts the current graph, including execution progress. For the\nsymbolic computation in tensor notation, use formatted() or to_svg().\nGraph geometry is drawn in Rust. Static exports reuse completed measurements,\notherwise use optional Typst or estimated MathML label sizes."
+                  "body": "Render a displayable snapshot of the current network graph.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import Tensor\n>>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])\n>>> from symbolica.community.tensor import TensorNetwork\n>>> network = TensorNetwork(tensor)\n>>> output = network.render()\n>>> output = network.render(show_half_edge_index=True)\n\nParameters\n----------\nconfig : RenderSettings, optional\n    Graph layout and rendering options. Omit for the standard network view.\nsettings : DisplaySettings, optional\n    Tensor notation of the nodes and of the index of every tensor slot. Among\n    others, index_style selects the index labels and show_dimensions adds the\n    representation and dimension to them. Defaults to DisplaySettings().\nshow_half_edge_index : bool, optional\n    Label every half-edge with its ID h_k, on tensor slots and on\n    expression dependencies. The label of a tensor slot stays in the middle\n    of its edge. Defaults to False.\n\nReturns\n-------\nDiagramRender\n    Interactive graph snapshot with SVG/HTML exports and notebook display.\n\nNotes\n-----\nThis depicts the current graph, including execution progress. For the\nsymbolic computation in tensor notation, use formatted() or to_svg().\nGraph geometry is drawn in Rust. Static exports reuse completed measurements,\notherwise use optional Typst or estimated MathML label sizes.\n\nThe two tensors of a contraction own dual slots. Hovering or selecting a\nhalf-edge names its node and slot position there, and the index,\nrepresentation, dimension, duality and metric of its own slot, whichever\nlabels are shown. Raises ValueError for invalid settings."
                 },
-                "signature": "def render(self, *, config: Optional[RenderSettings] = None) -> DiagramView:",
+                "signature": "def render(self, *, config: Optional[RenderSettings] = None, settings: Optional[DisplaySettings] = None, show_half_edge_index: bool = False) -> DiagramView:",
                 "default": null,
                 "members": [
                   {
@@ -9692,6 +9714,28 @@
                     },
                     "signature": "Optional[RenderSettings]",
                     "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "settings",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Tensor notation of the nodes and of the index of every tensor slot. Among others, index_style selects the index labels and show_dimensions adds the representation and dimension to them. Defaults to DisplaySettings()."
+                    },
+                    "signature": "Optional[DisplaySettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "show_half_edge_index",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Label every half-edge with its ID h_k, on tensor slots and on expression dependencies. The label of a tensor slot stays in the middle of its edge. Defaults to False."
+                    },
+                    "signature": "bool",
+                    "default": "False",
                     "members": []
                   }
                 ]
@@ -9814,9 +9858,9 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Display the current network graph and execution status.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import Tensor\n>>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])\n>>> from symbolica.community.tensor import TensorNetwork\n>>> network = TensorNetwork(tensor)\n>>> output = network.to_html()\n\nParameters\n----------\nconfig : RenderSettings, optional\n    Graph layout and rendering options. Omit for the standard network view.\n\nReturns\n-------\nstr\n    Interactive HTML graph with its progress summary.\n\nNotes\n-----\nThis depicts the current graph, including execution progress. For the\nsymbolic computation in tensor notation, use formatted() or to_svg().\nGraph geometry is drawn in Rust. Static exports reuse completed measurements,\notherwise use optional Typst or estimated MathML label sizes."
+                  "body": "Display the current network graph and execution status.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import Tensor\n>>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])\n>>> from symbolica.community.tensor import TensorNetwork\n>>> network = TensorNetwork(tensor)\n>>> output = network.to_html()\n>>> output = network.to_html(show_half_edge_index=True)\n\nParameters\n----------\nconfig : RenderSettings, optional\n    Graph layout and rendering options. Omit for the standard network view.\nbrowser : {'chromium'} or None, optional\n    Measure the labels in headless Chromium. None uses optional Typst or\n    estimated label sizes.\nsettings : DisplaySettings, optional\n    Tensor notation of the nodes and of the index of every tensor slot. Among\n    others, index_style selects the index labels and show_dimensions adds the\n    representation and dimension to them. Defaults to DisplaySettings().\nshow_half_edge_index : bool, optional\n    Label every half-edge with its ID h_k, on tensor slots and on\n    expression dependencies. The label of a tensor slot stays in the middle\n    of its edge. Defaults to False.\n\nReturns\n-------\nstr\n    Interactive HTML graph with its progress summary.\n\nNotes\n-----\nThis depicts the current graph, including execution progress. For the\nsymbolic computation in tensor notation, use formatted() or to_svg().\nGraph geometry is drawn in Rust. Static exports reuse completed measurements,\notherwise use optional Typst or estimated MathML label sizes.\n\nThe two tensors of a contraction own dual slots. Hovering or selecting a\nhalf-edge names its node and slot position there, and the index,\nrepresentation, dimension, duality and metric of its own slot, whichever\nlabels are shown. Raises ValueError for invalid settings."
                 },
-                "signature": "def to_html(self, *, config: Optional[RenderSettings] = None, browser: Optional[str] = None) -> str:",
+                "signature": "def to_html(self, *, config: Optional[RenderSettings] = None, browser: Optional[str] = None, settings: Optional[DisplaySettings] = None, show_half_edge_index: bool = False) -> str:",
                 "default": null,
                 "members": [
                   {
@@ -9833,9 +9877,34 @@
                   {
                     "name": "browser",
                     "kind": "parameter",
-                    "docs": null,
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Measure the labels in headless Chromium. None uses optional Typst or estimated label sizes."
+                    },
                     "signature": "Optional[str]",
                     "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "settings",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Tensor notation of the nodes and of the index of every tensor slot. Among others, index_style selects the index labels and show_dimensions adds the representation and dimension to them. Defaults to DisplaySettings()."
+                    },
+                    "signature": "Optional[DisplaySettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "show_half_edge_index",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Label every half-edge with its ID h_k, on tensor slots and on expression dependencies. The label of a tensor slot stays in the middle of its edge. Defaults to False."
+                    },
+                    "signature": "bool",
+                    "default": "False",
                     "members": []
                   }
                 ]
@@ -10527,7 +10596,7 @@
             "source": {
               "identifier": "spynso3::TensorNetwork",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 8674,
+              "line": 8675,
               "column": 1
             }
           },
@@ -11574,7 +11643,7 @@
             "source": {
               "identifier": "spynso3::TensorPattern",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10176,
+              "line": 10219,
               "column": 1
             }
           },
@@ -11670,7 +11739,7 @@
             "source": {
               "identifier": "spynso3::TensorRule",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10815,
+              "line": 10858,
               "column": 1
             }
           },
@@ -11847,7 +11916,7 @@
             "source": {
               "identifier": "spynso3::TensorStructure",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10887,
+              "line": 10930,
               "column": 1
             }
           },
@@ -11875,7 +11944,7 @@
             "source": {
               "identifier": "spynso3::Nc",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11118,
+              "line": 11161,
               "column": 1
             }
           },
@@ -11903,7 +11972,7 @@
             "source": {
               "identifier": "spynso3::as_tensor",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11133,
+              "line": 11176,
               "column": 1
             }
           },
@@ -12124,7 +12193,7 @@
             "source": {
               "identifier": "spynso3::chain",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11161,
+              "line": 11204,
               "column": 1
             }
           },
@@ -12255,7 +12324,7 @@
             "source": {
               "identifier": "spynso3::dot",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11297,
+              "line": 11340,
               "column": 1
             }
           },
@@ -12283,7 +12352,7 @@
             "source": {
               "identifier": "spynso3::format_tensor",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11389,
+              "line": 11432,
               "column": 1
             }
           },
@@ -12311,7 +12380,7 @@
             "source": {
               "identifier": "spynso3::formatted",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11422,
+              "line": 11465,
               "column": 1
             }
           },
@@ -12339,7 +12408,7 @@
             "source": {
               "identifier": "spynso3::load_math_font",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11463,
+              "line": 11506,
               "column": 1
             }
           },
@@ -12367,7 +12436,7 @@
             "source": {
               "identifier": "spynso3::set_symbolica_rayon_enabled",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11487,
+              "line": 11530,
               "column": 1
             }
           },
@@ -12395,7 +12464,7 @@
             "source": {
               "identifier": "spynso3::to_html",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11513,
+              "line": 11556,
               "column": 1
             }
           },
@@ -12423,7 +12492,7 @@
             "source": {
               "identifier": "spynso3::to_svg",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11555,
+              "line": 11598,
               "column": 1
             }
           },
@@ -12451,7 +12520,7 @@
             "source": {
               "identifier": "spynso3::to_typst",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11597,
+              "line": 11640,
               "column": 1
             }
           },
@@ -12479,7 +12548,7 @@
             "source": {
               "identifier": "spynso3::to_typst_project",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11632,
+              "line": 11675,
               "column": 1
             }
           },
@@ -12700,7 +12769,7 @@
             "source": {
               "identifier": "spynso3::trace",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11673,
+              "line": 11716,
               "column": 1
             }
           }

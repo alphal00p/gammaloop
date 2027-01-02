@@ -3,247 +3,329 @@
   &quot;source&quot;: null,
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;g&quot;
+  &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0
 }" xlink:href="#linnet-edge-0?{
   &quot;edge&quot;: 0,
   &quot;source&quot;: null,
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;g&quot;
+  &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0
 }"><rect width="3.765" height="4.8525" fill="transparent" stroke="none"/></a><a href="#linnet-edge-0?{
   &quot;edge&quot;: 0,
   &quot;source&quot;: null,
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;g&quot;
+  &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0
 }" xlink:href="#linnet-edge-0?{
   &quot;edge&quot;: 0,
   &quot;source&quot;: null,
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;g&quot;
+  &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0
 }"><rect width="3.765" height="5.1225" fill="transparent" stroke="none"/></a></g><path fill="none" transform="translate(6.600000096 37.168851619)" d="M 0 0h 3.765v 6.66h -3.765v -6.66Z "/><g transform="translate(6.600000081 37.168851567)"><g transform="matrix(1 0 0 -1 0 5.1225)"><use xlink:href="#g7D748FA3938DB37C41CE181AEFEFADE8" x="0" y="0" fill="#3d2645" fill-rule="nonzero"/></g><a transform="translate(0 1.8075)" href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
   &quot;source&quot;: null,
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;g&quot;
+  &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1
 }" xlink:href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
   &quot;source&quot;: null,
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;g&quot;
+  &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1
 }"><rect width="3.765" height="4.8525" fill="transparent" stroke="none"/></a><a href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
   &quot;source&quot;: null,
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;g&quot;
+  &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1
 }" xlink:href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
   &quot;source&quot;: null,
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;g&quot;
+  &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1
 }"><rect width="3.765" height="5.1225" fill="transparent" stroke="none"/></a></g><path fill="none" transform="translate(153.955373601 6.6)" d="M 0 0h 6.8175v 5.1225h -6.8175v -5.1225Z "/><g transform="translate(153.955373586 6.599999963)"><g transform="matrix(1 0 0 -1 0 5.1225)"><use xlink:href="#gA2AEED8C3AF950AB1C93BDAB536E2F2" x="0" y="0" fill="#3d2645" fill-rule="nonzero"/></g><a href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
   &quot;source&quot;: 2,
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;H&quot;
+  &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null
 }" xlink:href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
   &quot;source&quot;: 2,
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;H&quot;
+  &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null
 }"><rect width="6.8175" height="5.1225" fill="transparent" stroke="none"/></a><a href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
   &quot;source&quot;: 2,
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;H&quot;
+  &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null
 }" xlink:href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
   &quot;source&quot;: 2,
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;H&quot;
+  &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null
 }"><rect width="6.8175" height="5.1225" fill="transparent" stroke="none"/></a></g><path fill="none" transform="translate(153.379365801 92.276104923)" d="M 0 0h 6.8175v 5.1225h -6.8175v -5.1225Z "/><g transform="translate(153.379365786 92.276104885)"><g transform="matrix(1 0 0 -1 0 5.1225)"><use xlink:href="#gA2AEED8C3AF950AB1C93BDAB536E2F2" x="0" y="0" fill="#3d2645" fill-rule="nonzero"/></g><a href="#linnet-edge-3?{
   &quot;edge&quot;: 3,
   &quot;source&quot;: 3,
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;H&quot;
+  &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null
 }" xlink:href="#linnet-edge-3?{
   &quot;edge&quot;: 3,
   &quot;source&quot;: 3,
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;H&quot;
+  &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null
 }"><rect width="6.8175" height="5.1225" fill="transparent" stroke="none"/></a><a href="#linnet-edge-3?{
   &quot;edge&quot;: 3,
   &quot;source&quot;: 3,
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;H&quot;
+  &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null
 }" xlink:href="#linnet-edge-3?{
   &quot;edge&quot;: 3,
   &quot;source&quot;: 3,
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;H&quot;
+  &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null
 }"><rect width="6.8175" height="5.1225" fill="transparent" stroke="none"/></a></g><path fill="none" transform="translate(153.955373574 177.952189757)" d="M 0 0h 6.8175v 5.1225h -6.8175v -5.1225Z "/><g transform="translate(153.955373559 177.952189719)"><g transform="matrix(1 0 0 -1 0 5.1225)"><use xlink:href="#gA2AEED8C3AF950AB1C93BDAB536E2F2" x="0" y="0" fill="#3d2645" fill-rule="nonzero"/></g><a href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
   &quot;source&quot;: 0,
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;H&quot;
+  &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null
 }" xlink:href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
   &quot;source&quot;: 0,
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;H&quot;
+  &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null
 }"><rect width="6.8175" height="5.1225" fill="transparent" stroke="none"/></a><a href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
   &quot;source&quot;: 0,
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;H&quot;
+  &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null
 }" xlink:href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
   &quot;source&quot;: 0,
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
-  &quot;particle&quot;: &quot;H&quot;
+  &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null
 }"><rect width="6.8175" height="5.1225" fill="transparent" stroke="none"/></a></g><path fill="none" transform="translate(127.122498889 125.827307531)" d="M 0 0h 2.7075v 5.205h -2.7075v -5.205Z "/><g transform="translate(127.122498881 125.827307493)"><g transform="matrix(1 0 0 -1 0 5.1225)"><use xlink:href="#g7ECABB55E32993D5FF3D91F1D465542D" x="0" y="0" fill="#3d2645" fill-rule="nonzero"/></g><a transform="translate(0 0.4275)" href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
   &quot;source&quot;: 3,
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
   &quot;source&quot;: 3,
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6
 }"><rect width="2.7075" height="4.7775" fill="transparent" stroke="none"/></a><a href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
   &quot;source&quot;: 3,
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
   &quot;source&quot;: 3,
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6
 }"><rect width="2.7075" height="5.1225" fill="transparent" stroke="none"/></a></g><path fill="none" transform="translate(73.633557985 151.97852999)" d="M 0 0h 2.7075v 5.205h -2.7075v -5.205Z "/><g transform="translate(73.633557977 151.978529953)"><g transform="matrix(1 0 0 -1 0 5.1225)"><use xlink:href="#g7ECABB55E32993D5FF3D91F1D465542D" x="0" y="0" fill="#3d2645" fill-rule="nonzero"/></g><a transform="translate(0 0.4275)" href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
   &quot;source&quot;: 0,
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
   &quot;source&quot;: 0,
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8
 }"><rect width="2.7075" height="4.7775" fill="transparent" stroke="none"/></a><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
   &quot;source&quot;: 0,
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
   &quot;source&quot;: 0,
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8
 }"><rect width="2.7075" height="5.1225" fill="transparent" stroke="none"/></a></g><path fill="none" transform="translate(73.633578795 32.491093467)" d="M 0 0h 2.7075v 5.205h -2.7075v -5.205Z "/><g transform="translate(73.633578787 32.49109343)"><g transform="matrix(1 0 0 -1 0 5.1225)"><use xlink:href="#g7ECABB55E32993D5FF3D91F1D465542D" x="0" y="0" fill="#3d2645" fill-rule="nonzero"/></g><a transform="translate(0 0.4275)" href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
   &quot;source&quot;: 1,
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
   &quot;source&quot;: 1,
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10
 }"><rect width="2.7075" height="4.7775" fill="transparent" stroke="none"/></a><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
   &quot;source&quot;: 1,
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
   &quot;source&quot;: 1,
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10
 }"><rect width="2.7075" height="5.1225" fill="transparent" stroke="none"/></a></g><path fill="none" transform="translate(33.47593501 92.235015095)" d="M 0 0h 2.7075v 5.205h -2.7075v -5.205Z "/><g transform="translate(33.475935003 92.235015058)"><g transform="matrix(1 0 0 -1 0 5.1225)"><use xlink:href="#g7ECABB55E32993D5FF3D91F1D465542D" x="0" y="0" fill="#3d2645" fill-rule="nonzero"/></g><a transform="translate(0 0.4275)" href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
   &quot;source&quot;: 4,
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
   &quot;source&quot;: 4,
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12
 }"><rect width="2.7075" height="4.7775" fill="transparent" stroke="none"/></a><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
   &quot;source&quot;: 4,
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
   &quot;source&quot;: 4,
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12
 }"><rect width="2.7075" height="5.1225" fill="transparent" stroke="none"/></a></g><path fill="none" transform="translate(127.122506517 58.642382783)" d="M 0 0h 2.7075v 5.205h -2.7075v -5.205Z "/><g transform="translate(127.12250651 58.642382745)"><g transform="matrix(1 0 0 -1 0 5.1225)"><use xlink:href="#g7ECABB55E32993D5FF3D91F1D465542D" x="0" y="0" fill="#3d2645" fill-rule="nonzero"/></g><a transform="translate(0 0.4275)" href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
   &quot;source&quot;: 2,
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
   &quot;source&quot;: 2,
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14
 }"><rect width="2.7075" height="4.7775" fill="transparent" stroke="none"/></a><a href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
   &quot;source&quot;: 2,
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
   &quot;source&quot;: 2,
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14
 }"><rect width="2.7075" height="5.1225" fill="transparent" stroke="none"/></a></g><path fill="none" stroke="#3d2645" stroke-width="1.45" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(113.29265072 157.392441769)" d="M 0 0m 2.64 0c -1.45670976 0 -2.64 1.18329024 -2.64 2.64c 0 1.45670976 1.18329024 2.64 2.64 2.64c 1.45670976 0 2.64 -1.18329024 2.64 -2.64c 0 -1.45670976 -1.18329024 -2.64 -2.64 -2.64Z "/><path fill="none" stroke="#3d2645" stroke-width="1.45" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(36.908304718 53.672375967)" d="M 0 0m 2.64 0c -1.45670976 0 -2.64 1.18329024 -2.64 2.64c 0 1.45670976 1.18329024 2.64 2.64 2.64c 1.45670976 0 2.64 -1.18329024 2.64 -2.64c 0 -1.45670976 -1.18329024 -2.64 -2.64 -2.64Z "/><path fill="none" stroke="#3d2645" stroke-width="1.45" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(113.292666968 27.002236827)" d="M 0 0m 2.64 0c -1.45670976 0 -2.64 1.18329024 -2.64 2.64c 0 1.45670976 1.18329024 2.64 2.64 2.64c 1.45670976 0 2.64 -1.18329024 2.64 -2.64c 0 -1.45670976 -1.18329024 -2.64 -2.64 -2.64Z "/><path fill="none" stroke="#3d2645" stroke-width="1.45" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(131.078599617 92.197349658)" d="M 0 0m 2.64 0c -1.45670976 0 -2.64 1.18329024 -2.64 2.64c 0 1.45670976 1.18329024 2.64 2.64 2.64c 1.45670976 0 2.64 -1.18329024 2.64 -2.64c 0 -1.45670976 -1.18329024 -2.64 -2.64 -2.64Z "/><path fill="none" stroke="#3d2645" stroke-width="1.45" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" transform="translate(36.908300482 130.722196834)" d="M 0 0m 2.64 0c -1.45670976 0 -2.64 1.18329024 -2.64 2.64c 0 1.45670976 1.18329024 2.64 2.64 2.64c 1.45670976 0 2.64 -1.18329024 2.64 -2.64c 0 -1.45670976 -1.18329024 -2.64 -2.64 -2.64Z "/><path fill="none" transform="translate(11.386633788 142.454631415)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(11.386633746 142.454631373)"><g><a href="#linnet-halfedge-0?{
   &quot;edge&quot;: 0,
   &quot;source&quot;: null,
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -254,6 +336,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -264,6 +348,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -274,6 +360,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -284,6 +372,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -294,6 +384,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -304,6 +396,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -314,6 +408,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -324,6 +420,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0
 }" xlink:href="#linnet-edge-0?{
   &quot;edge&quot;: 0,
@@ -331,6 +429,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(19.483725764 138.067076188)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(19.483725722 138.067076146)"><g><a href="#linnet-edge-0?{
   &quot;edge&quot;: 0,
@@ -338,6 +438,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0
 }" xlink:href="#linnet-edge-0?{
   &quot;edge&quot;: 0,
@@ -345,6 +447,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(22.317722529 136.531423962)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(22.317722487 136.53142392)"><g><a href="#linnet-edge-0?{
   &quot;edge&quot;: 0,
@@ -352,6 +456,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0
 }" xlink:href="#linnet-edge-0?{
   &quot;edge&quot;: 0,
@@ -359,6 +465,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(22.317722529 136.531423962)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(22.317722487 136.53142392)"><g><a href="#linnet-edge-0?{
   &quot;edge&quot;: 0,
@@ -366,6 +474,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0
 }" xlink:href="#linnet-edge-0?{
   &quot;edge&quot;: 0,
@@ -373,6 +483,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(25.080050681 135.034606666)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(25.080050639 135.034606623)"><g><a href="#linnet-edge-0?{
   &quot;edge&quot;: 0,
@@ -380,6 +492,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0
 }" xlink:href="#linnet-edge-0?{
   &quot;edge&quot;: 0,
@@ -387,6 +501,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(27.76691918 133.578678542)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(27.766919137 133.5786785)"><g><a href="#linnet-edge-0?{
   &quot;edge&quot;: 0,
@@ -394,6 +510,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0
 }" xlink:href="#linnet-edge-0?{
   &quot;edge&quot;: 0,
@@ -401,6 +519,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(27.76691918 133.578678542)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(27.766919137 133.5786785)"><g><a href="#linnet-halfedge-0?{
   &quot;edge&quot;: 0,
@@ -408,6 +528,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -418,6 +540,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -428,6 +552,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -438,6 +564,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -448,6 +576,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -458,6 +588,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 0,
   &quot;half-edge&quot;: 0,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -468,6 +600,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -478,6 +612,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -488,6 +624,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -498,6 +636,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -508,6 +648,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -518,6 +660,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -528,6 +672,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -538,6 +684,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -548,6 +696,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1
 }" xlink:href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
@@ -555,6 +705,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(19.483727654 43.607481719)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(19.483727611 43.607481676)"><g><a href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
@@ -562,6 +714,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1
 }" xlink:href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
@@ -569,6 +723,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(22.317725064 45.143136698)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(22.317725021 45.143136655)"><g><a href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
@@ -576,6 +732,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1
 }" xlink:href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
@@ -583,6 +741,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(22.317725064 45.143136698)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(22.317725021 45.143136655)"><g><a href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
@@ -590,6 +750,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1
 }" xlink:href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
@@ -597,6 +759,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(25.080053877 46.639956695)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(25.080053834 46.639956652)"><g><a href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
@@ -604,6 +768,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1
 }" xlink:href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
@@ -611,6 +777,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(27.766922976 48.095887422)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(27.766922933 48.095887379)"><g><a href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
@@ -618,6 +786,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1
 }" xlink:href="#linnet-edge-1?{
   &quot;edge&quot;: 1,
@@ -625,6 +795,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(27.766922976 48.095887422)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(27.766922933 48.095887379)"><g><a href="#linnet-halfedge-1?{
   &quot;edge&quot;: 1,
@@ -632,6 +804,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -642,6 +816,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -652,6 +828,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -662,6 +840,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -672,6 +852,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -682,6 +864,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;g&quot;,
+  &quot;source-hedge&quot;: null,
+  &quot;sink-hedge&quot;: 1,
   &quot;half-edge&quot;: 1,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -692,6 +876,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -702,6 +888,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -712,6 +900,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -722,6 +912,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -732,6 +924,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -742,6 +936,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -752,6 +948,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -762,6 +960,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -772,6 +972,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }" xlink:href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -779,6 +981,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(124.50902316 18.867964075)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(124.509023118 18.867964032)"><g><a href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -786,6 +990,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }" xlink:href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -793,6 +999,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(127.107656407 17.468206456)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(127.107656364 17.468206414)"><g><a href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -800,6 +1008,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }" xlink:href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -807,6 +1017,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(129.739346294 16.050642829)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(129.739346252 16.050642787)"><g><a href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -814,6 +1026,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }" xlink:href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -821,6 +1035,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(129.739346294 16.050642829)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(129.739346252 16.050642787)"><g><a href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -828,6 +1044,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }" xlink:href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -835,6 +1053,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(132.442589106 14.594537115)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(132.442589064 14.594537072)"><g><a href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -842,6 +1062,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }" xlink:href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -849,6 +1071,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(135.052980363 13.188446026)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(135.052980321 13.188445984)"><g><a href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -856,6 +1080,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }" xlink:href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -863,6 +1089,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(137.505106624 11.867604611)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(137.505106581 11.867604568)"><g><a href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -870,6 +1098,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }" xlink:href="#linnet-edge-2?{
   &quot;edge&quot;: 2,
@@ -877,6 +1107,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(137.505106624 11.867604611)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(137.505106581 11.867604568)"><g><a href="#linnet-halfedge-2?{
   &quot;edge&quot;: 2,
@@ -884,6 +1116,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -894,6 +1128,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -904,6 +1140,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -914,6 +1152,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -924,6 +1164,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -934,6 +1176,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -944,6 +1188,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -954,6 +1200,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -964,6 +1212,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -974,6 +1224,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 2,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 2,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -984,6 +1236,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -994,6 +1248,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1004,6 +1260,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1014,6 +1272,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1024,6 +1284,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3
 }" xlink:href="#linnet-edge-3?{
   &quot;edge&quot;: 3,
@@ -1031,6 +1293,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(138.8011694 90.83735209)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(138.801169358 90.837352048)"><g><a href="#linnet-edge-3?{
   &quot;edge&quot;: 3,
@@ -1038,6 +1302,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3
 }" xlink:href="#linnet-edge-3?{
   &quot;edge&quot;: 3,
@@ -1045,6 +1311,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(138.8011694 90.83735209)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(138.801169358 90.837352048)"><g><a href="#linnet-edge-3?{
   &quot;edge&quot;: 3,
@@ -1052,6 +1320,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3
 }" xlink:href="#linnet-edge-3?{
   &quot;edge&quot;: 3,
@@ -1059,6 +1329,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(142.027117273 90.837352954)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(142.02711723 90.837352911)"><g><a href="#linnet-edge-3?{
   &quot;edge&quot;: 3,
@@ -1066,6 +1338,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3
 }" xlink:href="#linnet-edge-3?{
   &quot;edge&quot;: 3,
@@ -1073,6 +1347,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(142.027117273 90.837352954)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(142.02711723 90.837352911)"><g><a href="#linnet-halfedge-3?{
   &quot;edge&quot;: 3,
@@ -1080,6 +1356,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1090,6 +1368,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1100,6 +1380,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1110,6 +1392,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1120,6 +1404,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1130,6 +1416,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 3,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 3,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1140,6 +1428,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1150,6 +1440,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1160,6 +1452,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1170,6 +1464,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1180,6 +1476,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1190,6 +1488,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1200,6 +1500,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1210,6 +1512,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1220,6 +1524,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }" xlink:href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1227,6 +1533,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(124.509012219 162.806718181)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(124.509012176 162.806718139)"><g><a href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1234,6 +1542,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }" xlink:href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1241,6 +1551,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(127.107646836 164.206476704)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(127.107646794 164.206476661)"><g><a href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1248,6 +1560,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }" xlink:href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1255,6 +1569,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(129.73933813 165.624041256)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(129.739338087 165.624041213)"><g><a href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1262,6 +1578,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }" xlink:href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1269,6 +1587,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(129.73933813 165.624041256)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(129.739338087 165.624041213)"><g><a href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1276,6 +1596,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }" xlink:href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1283,6 +1605,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(132.442582355 167.080147904)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(132.442582313 167.080147862)"><g><a href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1290,6 +1614,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }" xlink:href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1297,6 +1623,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(135.052974988 168.4862399)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(135.052974945 168.486239857)"><g><a href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1304,6 +1632,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }" xlink:href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1311,6 +1641,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(137.505102546 169.80708217)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(137.505102504 169.807082128)"><g><a href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1318,6 +1650,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }" xlink:href="#linnet-edge-4?{
   &quot;edge&quot;: 4,
@@ -1325,6 +1659,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(137.505102546 169.80708217)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(137.505102504 169.807082128)"><g><a href="#linnet-halfedge-4?{
   &quot;edge&quot;: 4,
@@ -1332,6 +1668,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1342,6 +1680,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1352,6 +1692,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1362,6 +1704,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1372,6 +1716,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1382,6 +1728,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1392,6 +1740,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1402,6 +1752,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1412,6 +1764,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1422,6 +1776,8 @@
   &quot;sink&quot;: null,
   &quot;orientation&quot;: &quot;undirected&quot;,
   &quot;particle&quot;: &quot;H&quot;,
+  &quot;source-hedge&quot;: 4,
+  &quot;sink-hedge&quot;: null,
   &quot;half-edge&quot;: 4,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1432,6 +1788,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1442,6 +1800,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1452,6 +1812,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1462,6 +1824,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1472,6 +1836,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1482,6 +1848,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1492,6 +1860,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1502,6 +1872,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1512,6 +1884,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1522,6 +1896,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1532,6 +1908,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1539,6 +1917,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(123.308216858 112.007139755)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(123.308216815 112.007139712)"><g><a href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1546,6 +1926,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1553,6 +1935,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(122.239284458 115.75000544)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(122.239284415 115.750005397)"><g><a href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1560,6 +1944,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1567,6 +1953,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(121.188100788 119.497940237)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(121.188100746 119.497940194)"><g><a href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1574,6 +1962,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1581,6 +1971,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(120.154684329 123.250881151)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(120.154684287 123.250881109)"><g><a href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1588,6 +1980,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1595,6 +1989,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(120.154684329 123.250881151)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(120.154684287 123.250881109)"><g><a href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1602,6 +1998,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1609,20 +2007,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
-  &quot;half-edge&quot;: 5
-}"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(120.151835884 123.261322456)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(120.151835841 123.261322414)"><g><a href="#linnet-edge-5?{
-  &quot;edge&quot;: 5,
-  &quot;source&quot;: 3,
-  &quot;sink&quot;: 0,
-  &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;,
-  &quot;half-edge&quot;: 5
-}" xlink:href="#linnet-edge-5?{
-  &quot;edge&quot;: 5,
-  &quot;source&quot;: 3,
-  &quot;sink&quot;: 0,
-  &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 5
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(120.151835884 123.261322456)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(120.151835841 123.261322414)"><g><a href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1630,6 +2016,26 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
+  &quot;half-edge&quot;: 5
+}" xlink:href="#linnet-edge-5?{
+  &quot;edge&quot;: 5,
+  &quot;source&quot;: 3,
+  &quot;sink&quot;: 0,
+  &quot;orientation&quot;: &quot;default&quot;,
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
+  &quot;half-edge&quot;: 5
+}"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(120.151835884 123.261322456)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(120.151835841 123.261322414)"><g><a href="#linnet-edge-5?{
+  &quot;edge&quot;: 5,
+  &quot;source&quot;: 3,
+  &quot;sink&quot;: 0,
+  &quot;orientation&quot;: &quot;default&quot;,
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1637,6 +2043,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(119.479301529 125.741926923)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(119.479301487 125.741926881)"><g><a href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1644,6 +2052,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1651,6 +2061,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(119.479301529 125.741926923)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(119.479301487 125.741926881)"><g><a href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1658,6 +2070,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1665,6 +2079,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(118.639667759 128.88292692)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(118.639667717 128.882926877)"><g><a href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1672,6 +2088,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1679,6 +2097,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(117.812493948 132.027181068)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(117.812493906 132.027181026)"><g><a href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1686,6 +2106,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1693,6 +2115,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(116.997789343 135.17465225)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(116.997789301 135.174652207)"><g><a href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1700,6 +2124,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1707,6 +2133,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(116.195563193 138.325303345)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(116.19556315 138.325303303)"><g><a href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1714,6 +2142,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6
 }" xlink:href="#linnet-edge-5?{
   &quot;edge&quot;: 5,
@@ -1721,6 +2151,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(116.195563193 138.325303345)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(116.19556315 138.325303303)"><g><a href="#linnet-halfedge-6?{
   &quot;edge&quot;: 5,
@@ -1728,6 +2160,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -1738,6 +2172,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -1748,6 +2184,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -1758,6 +2196,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -1768,6 +2208,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -1778,6 +2220,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -1788,6 +2232,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -1798,6 +2244,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -1808,6 +2256,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -1818,6 +2268,8 @@
   &quot;sink&quot;: 0,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 5,
+  &quot;sink-hedge&quot;: 6,
   &quot;half-edge&quot;: 6,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -1828,6 +2280,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1838,6 +2292,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1848,6 +2304,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1858,6 +2316,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1868,6 +2328,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1878,6 +2340,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1888,6 +2352,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1898,6 +2364,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1908,6 +2376,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1918,6 +2388,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1928,6 +2400,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1938,6 +2412,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7,
   &quot;node&quot;: 0,
   &quot;flow&quot;: &quot;source&quot;,
@@ -1948,6 +2424,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -1955,6 +2433,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(87.241322198 150.11990154)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(87.241322156 150.119901498)"><g><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -1962,6 +2442,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -1969,6 +2451,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(83.627752032 149.050336352)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(83.62775199 149.050336309)"><g><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -1976,6 +2460,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -1983,6 +2469,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(80.028698473 147.931500361)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(80.028698431 147.931500318)"><g><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -1990,6 +2478,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -1997,6 +2487,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(76.444668717 146.763529739)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(76.444668674 146.763529697)"><g><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2004,6 +2496,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2011,6 +2505,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(72.876169958 145.546560658)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(72.876169915 145.546560616)"><g><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2018,6 +2514,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2025,6 +2523,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(72.876169958 145.546560658)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(72.876169915 145.546560616)"><g><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2032,6 +2532,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2039,20 +2541,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
-  &quot;half-edge&quot;: 7
-}"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(72.771328982 145.509983294)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(72.771328939 145.509983252)"><g><a href="#linnet-edge-6?{
-  &quot;edge&quot;: 6,
-  &quot;source&quot;: 0,
-  &quot;sink&quot;: 4,
-  &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;,
-  &quot;half-edge&quot;: 7
-}" xlink:href="#linnet-edge-6?{
-  &quot;edge&quot;: 6,
-  &quot;source&quot;: 0,
-  &quot;sink&quot;: 4,
-  &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 7
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(72.771328982 145.509983294)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(72.771328939 145.509983252)"><g><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2060,6 +2550,26 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
+  &quot;half-edge&quot;: 7
+}" xlink:href="#linnet-edge-6?{
+  &quot;edge&quot;: 6,
+  &quot;source&quot;: 0,
+  &quot;sink&quot;: 4,
+  &quot;orientation&quot;: &quot;default&quot;,
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
+  &quot;half-edge&quot;: 7
+}"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(72.771328982 145.509983294)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(72.771328939 145.509983252)"><g><a href="#linnet-edge-6?{
+  &quot;edge&quot;: 6,
+  &quot;source&quot;: 0,
+  &quot;sink&quot;: 4,
+  &quot;orientation&quot;: &quot;default&quot;,
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2067,6 +2577,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(72.759360832 145.505804792)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(72.759360789 145.505804749)"><g><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2074,6 +2586,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2081,6 +2595,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(72.759360832 145.505804792)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(72.759360789 145.505804749)"><g><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2088,6 +2604,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2095,6 +2613,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(69.185119247 144.230236886)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(69.185119204 144.230236843)"><g><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2102,6 +2622,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2109,6 +2631,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(65.629443161 142.906013906)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(65.629443119 142.906013863)"><g><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2116,6 +2640,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2123,6 +2649,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(62.092823931 141.53334889)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(62.092823888 141.533348847)"><g><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2130,6 +2658,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2137,6 +2667,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(58.57575291 140.112454877)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(58.575752868 140.112454834)"><g><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2144,6 +2676,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2151,6 +2685,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(55.078721456 138.643544906)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(55.078721413 138.643544863)"><g><a href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2158,6 +2694,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }" xlink:href="#linnet-edge-6?{
   &quot;edge&quot;: 6,
@@ -2165,6 +2703,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(55.078721456 138.643544906)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(55.078721413 138.643544863)"><g><a href="#linnet-halfedge-8?{
   &quot;edge&quot;: 6,
@@ -2172,6 +2712,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2182,6 +2724,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2192,6 +2736,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2202,6 +2748,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2212,6 +2760,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2222,6 +2772,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2232,6 +2784,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2242,6 +2796,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2252,6 +2808,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2262,6 +2820,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2272,6 +2832,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2282,6 +2844,8 @@
   &quot;sink&quot;: 4,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 7,
+  &quot;sink-hedge&quot;: 8,
   &quot;half-edge&quot;: 8,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2292,6 +2856,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2302,6 +2868,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2312,6 +2880,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2322,6 +2892,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2332,6 +2904,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2342,6 +2916,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2352,6 +2928,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2362,6 +2940,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2372,6 +2952,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2382,6 +2964,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2392,6 +2976,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2402,6 +2988,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2412,6 +3000,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2419,6 +3009,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(58.575643554 41.562200273)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(58.575643512 41.56220023)"><g><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2426,6 +3018,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2433,6 +3027,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(62.092745031 40.141297513)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(62.092744989 40.14129747)"><g><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2440,6 +3036,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2447,6 +3045,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(65.629395 38.768624586)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(65.629394957 38.768624543)"><g><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2454,6 +3054,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2461,6 +3063,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(69.185102093 37.444394536)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(69.18510205 37.444394493)"><g><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2468,6 +3072,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2475,6 +3081,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(72.759374942 36.168820406)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(72.759374899 36.168820363)"><g><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2482,6 +3090,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2489,6 +3099,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(72.759374942 36.168820406)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(72.759374899 36.168820363)"><g><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2496,6 +3108,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2503,20 +3117,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
-  &quot;half-edge&quot;: 9
-}"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(72.771281643 36.164663373)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(72.771281601 36.16466333)"><g><a href="#linnet-edge-7?{
-  &quot;edge&quot;: 7,
-  &quot;source&quot;: 1,
-  &quot;sink&quot;: 2,
-  &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;,
-  &quot;half-edge&quot;: 9
-}" xlink:href="#linnet-edge-7?{
-  &quot;edge&quot;: 7,
-  &quot;source&quot;: 1,
-  &quot;sink&quot;: 2,
-  &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 9
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(72.771281643 36.164663373)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(72.771281601 36.16466333)"><g><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2524,6 +3126,26 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
+  &quot;half-edge&quot;: 9
+}" xlink:href="#linnet-edge-7?{
+  &quot;edge&quot;: 7,
+  &quot;source&quot;: 1,
+  &quot;sink&quot;: 2,
+  &quot;orientation&quot;: &quot;default&quot;,
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
+  &quot;half-edge&quot;: 9
+}"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(72.771281643 36.164663373)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(72.771281601 36.16466333)"><g><a href="#linnet-edge-7?{
+  &quot;edge&quot;: 7,
+  &quot;source&quot;: 1,
+  &quot;sink&quot;: 2,
+  &quot;orientation&quot;: &quot;default&quot;,
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2531,6 +3153,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(72.876184997 36.128064384)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(72.876184955 36.128064341)"><g><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2538,6 +3162,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2545,6 +3171,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(72.876184997 36.128064384)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(72.876184955 36.128064341)"><g><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2552,6 +3180,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2559,6 +3189,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(76.444671533 34.911104501)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(76.444671491 34.911104459)"><g><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2566,6 +3198,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2573,6 +3207,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(80.028688891 33.743142735)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(80.028688848 33.743142693)"><g><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2580,6 +3216,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2587,6 +3225,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(83.627729879 32.624315255)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(83.627729837 32.624315212)"><g><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2594,6 +3234,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2601,6 +3243,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(87.24128731 31.554758229)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(87.241287268 31.554758187)"><g><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2608,6 +3252,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2615,6 +3261,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(90.868853994 30.534607829)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(90.868853951 30.534607786)"><g><a href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2622,6 +3270,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }" xlink:href="#linnet-edge-7?{
   &quot;edge&quot;: 7,
@@ -2629,6 +3279,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(90.868853994 30.534607829)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(90.868853951 30.534607786)"><g><a href="#linnet-halfedge-10?{
   &quot;edge&quot;: 7,
@@ -2636,6 +3288,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2646,6 +3300,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2656,6 +3312,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2666,6 +3324,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2676,6 +3336,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2686,6 +3348,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2696,6 +3360,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2706,6 +3372,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2716,6 +3384,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2726,6 +3396,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2736,6 +3408,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2746,6 +3420,8 @@
   &quot;sink&quot;: 2,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 9,
+  &quot;sink-hedge&quot;: 10,
   &quot;half-edge&quot;: 10,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -2756,6 +3432,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2766,6 +3444,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2776,6 +3456,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2786,6 +3468,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2796,6 +3480,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2806,6 +3492,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2816,6 +3504,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2826,6 +3516,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2836,6 +3528,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2846,6 +3540,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2856,6 +3552,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2866,6 +3564,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11,
   &quot;node&quot;: 4,
   &quot;flow&quot;: &quot;source&quot;,
@@ -2876,6 +3576,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2883,6 +3585,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.781866862 105.188668115)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.781866819 105.188668072)"><g><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2890,6 +3594,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2897,6 +3603,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.727867792 101.601191647)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.727867749 101.601191604)"><g><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2904,6 +3612,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2911,6 +3621,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.689295361 98.013476834)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.689295318 98.013476792)"><g><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2918,6 +3630,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2925,6 +3639,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.666150717 94.425573424)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.666150675 94.425573382)"><g><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2932,6 +3648,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2939,6 +3657,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.65843501 90.837531162)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.658434968 90.83753112)"><g><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2946,6 +3666,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2953,6 +3675,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.65843501 90.837531162)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.658434968 90.83753112)"><g><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2960,6 +3684,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2967,20 +3693,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
-  &quot;half-edge&quot;: 11
-}"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.65843501 90.837406903)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.658434968 90.83740686)"><g><a href="#linnet-edge-8?{
-  &quot;edge&quot;: 8,
-  &quot;source&quot;: 4,
-  &quot;sink&quot;: 1,
-  &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;,
-  &quot;half-edge&quot;: 11
-}" xlink:href="#linnet-edge-8?{
-  &quot;edge&quot;: 8,
-  &quot;source&quot;: 4,
-  &quot;sink&quot;: 1,
-  &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 11
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.65843501 90.837406903)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.658434968 90.83740686)"><g><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2988,6 +3702,26 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
+  &quot;half-edge&quot;: 11
+}" xlink:href="#linnet-edge-8?{
+  &quot;edge&quot;: 8,
+  &quot;source&quot;: 4,
+  &quot;sink&quot;: 1,
+  &quot;orientation&quot;: &quot;default&quot;,
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
+  &quot;half-edge&quot;: 11
+}"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.65843501 90.837406903)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.658434968 90.83740686)"><g><a href="#linnet-edge-8?{
+  &quot;edge&quot;: 8,
+  &quot;source&quot;: 4,
+  &quot;sink&quot;: 1,
+  &quot;orientation&quot;: &quot;default&quot;,
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -2995,6 +3729,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.65843501 90.837282643)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.658434968 90.837282601)"><g><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -3002,6 +3738,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -3009,6 +3747,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.65843501 90.837282643)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.658434968 90.837282601)"><g><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -3016,6 +3756,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -3023,6 +3765,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.666150231 87.249203981)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.666150189 87.249203939)"><g><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -3030,6 +3774,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -3037,6 +3783,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.689294702 83.661264172)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.68929466 83.66126413)"><g><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -3044,6 +3792,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -3051,6 +3801,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.727867274 80.073512964)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.727867231 80.073512922)"><g><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -3058,6 +3810,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -3065,6 +3819,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.781866797 76.486000106)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.781866755 76.486000063)"><g><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -3072,6 +3828,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -3079,6 +3837,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.851292123 72.898775344)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.85129208 72.898775301)"><g><a href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -3086,6 +3846,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }" xlink:href="#linnet-edge-8?{
   &quot;edge&quot;: 8,
@@ -3093,6 +3855,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(34.851292123 72.898775344)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(34.85129208 72.898775301)"><g><a href="#linnet-halfedge-12?{
   &quot;edge&quot;: 8,
@@ -3100,6 +3864,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3110,6 +3876,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3120,6 +3888,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3130,6 +3900,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3140,6 +3912,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3150,6 +3924,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3160,6 +3936,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3170,6 +3948,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3180,6 +3960,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3190,6 +3972,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3200,6 +3984,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3210,6 +3996,8 @@
   &quot;sink&quot;: 1,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 11,
+  &quot;sink-hedge&quot;: 12,
   &quot;half-edge&quot;: 12,
   &quot;node&quot;: 1,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3220,6 +4008,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -3230,6 +4020,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -3240,6 +4032,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -3250,6 +4044,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -3260,6 +4056,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -3270,6 +4068,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -3280,6 +4080,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -3290,6 +4092,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -3300,6 +4104,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -3310,6 +4116,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13,
   &quot;node&quot;: 2,
   &quot;flow&quot;: &quot;source&quot;,
@@ -3320,6 +4128,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3327,6 +4137,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(116.997800644 46.500034335)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(116.997800602 46.500034292)"><g><a href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3334,6 +4146,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3341,6 +4155,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(117.812504934 49.647508316)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(117.812504891 49.647508274)"><g><a href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3348,6 +4164,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3355,6 +4173,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(118.639678448 52.791765264)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(118.639678406 52.791765221)"><g><a href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3362,6 +4182,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3369,6 +4191,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(119.47931194 55.932768059)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(119.479311897 55.932768016)"><g><a href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3376,6 +4200,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3383,6 +4209,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(119.47931194 55.932768059)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(119.479311897 55.932768016)"><g><a href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3390,6 +4218,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3397,20 +4227,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
-  &quot;half-edge&quot;: 13
-}"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(120.151843801 58.413366356)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(120.151843758 58.413366314)"><g><a href="#linnet-edge-9?{
-  &quot;edge&quot;: 9,
-  &quot;source&quot;: 2,
-  &quot;sink&quot;: 3,
-  &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;,
-  &quot;half-edge&quot;: 13
-}" xlink:href="#linnet-edge-9?{
-  &quot;edge&quot;: 9,
-  &quot;source&quot;: 2,
-  &quot;sink&quot;: 3,
-  &quot;orientation&quot;: &quot;default&quot;,
-  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 13
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(120.151843801 58.413366356)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(120.151843758 58.413366314)"><g><a href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3418,6 +4236,26 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
+  &quot;half-edge&quot;: 13
+}" xlink:href="#linnet-edge-9?{
+  &quot;edge&quot;: 9,
+  &quot;source&quot;: 2,
+  &quot;sink&quot;: 3,
+  &quot;orientation&quot;: &quot;default&quot;,
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
+  &quot;half-edge&quot;: 13
+}"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(120.151843801 58.413366356)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(120.151843758 58.413366314)"><g><a href="#linnet-edge-9?{
+  &quot;edge&quot;: 9,
+  &quot;source&quot;: 2,
+  &quot;sink&quot;: 3,
+  &quot;orientation&quot;: &quot;default&quot;,
+  &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3425,6 +4263,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(120.154692236 58.423807635)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(120.154692193 58.423807593)"><g><a href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3432,6 +4272,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3439,6 +4281,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(120.154692236 58.423807635)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(120.154692193 58.423807593)"><g><a href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3446,6 +4290,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3453,6 +4299,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(121.188107782 62.17674982)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(121.18810774 62.176749778)"><g><a href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3460,6 +4308,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3467,6 +4317,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(122.239290546 65.924685892)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(122.239290504 65.924685849)"><g><a href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3474,6 +4326,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3481,6 +4335,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(123.308222047 69.667552855)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(123.308222004 69.667552813)"><g><a href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3488,6 +4344,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3495,6 +4353,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(124.394883805 73.405287717)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(124.394883763 73.405287675)"><g><a href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3502,6 +4362,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14
 }" xlink:href="#linnet-edge-9?{
   &quot;edge&quot;: 9,
@@ -3509,6 +4371,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14
 }"><rect width="8" height="8" fill="transparent" stroke="none"/></a></g></g><path fill="none" transform="translate(124.394883805 73.405287717)" d="M 0 0h 8v 8h -8v -8Z "/><g transform="translate(124.394883763 73.405287675)"><g><a href="#linnet-halfedge-14?{
   &quot;edge&quot;: 9,
@@ -3516,6 +4380,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3526,6 +4392,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3536,6 +4404,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3546,6 +4416,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3556,6 +4428,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3566,6 +4440,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3576,6 +4452,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3586,6 +4464,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3596,6 +4476,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;sink&quot;,
@@ -3606,6 +4488,8 @@
   &quot;sink&quot;: 3,
   &quot;orientation&quot;: &quot;default&quot;,
   &quot;particle&quot;: &quot;t&quot;,
+  &quot;source-hedge&quot;: 13,
+  &quot;sink-hedge&quot;: 14,
   &quot;half-edge&quot;: 14,
   &quot;node&quot;: 3,
   &quot;flow&quot;: &quot;sink&quot;,

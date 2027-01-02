@@ -267,7 +267,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Prepare a browser-measured view of the amplitude's diagrams and weighted terms.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> from symbolica.community.graph import RenderSettings, DrawOptions\n>>> drawing = amplitude.render(config=RenderSettings(drawing=DrawOptions(node_radius=5)), max_diagrams=2)\n>>> snapshot = drawing.measured(browser=\"chromium\")\n>>> html = snapshot.to_html()\n\nParameters\n----------\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation.\nconfig : RenderSettings, optional\n    Layout, labels, and stroke settings shared by all diagrams.\nmax_diagrams : int or None, optional\n    Maximum displayed contributions (default 6); None includes all, 0 none.\nterm_settings : DisplaySettings, optional\n    Tensor notation settings for each weighted contribution."
+                  "body": "Prepare a browser-measured view of the amplitude's diagrams and weighted terms.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> from symbolica.community.graph import RenderSettings, DrawOptions\n>>> drawing = amplitude.render(config=RenderSettings(drawing=DrawOptions(node_radius=5)), max_diagrams=2)\n>>> snapshot = drawing.measured(browser=\"chromium\")\n>>> html = snapshot.to_html()\n\nParameters\n----------\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation.\nconfig : RenderSettings, optional\n    Layout, labels, and stroke settings shared by all diagrams.\nmax_diagrams : int or None, optional\n    Maximum displayed contributions (default 6); None includes all, 0 none.\nterm_settings : DisplaySettings, optional\n    Tensor notation settings for each weighted contribution, and the default\n    tensor settings of half-edge indices in the diagrams."
                 },
                 "signature": "def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, max_diagrams: Optional[int] = 6, term_settings: Optional[DisplaySettings] = None) -> DiagramView:",
                 "default": null,
@@ -310,7 +310,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Tensor notation settings for each weighted contribution."
+                      "body": "Tensor notation settings for each weighted contribution, and the default tensor settings of half-edge indices in the diagrams."
                     },
                     "signature": "Optional[DisplaySettings]",
                     "default": "None",
@@ -420,7 +420,7 @@
             "source": {
               "identifier": "hepkit-amplitude::AmplitudeError",
               "file": "docs/api/python/hepkit-amplitude.pyi",
-              "line": 279,
+              "line": 280,
               "column": 1
             }
           },
@@ -528,7 +528,7 @@
             "source": {
               "identifier": "hepkit-amplitude::AmplitudeLeg",
               "file": "docs/api/python/hepkit-amplitude.pyi",
-              "line": 295,
+              "line": 296,
               "column": 1
             }
           },
@@ -615,7 +615,7 @@
             "source": {
               "identifier": "hepkit-amplitude::AmplitudeOptions",
               "file": "docs/api/python/hepkit-amplitude.pyi",
-              "line": 391,
+              "line": 392,
               "column": 1
             }
           },
@@ -937,7 +937,7 @@
             "source": {
               "identifier": "hepkit-amplitude::SquaredAmplitude",
               "file": "docs/api/python/hepkit-amplitude.pyi",
-              "line": 457,
+              "line": 458,
               "column": 1
             }
           }

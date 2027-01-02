@@ -5237,6 +5237,61 @@
                 "members": []
               },
               {
+                "name": "show_half_edge_index",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Show diagram half-edge IDs ``h_k`` beside every half-edge.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(show_half_edge_index=True).show_half_edge_index\nTrue"
+                },
+                "signature": "def show_half_edge_index(self) -> Optional[bool]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "show_tensor_indices",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Show canonical Lorentz, spinor and color indices beside every half-edge.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(show_tensor_indices=True).show_tensor_indices\nTrue"
+                },
+                "signature": "def show_tensor_indices(self) -> Optional[bool]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "tensor_settings",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Tensor display that prints half-edge tensor indices, exactly as it\nprints the same indices in a tensor; None follows the render request.\n\nExamples\n--------\n>>> from symbolica.community.tensor import DisplaySettings\n>>> style = hep.diagram.DiagramStyle(tensor_settings=DisplaySettings(index_style=\"graph\"))\n>>> style.tensor_settings.index_style\n'graph'"
+                },
+                "signature": "def tensor_settings(self) -> Optional[DisplaySettings]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "index_style",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Index style of half-edge tensor indices, ``\"alphabet\"``, ``\"graph\"`` or\n``\"raw\"``; overrides ``tensor_settings``.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(index_style=\"raw\").index_style\n'raw'"
+                },
+                "signature": "def index_style(self) -> Optional[str]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "show_dimensions",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Show the representation and dimension of half-edge tensor indices;\noverrides ``tensor_settings``.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(show_dimensions=True).show_dimensions\nTrue"
+                },
+                "signature": "def show_dimensions(self) -> Optional[bool]:",
+                "default": null,
+                "members": []
+              },
+              {
                 "name": "momentum_arrows",
                 "kind": "getter",
                 "docs": {
@@ -5318,7 +5373,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Show both vertex and edge indices unless individually overridden.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(debug=True).debug\nTrue"
+                  "body": "Show vertex, edge and half-edge indices unless individually overridden.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(debug=True).debug\nTrue"
                 },
                 "signature": "def debug(self) -> Optional[bool]:",
                 "default": null,
@@ -5329,9 +5384,9 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Select physics presentation without changing graph layout or drawing settings.\n\nExamples\n--------\n>>> style = hep.diagram.DiagramStyle(show_particle=False, show_momentum=True)\n\nParameters\n----------\nshow_particle : bool or None, optional\n    Show particle labels; None preserves the renderer default.\nshow_momentum : bool or None, optional\n    Show momentum labels; None follows the render request.\nshow_edge_index : bool or None, optional\n    Show the physical edge indices.\nshow_node_index : bool or None, optional\n    Show the physical vertex indices.\nmomentum_arrows : bool or None, optional\n    Draw momentum arrows beside particle lines.\nsplit_initial_state : bool or None, optional\n    Separate the incoming states of a cross-section drawing.\nshow_seam_cuts : bool or None, optional\n    Draw vertical cobalt-blue initial-state seam rays on opened cross-sections.\nannulus : bool or None, optional\n    Render periodic cross-section diagrams on the canonical conformal annulus.\nexternal_length : float or None, optional\n    Uniform external half-edge length scale (`impred-external-length`).\ncut : int or None, optional\n    Index of a physical cut in ``diagram.cuts`` to draw with L/R vertices and cut ray.\ncut_edges : list[int] or None, optional\n    Explicit physical edge IDs to cut with Option A bare split and a declarative cut ray.\ndebug : bool or None, optional\n    Show both vertex and edge indices unless individually overridden."
+                  "body": "Select physics presentation without changing graph layout or drawing settings.\n\nExamples\n--------\n>>> style = hep.diagram.DiagramStyle(show_particle=False, show_momentum=True)\n\nParameters\n----------\nshow_particle : bool or None, optional\n    Show particle labels; None preserves the renderer default.\nshow_momentum : bool or None, optional\n    Show momentum labels; None follows the render request.\nshow_edge_index : bool or None, optional\n    Show the physical edge indices.\nshow_node_index : bool or None, optional\n    Show the physical vertex indices.\nshow_half_edge_index : bool or None, optional\n    Show diagram half-edge IDs ``h_k`` beside every half-edge.\nshow_tensor_indices : bool or None, optional\n    Show canonical Lorentz, spinor and color indices beside every half-edge;\n    with ``show_half_edge_index`` they read ``h_k : mu, a``.\ntensor_settings : DisplaySettings or None, optional\n    Tensor display that prints half-edge tensor indices; None follows the\n    render request.\nindex_style : str or None, optional\n    Index style of half-edge tensor indices, ``\"alphabet\"``, ``\"graph\"`` or\n    ``\"raw\"``; overrides ``tensor_settings``.\nshow_dimensions : bool or None, optional\n    Show the representation and dimension of half-edge tensor indices;\n    overrides ``tensor_settings``.\nmomentum_arrows : bool or None, optional\n    Draw momentum arrows beside particle lines.\nsplit_initial_state : bool or None, optional\n    Separate the incoming states of a cross-section drawing.\nshow_seam_cuts : bool or None, optional\n    Draw vertical cobalt-blue initial-state seam rays on opened cross-sections.\nannulus : bool or None, optional\n    Render periodic cross-section diagrams on the canonical conformal annulus.\nexternal_length : float or None, optional\n    Uniform external half-edge length scale (`impred-external-length`).\ncut : int or None, optional\n    Index of a physical cut in ``diagram.cuts`` to draw with L/R vertices and cut ray.\ncut_edges : list[int] or None, optional\n    Explicit physical edge IDs to cut with Option A bare split and a declarative cut ray.\ndebug : bool or None, optional\n    Show vertex, edge and half-edge indices unless individually overridden.\n\nRaises\n------\nValueError\n    If ``index_style`` is not a supported index style or\n    ``external_length`` is not a finite positive number."
                 },
-                "signature": "def __new__(cls, *, show_particle: Optional[bool] = None, show_momentum: Optional[bool] = None, show_edge_index: Optional[bool] = None, show_node_index: Optional[bool] = None, momentum_arrows: Optional[bool] = None, split_initial_state: Optional[bool] = None, show_seam_cuts: Optional[bool] = None, annulus: Optional[bool] = None, external_length: Optional[float] = None, cut: Optional[int] = None, cut_edges: Optional[Sequence[int]] = None, debug: Optional[bool] = None) -> DiagramStyle:",
+                "signature": "def __new__(cls, *, show_particle: Optional[bool] = None, show_momentum: Optional[bool] = None, show_edge_index: Optional[bool] = None, show_node_index: Optional[bool] = None, show_half_edge_index: Optional[bool] = None, show_tensor_indices: Optional[bool] = None, tensor_settings: Optional[DisplaySettings] = None, index_style: Optional[str] = None, show_dimensions: Optional[bool] = None, momentum_arrows: Optional[bool] = None, split_initial_state: Optional[bool] = None, show_seam_cuts: Optional[bool] = None, annulus: Optional[bool] = None, external_length: Optional[float] = None, cut: Optional[int] = None, cut_edges: Optional[Sequence[int]] = None, debug: Optional[bool] = None) -> DiagramStyle:",
                 "default": null,
                 "members": [
                   {
@@ -5373,6 +5428,61 @@
                     "docs": {
                       "format": "python-docstring",
                       "body": "Show the physical vertex indices."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "show_half_edge_index",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Show diagram half-edge IDs ``h_k`` beside every half-edge."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "show_tensor_indices",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Show canonical Lorentz, spinor and color indices beside every half-edge;"
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "tensor_settings",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Tensor display that prints half-edge tensor indices; None follows the render request."
+                    },
+                    "signature": "Optional[DisplaySettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "index_style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Index style of half-edge tensor indices, ``\"alphabet\"``, ``\"graph\"`` or ``\"raw\"``; overrides ``tensor_settings``."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "show_dimensions",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Show the representation and dimension of half-edge tensor indices; overrides ``tensor_settings``."
                     },
                     "signature": "Optional[bool]",
                     "default": "None",
@@ -5460,7 +5570,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Show both vertex and edge indices unless individually overridden."
+                      "body": "Show vertex, edge and half-edge indices unless individually overridden."
                     },
                     "signature": "Optional[bool]",
                     "default": "None",
@@ -5473,9 +5583,9 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Return a copy of this style with the provided fields replaced.\n\nExamples\n--------\n>>> style = hep.diagram.DiagramStyle(show_momentum=False).replace(show_momentum=True)\n>>> style.show_momentum\nTrue\n\nParameters\n----------\nshow_particle : bool or None, optional\n    Override whether particle symbols are drawn on edges.\nshow_momentum : bool or None, optional\n    Override whether routed momentum labels are drawn on edges.\nshow_edge_index : bool or None, optional\n    Override whether internal/external edge indices are shown.\nshow_node_index : bool or None, optional\n    Override whether vertex indices are shown.\nmomentum_arrows : bool or None, optional\n    Override whether momentum arrows accompany momentum labels.\nsplit_initial_state : bool or None, optional\n    Override whether sewn initial-state edges are split at left/right seams.\nshow_seam_cuts : bool or None, optional\n    Override whether blue initial-state seam cut lines are drawn.\nannulus : bool or None, optional\n    Override whether split cross sections are conformally wrapped onto an annulus.\nexternal_length : float or None, optional\n    Override the positive external leg length in layout units.\ncut : int or None, optional\n    Highlight the physical cut with this index (clears ``cut_edges``).\ncut_edges : list[int] or None, optional\n    Highlight an explicit list of edge indices as a cut (clears ``cut``).\ndebug : bool or None, optional\n    Override debug overlay display (vertex and edge indices)."
+                  "body": "Return a copy of this style with the provided fields replaced.\n\nAn omitted argument keeps its field, an explicit ``None`` clears it to\nthe renderer default, and any other value sets it.\n\nExamples\n--------\n>>> style = hep.diagram.DiagramStyle(show_momentum=False).replace(show_momentum=True)\n>>> style.show_momentum\nTrue\n>>> raw = hep.diagram.DiagramStyle(index_style=\"raw\", show_dimensions=True)\n>>> cleared = raw.replace(index_style=None)\n>>> cleared.index_style is None, cleared.show_dimensions\n(True, True)\n\nParameters\n----------\nshow_particle : bool or None, optional\n    Override whether particle symbols are drawn on edges.\nshow_momentum : bool or None, optional\n    Override whether routed momentum labels are drawn on edges.\nshow_edge_index : bool or None, optional\n    Override whether internal/external edge indices are shown.\nshow_node_index : bool or None, optional\n    Override whether vertex indices are shown.\nshow_half_edge_index : bool or None, optional\n    Override whether half-edge IDs are shown.\nshow_tensor_indices : bool or None, optional\n    Override whether half-edge tensor indices are shown.\ntensor_settings : DisplaySettings or None, optional\n    Override the tensor display that prints half-edge tensor indices.\nindex_style : str or None, optional\n    Override the index style of half-edge tensor indices.\nshow_dimensions : bool or None, optional\n    Override whether half-edge tensor indices show their dimensions.\nmomentum_arrows : bool or None, optional\n    Override whether momentum arrows accompany momentum labels.\nsplit_initial_state : bool or None, optional\n    Override whether sewn initial-state edges are split at left/right seams.\nshow_seam_cuts : bool or None, optional\n    Override whether blue initial-state seam cut lines are drawn.\nannulus : bool or None, optional\n    Override whether split cross sections are conformally wrapped onto an annulus.\nexternal_length : float or None, optional\n    Override the positive external leg length in layout units.\ncut : int or None, optional\n    Highlight the physical cut with this index (clears ``cut_edges``).\ncut_edges : list[int] or None, optional\n    Highlight an explicit list of edge indices as a cut (clears ``cut``).\ndebug : bool or None, optional\n    Override debug overlay display (vertex, edge and half-edge indices).\n\nRaises\n------\nValueError\n    If ``index_style`` is not a supported index style or\n    ``external_length`` is not a finite positive number."
                 },
-                "signature": "def replace(self, *, show_particle: Optional[bool] = None, show_momentum: Optional[bool] = None, show_edge_index: Optional[bool] = None, show_node_index: Optional[bool] = None, momentum_arrows: Optional[bool] = None, split_initial_state: Optional[bool] = None, show_seam_cuts: Optional[bool] = None, annulus: Optional[bool] = None, external_length: Optional[float] = None, cut: Optional[int] = None, cut_edges: Optional[Sequence[int]] = None, debug: Optional[bool] = None) -> DiagramStyle:",
+                "signature": "def replace(self, *, show_particle: Optional[bool] = ..., show_momentum: Optional[bool] = ..., show_edge_index: Optional[bool] = ..., show_node_index: Optional[bool] = ..., show_half_edge_index: Optional[bool] = ..., show_tensor_indices: Optional[bool] = ..., tensor_settings: Optional[DisplaySettings] = ..., index_style: Optional[str] = ..., show_dimensions: Optional[bool] = ..., momentum_arrows: Optional[bool] = ..., split_initial_state: Optional[bool] = ..., show_seam_cuts: Optional[bool] = ..., annulus: Optional[bool] = ..., external_length: Optional[float] = ..., cut: Optional[int] = ..., cut_edges: Optional[Sequence[int]] = ..., debug: Optional[bool] = ...) -> DiagramStyle:",
                 "default": null,
                 "members": [
                   {
@@ -5486,7 +5596,7 @@
                       "body": "Override whether particle symbols are drawn on edges."
                     },
                     "signature": "Optional[bool]",
-                    "default": "None",
+                    "default": "...",
                     "members": []
                   },
                   {
@@ -5497,7 +5607,7 @@
                       "body": "Override whether routed momentum labels are drawn on edges."
                     },
                     "signature": "Optional[bool]",
-                    "default": "None",
+                    "default": "...",
                     "members": []
                   },
                   {
@@ -5508,7 +5618,7 @@
                       "body": "Override whether internal/external edge indices are shown."
                     },
                     "signature": "Optional[bool]",
-                    "default": "None",
+                    "default": "...",
                     "members": []
                   },
                   {
@@ -5519,7 +5629,62 @@
                       "body": "Override whether vertex indices are shown."
                     },
                     "signature": "Optional[bool]",
-                    "default": "None",
+                    "default": "...",
+                    "members": []
+                  },
+                  {
+                    "name": "show_half_edge_index",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override whether half-edge IDs are shown."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "...",
+                    "members": []
+                  },
+                  {
+                    "name": "show_tensor_indices",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override whether half-edge tensor indices are shown."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "...",
+                    "members": []
+                  },
+                  {
+                    "name": "tensor_settings",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override the tensor display that prints half-edge tensor indices."
+                    },
+                    "signature": "Optional[DisplaySettings]",
+                    "default": "...",
+                    "members": []
+                  },
+                  {
+                    "name": "index_style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override the index style of half-edge tensor indices."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "...",
+                    "members": []
+                  },
+                  {
+                    "name": "show_dimensions",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override whether half-edge tensor indices show their dimensions."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "...",
                     "members": []
                   },
                   {
@@ -5530,7 +5695,7 @@
                       "body": "Override whether momentum arrows accompany momentum labels."
                     },
                     "signature": "Optional[bool]",
-                    "default": "None",
+                    "default": "...",
                     "members": []
                   },
                   {
@@ -5541,7 +5706,7 @@
                       "body": "Override whether sewn initial-state edges are split at left/right seams."
                     },
                     "signature": "Optional[bool]",
-                    "default": "None",
+                    "default": "...",
                     "members": []
                   },
                   {
@@ -5552,7 +5717,7 @@
                       "body": "Override whether blue initial-state seam cut lines are drawn."
                     },
                     "signature": "Optional[bool]",
-                    "default": "None",
+                    "default": "...",
                     "members": []
                   },
                   {
@@ -5563,7 +5728,7 @@
                       "body": "Override whether split cross sections are conformally wrapped onto an annulus."
                     },
                     "signature": "Optional[bool]",
-                    "default": "None",
+                    "default": "...",
                     "members": []
                   },
                   {
@@ -5574,7 +5739,7 @@
                       "body": "Override the positive external leg length in layout units."
                     },
                     "signature": "Optional[float]",
-                    "default": "None",
+                    "default": "...",
                     "members": []
                   },
                   {
@@ -5585,7 +5750,7 @@
                       "body": "Highlight the physical cut with this index (clears ``cut_edges``)."
                     },
                     "signature": "Optional[int]",
-                    "default": "None",
+                    "default": "...",
                     "members": []
                   },
                   {
@@ -5596,7 +5761,7 @@
                       "body": "Highlight an explicit list of edge indices as a cut (clears ``cut``)."
                     },
                     "signature": "Optional[Sequence[int]]",
-                    "default": "None",
+                    "default": "...",
                     "members": []
                   },
                   {
@@ -5604,10 +5769,10 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Override debug overlay display (vertex and edge indices)."
+                      "body": "Override debug overlay display (vertex, edge and half-edge indices)."
                     },
                     "signature": "Optional[bool]",
-                    "default": "None",
+                    "default": "...",
                     "members": []
                   }
                 ]
@@ -5639,7 +5804,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Summarize the explicitly selected physics options.\n\nExamples\n--------\n>>> repr(hep.diagram.DiagramStyle())\n'DiagramStyle()'"
+                  "body": "Summarize the explicitly selected physics options.\n\nExamples\n--------\n>>> repr(hep.diagram.DiagramStyle())\n'DiagramStyle()'\n>>> repr(hep.diagram.DiagramStyle(index_style=\"graph\", show_dimensions=True))\n\"DiagramStyle(show_dimensions=True, index_style='graph')\""
                 },
                 "signature": "def __repr__(self) -> str:",
                 "default": null,
@@ -5724,7 +5889,7 @@
             "source": {
               "identifier": "hepkit-diagram::DiagramThresholdCandidate",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 4190,
+              "line": 4290,
               "column": 1
             }
           },
@@ -5866,7 +6031,7 @@
             "source": {
               "identifier": "hepkit-diagram::DiagramVertex",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 4257,
+              "line": 4357,
               "column": 1
             }
           },
@@ -8055,7 +8220,7 @@
             "source": {
               "identifier": "hepkit-diagram::FeynmanDiagram",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 4380,
+              "line": 4480,
               "column": 1
             }
           },
@@ -8108,7 +8273,7 @@
             "source": {
               "identifier": "hepkit-diagram::FeynmanDiagramIterator",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 5805,
+              "line": 5905,
               "column": 1
             }
           },
@@ -8487,7 +8652,7 @@
             "source": {
               "identifier": "hepkit-diagram::FeynmanDiagramSet",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 5840,
+              "line": 5940,
               "column": 1
             }
           },
@@ -8517,7 +8682,7 @@
             "source": {
               "identifier": "hepkit-diagram::GenerationError",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6127,
+              "line": 6227,
               "column": 1
             }
           },
@@ -8592,7 +8757,7 @@
             "source": {
               "identifier": "hepkit-diagram::GenerationProgress",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6145,
+              "line": 6245,
               "column": 1
             }
           },
@@ -8700,7 +8865,7 @@
             "source": {
               "identifier": "hepkit-diagram::GenerationReport",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6207,
+              "line": 6307,
               "column": 1
             }
           },
@@ -8808,7 +8973,7 @@
             "source": {
               "identifier": "hepkit-diagram::GroupMember",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6297,
+              "line": 6397,
               "column": 1
             }
           },
@@ -8950,7 +9115,7 @@
             "source": {
               "identifier": "hepkit-diagram::Grouping",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6400,
+              "line": 6500,
               "column": 1
             }
           },
@@ -9229,7 +9394,7 @@
             "source": {
               "identifier": "hepkit-diagram::ImpredStream",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6517,
+              "line": 6617,
               "column": 1
             }
           },
@@ -9337,7 +9502,7 @@
             "source": {
               "identifier": "hepkit-diagram::LoopCounts",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6655,
+              "line": 6755,
               "column": 1
             }
           },
@@ -9666,7 +9831,7 @@
             "source": {
               "identifier": "hepkit-diagram::LoopMomentumBasis",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6746,
+              "line": 6846,
               "column": 1
             }
           },
@@ -9776,7 +9941,7 @@
             "source": {
               "identifier": "hepkit-diagram::Loops",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6978,
+              "line": 7078,
               "column": 1
             }
           },
@@ -9907,7 +10072,7 @@
             "source": {
               "identifier": "hepkit-diagram::MomentumSignature",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 7046,
+              "line": 7146,
               "column": 1
             }
           },
@@ -9983,7 +10148,7 @@
             "source": {
               "identifier": "hepkit-diagram::Naming",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 7155,
+              "line": 7255,
               "column": 1
             }
           },
@@ -10136,7 +10301,7 @@
             "source": {
               "identifier": "hepkit-diagram::NumeratorOptions",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 7199,
+              "line": 7299,
               "column": 1
             }
           },
@@ -10495,7 +10660,7 @@
             "source": {
               "identifier": "hepkit-diagram::Orders",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 7329,
+              "line": 7429,
               "column": 1
             }
           },
@@ -10695,7 +10860,7 @@
             "source": {
               "identifier": "hepkit-diagram::ParticleSelector",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 7530,
+              "line": 7630,
               "column": 1
             }
           },
@@ -10915,7 +11080,7 @@
             "source": {
               "identifier": "hepkit-diagram::PreparedDiagram",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 7692,
+              "line": 7792,
               "column": 1
             }
           },
@@ -10990,7 +11155,7 @@
             "source": {
               "identifier": "hepkit-diagram::PreparedEdge",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 7866,
+              "line": 7966,
               "column": 1
             }
           },
@@ -11054,7 +11219,7 @@
             "source": {
               "identifier": "hepkit-diagram::PreparedLeg",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 7929,
+              "line": 8029,
               "column": 1
             }
           },
@@ -13709,7 +13874,7 @@
             "source": {
               "identifier": "hepkit-diagram::Process",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 7978,
+              "line": 8078,
               "column": 1
             }
           },
@@ -13944,7 +14109,7 @@
             "source": {
               "identifier": "hepkit-diagram::Range",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 9584,
+              "line": 9684,
               "column": 1
             }
           },
@@ -14157,7 +14322,7 @@
             "source": {
               "identifier": "hepkit-diagram::Restrict",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 9730,
+              "line": 9830,
               "column": 1
             }
           },
@@ -14447,7 +14612,7 @@
             "source": {
               "identifier": "hepkit-diagram::RoutedSet",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 9891,
+              "line": 9991,
               "column": 1
             }
           },
@@ -14589,7 +14754,7 @@
             "source": {
               "identifier": "hepkit-diagram::Run",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 10084,
+              "line": 10184,
               "column": 1
             }
           },
@@ -14676,7 +14841,7 @@
             "source": {
               "identifier": "hepkit-diagram::Selection",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 10200,
+              "line": 10300,
               "column": 1
             }
           },
@@ -14885,7 +15050,7 @@
             "source": {
               "identifier": "hepkit-diagram::SignedRoutedDiagram",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 10251,
+              "line": 10351,
               "column": 1
             }
           },
@@ -14972,7 +15137,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Draw the untyped wireframe of this skeleton without constructing numerators.\n\nExamples\n--------\nUsing the Skeleton class example:\n\n>>> svg = skeleton.render().to_svg()\n>>> assert svg.startswith(\"<svg\")\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Shared layout and drawing overrides.\nstyle : DiagramStyle or None, optional\n    Edge and node index labels; a skeleton has neither particle lines nor momenta."
+                  "body": "Draw the untyped wireframe of this skeleton without constructing numerators.\n\nExamples\n--------\nUsing the Skeleton class example:\n\n>>> svg = skeleton.render().to_svg()\n>>> assert svg.startswith(\"<svg\")\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Shared layout and drawing overrides.\nstyle : DiagramStyle or None, optional\n    Edge, node, and half-edge index labels; tensor indices appear only on\n    the particle legs, and a skeleton has no momenta."
                 },
                 "signature": "def render(self, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:",
                 "default": null,
@@ -14993,7 +15158,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Edge and node index labels; a skeleton has neither particle lines nor momenta."
+                      "body": "Edge, node, and half-edge index labels; tensor indices appear only on the particle legs, and a skeleton has no momenta."
                     },
                     "signature": "Optional[DiagramStyle]",
                     "default": "None",
@@ -15061,7 +15226,7 @@
             "source": {
               "identifier": "hepkit-diagram::Skeleton",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 10408,
+              "line": 10508,
               "column": 1
             }
           },
@@ -15114,7 +15279,7 @@
             "source": {
               "identifier": "hepkit-diagram::SkeletonIterator",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 10538,
+              "line": 10639,
               "column": 1
             }
           },
@@ -15190,7 +15355,7 @@
             "source": {
               "identifier": "hepkit-diagram::Skeletons",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 10575,
+              "line": 10676,
               "column": 1
             }
           },
@@ -15401,7 +15566,7 @@
             "source": {
               "identifier": "hepkit-diagram::Subgraph",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 10626,
+              "line": 10727,
               "column": 1
             }
           },
@@ -15610,7 +15775,7 @@
             "source": {
               "identifier": "hepkit-diagram::Symmetrize",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 10802,
+              "line": 10903,
               "column": 1
             }
           },
@@ -16250,7 +16415,7 @@
             "source": {
               "identifier": "hepkit-diagram::TopologyRules",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 10946,
+              "line": 11047,
               "column": 1
             }
           },
@@ -16418,7 +16583,7 @@
             "source": {
               "identifier": "hepkit-diagram::TraversalTree",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 11529,
+              "line": 11630,
               "column": 1
             }
           },
@@ -16538,7 +16703,7 @@
             "source": {
               "identifier": "hepkit-diagram::Veto",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 11632,
+              "line": 11733,
               "column": 1
             }
           },
@@ -16665,7 +16830,7 @@
             "source": {
               "identifier": "hepkit-diagram::Stage",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 11703,
+              "line": 11804,
               "column": 1
             }
           }
