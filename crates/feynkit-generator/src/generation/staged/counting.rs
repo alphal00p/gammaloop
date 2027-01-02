@@ -8,17 +8,16 @@
 //! every rule joins anticommuting lines pairwise and in flow (one incoming and one outgoing
 //! anticommuting stub, or none: [`feynkit_model::VertexRule::has_graph_sign`]), and every
 //! anticommuting leg is a directed particle or antiparticle, those lines neither branch nor end
-//! inside the graph, so preparation raises no fermion-flow error and the sign is a property of
-//! the compact assignment: the parity of its closed anticommuting loops, and unless symmetrized
-//! external fermions drop it, the parity of its external line ordering. Other requests count
-//! through physical preparation.
+//! inside the graph, so preparation raises no fermion-flow error and [`FieldLines`] reads the sign
+//! from the compact assignment as it does from a prepared graph. Other requests count through
+//! physical preparation.
 
 use super::{
     BTreeMap, BigInt, BigRational, CompactDiagram, Counts, ExternalLabel, GenerationError,
     GenerationReport, GenerationType, LoopCounts, Model, OrderClasses, ParticleId, PreparedSearch,
     Request, Run, Stage,
 };
-use crate::generation;
+use crate::generation::fermion_sign::{ExternalOrder, FieldLines};
 use linnet::half_edge::involution::Flow;
 
 /// The diagrams and their summed signed multiplicity in one order class, loop order and
@@ -29,22 +28,12 @@ struct Bucket {
     weight: i128,
 }
 
-/// An anticommuting leg of an assignment.
-#[derive(Clone, Copy)]
-struct Leg {
-    index: usize,
-    /// Whether the leg's all-incoming particle is the antiparticle of its field.
-    antiparticle: bool,
-    field: ParticleId,
-}
-
 /// Counts of the assignments of one search; see the module documentation.
 pub(super) struct Counter<'a> {
     search: &'a PreparedSearch,
+    model: &'a Model,
     /// Per particle index: whether the particle anticommutes.
     anticommuting: Vec<bool>,
-    /// Per particle index: the PDG codes of the particle and of its antiparticle.
-    pdg_codes: Vec<[i64; 2]>,
     /// Whether some rule has anticommuting stubs; otherwise every sign is positive.
     signed: bool,
     /// Whether the external line ordering enters the sign.
@@ -53,18 +42,15 @@ pub(super) struct Counter<'a> {
     /// Per local rule, its nonzero coupling orders, when squared orders classify diagrams.
     rule_orders: Option<Vec<BTreeMap<String, usize>>>,
     buckets: BTreeMap<(BTreeMap<String, usize>, usize, u128), Bucket>,
-    // Reused per-assignment buffers.
-    parents: Vec<usize>,
-    touched: Vec<bool>,
-    open: Vec<Option<Leg>>,
-    lines: Vec<((i64, i64), usize, [usize; 2])>,
+    // Reused for every assignment.
+    lines: FieldLines,
 }
 
 impl<'a> Counter<'a> {
     /// The counter of `search`, or `None` when its request counts through preparation.
     pub(super) fn new(
         search: &'a PreparedSearch,
-        model: &Model,
+        model: &'a Model,
     ) -> Result<Option<Self>, GenerationError> {
         let request = &search.request;
         if request.kind != GenerationType::Amplitude
@@ -93,9 +79,7 @@ impl<'a> Counter<'a> {
                 signed |= anticommuting[stub.field.index()];
             }
         }
-        let resolved = &search.resolved;
-        let external_ordering = !(resolved.symmetrize_external_fermions
-            && (resolved.symmetrize_initial || resolved.symmetrize_final));
+        let external_ordering = search.resolved.orders_external_fermions();
         for (label, stub) in search.externals.legs() {
             let particle = model.particle_by_id(stub.field)?;
             if anticommuting[stub.field.index()] != anticommuting[particle.antiparticle.index()] {
@@ -114,16 +98,6 @@ impl<'a> Counter<'a> {
                 return Ok(None);
             }
         }
-        let pdg_codes = model
-            .particles()
-            .iter()
-            .map(|particle| {
-                Ok([
-                    particle.pdg_code,
-                    model.particle_by_id(particle.antiparticle)?.pdg_code,
-                ])
-            })
-            .collect::<Result<Vec<_>, GenerationError>>()?;
         let classify = OrderClasses::classifies(request);
         if !classify && !Self::coupling_order_sums_fit_usize(search) {
             return Ok(None);
@@ -138,17 +112,14 @@ impl<'a> Counter<'a> {
         });
         Ok(Some(Self {
             search,
+            model,
             anticommuting,
-            pdg_codes,
             signed,
             external_ordering,
             multiplicity: search.externals.interchangeable_leg_permutations()?.into(),
             rule_orders,
             buckets: BTreeMap::new(),
-            parents: Vec::new(),
-            touched: Vec::new(),
-            open: Vec::new(),
-            lines: Vec::new(),
+            lines: FieldLines::default(),
         }))
     }
 
@@ -225,7 +196,7 @@ impl<'a> Counter<'a> {
         compact: &CompactDiagram<ParticleId, ExternalLabel>,
     ) -> Result<(), GenerationError> {
         let aut = compact.symmetry_factor()?;
-        let negative = self.signed && self.negative(compact);
+        let negative = self.signed && self.negative(compact)?;
         let orders = match &self.rule_orders {
             Some(rule_orders) => {
                 let mut orders = BTreeMap::<String, usize>::new();
@@ -256,91 +227,36 @@ impl<'a> Counter<'a> {
         Ok(())
     }
 
-    /// The Grassmann sign of the prepared input of `compact`: the parity of its closed
-    /// anticommuting loops, ghosts included, and of its external line ordering when included.
-    fn negative(&mut self, compact: &CompactDiagram<ParticleId, ExternalLabel>) -> bool {
-        let vertices = compact.rules().len();
-        self.parents.clear();
-        self.parents.extend(0..vertices);
-        self.touched.clear();
-        self.touched.resize(vertices, false);
-        self.open.clear();
-        self.open.resize(vertices, None);
-        self.lines.clear();
+    /// Whether the sign of the prepared input of `compact` is negative.
+    fn negative(
+        &mut self,
+        compact: &CompactDiagram<ParticleId, ExternalLabel>,
+    ) -> Result<bool, GenerationError> {
+        self.lines.reset(compact.rules().len());
         for edge in compact.edges() {
             let stub = edge.stub.expect("a complete diagram assigns every edge");
             if self.anticommuting[stub.field.index()] {
                 let [left, right] = edge.vertices;
-                self.touched[left] = true;
-                self.touched[right] = true;
-                let (left, right) = (self.root(left), self.root(right));
-                self.parents[left] = right;
+                self.lines.join(left, right);
             }
         }
-        // Every anticommuting component is a closed loop or a line between two legs.
-        let mut legs = 0;
-        for (vertex, label, stub) in compact.legs() {
-            if !self.anticommuting[stub.field.index()] {
-                continue;
-            }
-            self.touched[vertex] = true;
-            legs += 1;
-            if !self.external_ordering {
-                continue;
-            }
-            let ExternalLabel::Exact { index, .. } = *label else {
-                unreachable!("ordered anticommuting legs are labelled exactly")
-            };
-            let leg = Leg {
-                index,
-                antiparticle: stub.flow == Some(Flow::Source),
-                field: *stub.field,
-            };
-            let root = self.root(vertex);
-            if let Some(other) = self.open[root].take() {
-                let [anti, particle] = if leg.antiparticle {
-                    [leg, other]
-                } else {
-                    [other, leg]
-                };
-                let key = (
-                    self.pdg_codes[anti.field.index()][1],
-                    self.pdg_codes[particle.field.index()][0],
-                );
-                self.lines.push((
-                    key,
-                    anti.index.min(particle.index),
-                    [anti.index, particle.index],
-                ));
-            } else {
-                self.open[root] = Some(leg);
-            }
-        }
-        let components = (0..vertices)
-            .filter(|&vertex| self.touched[vertex] && self.root(vertex) == vertex)
-            .count();
-        let closed_loops = components - legs / 2;
-        let mut negative = closed_loops % 2 == 1;
         if self.external_ordering {
-            // Preparation concatenates the lines by species key, each species in the order of
-            // its lines' first legs.
-            self.lines.sort_unstable();
-            let ordering = self
-                .lines
-                .iter()
-                .flat_map(|(_, _, legs)| *legs)
-                .collect::<Vec<_>>();
-            negative ^= generation::permutation_is_odd(&ordering);
+            for (vertex, label, stub) in compact.legs() {
+                if !self.anticommuting[stub.field.index()] {
+                    continue;
+                }
+                let ExternalLabel::Exact { index, .. } = *label else {
+                    unreachable!("ordered anticommuting legs are labelled exactly")
+                };
+                let mut particle = self.model.particle_by_id(*stub.field)?;
+                if stub.flow == Some(Flow::Source) {
+                    particle = self.model.particle_by_id(particle.antiparticle)?;
+                }
+                self.lines.external(vertex, index, particle);
+            }
         }
-        negative
-    }
-
-    fn root(&mut self, mut vertex: usize) -> usize {
-        while self.parents[vertex] != vertex {
-            self.parents[vertex] = self.parents[self.parents[vertex]];
-            vertex = self.parents[vertex];
-        }
-        vertex
+        let signs = self.lines.signs(ExternalOrder::Process)?;
+        Ok(signs.internal_negative ^ signs.external_negative)
     }
 }
 

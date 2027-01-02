@@ -860,56 +860,8 @@ impl Pruner {
     }
 }
 
-/// The number of closed components of the edges `ends` between `nodes` nodes, or the first node
-/// with a degree above two. External legs are degree-one nodes, so components through them are
-/// open lines; a self-loop gives its node degree two.
-pub(crate) fn closed_loops(nodes: usize, ends: &[(usize, usize)]) -> Result<usize, (usize, usize)> {
-    let mut adjacency = vec![vec![]; nodes];
-    let mut degrees = vec![0; nodes];
-    for &(left, right) in ends {
-        degrees[left] += 1;
-        degrees[right] += 1;
-        adjacency[left].push(right);
-        if left != right {
-            adjacency[right].push(left);
-        }
-    }
-    if let Some((node, degree)) = degrees
-        .iter()
-        .copied()
-        .enumerate()
-        .find(|(_, degree)| *degree > 2)
-    {
-        return Err((node, degree));
-    }
-    let mut visited = vec![false; nodes];
-    let mut closed_loops = 0;
-    for start in 0..nodes {
-        if degrees[start] == 0 || visited[start] {
-            continue;
-        }
-        let mut stack = vec![start];
-        let mut closed = true;
-        while let Some(node) = stack.pop() {
-            if visited[node] {
-                continue;
-            }
-            visited[node] = true;
-            closed &= degrees[node] == 2;
-            stack.extend(
-                adjacency[node]
-                    .iter()
-                    .copied()
-                    .filter(|next| !visited[*next]),
-            );
-        }
-        closed_loops += usize::from(closed);
-    }
-    Ok(closed_loops)
-}
-
 /// The permutations of `0..n`, as the image of each element.
-fn permutations(n: usize) -> impl Iterator<Item = Vec<usize>> {
+pub(super) fn permutations(n: usize) -> impl Iterator<Item = Vec<usize>> {
     let mut all = vec![vec![]];
     for length in 0..n {
         all = all
@@ -1051,15 +1003,5 @@ mod tests {
             }
             assert!(count > 0, "{name}");
         }
-    }
-
-    #[test]
-    fn closed_loops_count_components_without_leg_nodes() {
-        // a self-loop, a two-edge cycle, and an open line ending on leg nodes 4 and 5
-        let ends = [(0, 0), (1, 2), (2, 1), (3, 4), (3, 5)];
-        assert_eq!(closed_loops(6, &ends), Ok(2));
-        // two legs at one vertex open its line even without other edges
-        assert_eq!(closed_loops(3, &[(0, 1), (0, 2)]), Ok(0));
-        assert_eq!(closed_loops(4, &[(0, 1), (0, 2), (0, 3)]), Err((0, 3)));
     }
 }

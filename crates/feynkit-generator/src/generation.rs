@@ -15,6 +15,7 @@ mod cache;
 #[allow(dead_code)]
 mod cases;
 mod enumeration;
+mod fermion_sign;
 mod graph;
 mod interaction_stars;
 #[cfg(test)]
@@ -81,9 +82,8 @@ use crate::{
 pub use enumeration::{
     ExternalLabel, GenerationDiagramView, GenerationDressingView, GenerationSkeletonView,
 };
-use enumeration::{
-    ParticleStub, ProcessExternals, Pruner, VertexSignatures, closed_loops, incoming_stub,
-};
+use enumeration::{ParticleStub, ProcessExternals, Pruner, VertexSignatures, incoming_stub};
+use fermion_sign::{ExternalOrder, FieldLines};
 pub use graph::{Endpoint as PreparedEndpoint, ExternalNode, GeneratedEdge as PreparedEdge};
 use graph::{Endpoint, GeneratedEdge, GeneratedGraph, PlainNodes, PlainVertex};
 use interaction_stars::{InteractionStar, InteractionStars};
@@ -236,8 +236,6 @@ pub enum GenerationError {
         legs: [usize; 2],
         particles: [i64; 2],
     },
-    #[error("sewn external fermion leg {leg} has degree {degree}, expected two")]
-    InvalidExternalFermionLoopDegree { leg: usize, degree: usize },
     #[error("failed to reconstruct the normalized fermion-flow graph: {0}")]
     GraphConstruction(String),
     #[error("failed to parse the {owner} numerator '{expression}': {message}")]
@@ -2619,14 +2617,15 @@ impl Generator {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         self.check_graph_sign(&topology.graph)?;
-        let grassmann_loop_count = self.closed_fermion_loop_count(&topology.graph, true)?;
         // Canonicalization fixes the stable vertex/edge-ID frame used by
         // cuts and routing.  The physical representative must still have
         // each fermion chain oriented consistently before its numerator
         // is instantiated.  Reversing an edge keeps its stable ID, so the
         // only cut metadata that needs transport is the source/target
         // endpoint attached to each half-edge.
-        let normalized = resolved.normalize_fermion_flows(&topology.graph, &self.model)?;
+        let mut lines = FermionLines::new(&topology.graph, &self.model)?;
+        let normalized = ResolvedProcess::normalize_fermion_flows(&lines, &self.model)?;
+        let signs = resolved.fermion_signs(&mut lines)?;
         let representative = ColoredTopology {
             graph: normalized.graph,
             symmetry,
@@ -2653,10 +2652,7 @@ impl Generator {
         let input = DiagramInput {
             comparison,
             representative,
-            signs: FermionSigns {
-                internal_loop_negative: grassmann_loop_count % 2 == 1,
-                ..normalized.signs
-            },
+            signs,
             reversed_edges,
             multiplicity,
         };
@@ -2806,29 +2802,6 @@ impl Generator {
             }
         }
         Ok(())
-    }
-
-    // Count closed, non-branching fermion components, optionally including ghosts
-    // for the Grassmann sign. The fermion-loop filter excludes ghosts. Branching
-    // components are rejected explicitly.
-    fn closed_fermion_loop_count(
-        &self,
-        graph: &GeneratedGraph,
-        include_ghosts: bool,
-    ) -> Result<usize, GenerationError> {
-        let nodes = graph.plain_nodes();
-        let mut ends = Vec::new();
-        for (id, edge) in graph.edges().enumerate() {
-            let particle = self.model.particle_by_id(edge.particle)?;
-            if particle.is_fermion() && !particle.is_ghost()
-                || include_ghosts && particle.is_ghost()
-            {
-                ends.push(nodes.ends(id, &edge));
-            }
-        }
-        closed_loops(nodes.len(), &ends).map_err(|(vertex, degree)| {
-            GenerationError::UnsupportedFermionBranching { vertex, degree }
-        })
     }
 
     fn to_diagram(
@@ -4138,7 +4111,6 @@ impl FermionSigns {
 struct NormalizedFermionFlow {
     graph: GeneratedGraph,
     reversed_edges: BTreeSet<EdgeId>,
-    signs: FermionSigns,
 }
 
 struct FermionNormalizationState<'a> {
@@ -4155,6 +4127,8 @@ struct FermionLines<'a> {
     ends: Vec<(usize, usize)>,
     /// For every node, the anticommuting edges at it with their other end.
     adjacency: Vec<Vec<(usize, usize)>>,
+    /// The same lines, for the sign of the graph.
+    field_lines: FieldLines,
 }
 
 impl<'a> FermionLines<'a> {
@@ -4167,12 +4141,15 @@ impl<'a> FermionLines<'a> {
             .collect();
         let mut adjacency = vec![Vec::new(); nodes.len()];
         let mut degrees = vec![0; nodes.len()];
+        let mut field_lines = FieldLines::default();
+        field_lines.reset(nodes.len());
         for (edge_id, edge) in graph.edges().enumerate() {
             let particle = model.particle_by_id(edge.particle)?;
-            if !(particle.is_fermion() || particle.is_ghost()) {
+            if !particle.is_anticommutating() {
                 continue;
             }
             let (left, right) = ends[edge_id];
+            field_lines.join(left, right);
             adjacency[left].push((edge_id, right));
             if left == right {
                 degrees[left] += 2;
@@ -4190,24 +4167,32 @@ impl<'a> FermionLines<'a> {
         {
             return Err(GenerationError::UnsupportedFermionBranching { vertex, degree });
         }
+        for node in 0..nodes.len() {
+            if let Some(external) = nodes.external(node) {
+                let particle = all_incoming_particle(&external, model)?;
+                if particle.is_anticommutating() {
+                    field_lines.external(node, external.index, particle);
+                }
+            }
+        }
         Ok(Self {
             graph,
             nodes,
             ends,
             adjacency,
+            field_lines,
         })
     }
 
-    /// Orient the line through `starting_edge` and return the external legs it connects.
+    /// Orient the line through `starting_edge`.
     fn normalize(
         &self,
         starting_edge: usize,
         state: &mut FermionNormalizationState<'_>,
         model: &Model,
         canonicalize_virtual_start: bool,
-    ) -> Result<BTreeSet<usize>, GenerationError> {
-        let (graph, nodes, ends, adjacency) =
-            (self.graph, &self.nodes, &self.ends, &self.adjacency);
+    ) -> Result<(), GenerationError> {
+        let (graph, ends, adjacency) = (self.graph, &self.ends, &self.adjacency);
         let starting = graph.edge(starting_edge);
         let starting_particle = model.particle_by_id(starting.particle)?;
         let reverse_start = canonicalize_virtual_start && starting_particle.is_antiparticle();
@@ -4224,14 +4209,6 @@ impl<'a> FermionLines<'a> {
         } else {
             starting.particle
         });
-        let mut external_legs = BTreeSet::new();
-        let mut record_external = |node: usize| {
-            if let Some(external) = nodes.external(node) {
-                external_legs.insert(external.index);
-            }
-        };
-        record_external(left);
-        record_external(right);
 
         // Read both ways from the first edge, flipping each subsequent edge when
         // needed so that the complete chain has one consistent orientation.
@@ -4263,11 +4240,10 @@ impl<'a> FermionLines<'a> {
                         edge.particle
                     },
                 );
-                record_external(next);
                 current = next;
             }
         }
-        Ok(external_legs)
+        Ok(())
     }
 }
 
@@ -4280,21 +4256,6 @@ fn all_incoming_particle<'model>(
         ExternalState::Incoming => Ok(particle),
         ExternalState::Outgoing => Ok(model.antiparticle(particle)?),
     }
-}
-
-fn permutation_is_odd(values: &[usize]) -> bool {
-    values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            values[index + 1..]
-                .iter()
-                .filter(|next| value > *next)
-                .count()
-        })
-        .sum::<usize>()
-        % 2
-        == 1
 }
 
 /// Intern exactly the reduced numerator colors in their old string order. External
@@ -5175,18 +5136,12 @@ impl ResolvedProcess {
     // oriented consistently with it. Purely virtual loops start from their
     // first edge in canonical edge order.
     fn normalize_fermion_flows(
-        &self,
-        graph: &GeneratedGraph,
+        lines: &FermionLines,
         model: &Model,
     ) -> Result<NormalizedFermionFlow, GenerationError> {
-        let lines = FermionLines::new(graph, model)?;
-        let (nodes, ends) = (&lines.nodes, &lines.ends);
+        let (graph, nodes, ends) = (lines.graph, &lines.nodes, &lines.ends);
         let external_nodes: BTreeMap<_, _> = (0..nodes.len())
-            .filter_map(|node| {
-                nodes
-                    .external(node)
-                    .map(|external| (external.index, (node, external)))
-            })
+            .filter_map(|node| Some((nodes.external(node)?.index, node)))
             .collect();
         let mut visited_edges = vec![false; graph.n_edges()];
         let mut normalized_vertices = vec![None; graph.n_edges()];
@@ -5196,72 +5151,18 @@ impl ResolvedProcess {
             vertices: &mut normalized_vertices,
             particles: &mut normalized_particles,
         };
-        // Pairing of the external fermion flows. The keys are sorted pairs of
-        // all-incoming PDGs, and values are connected external leg IDs in the
-        // order of that key.
-        let mut pairings: BTreeMap<(i64, i64), Vec<(usize, usize)>> = BTreeMap::new();
-        let mut line_pairings = Vec::new();
-
         // First fix flows connected to external legs, then all internal flows.
-        for (node_id, external) in external_nodes.values() {
-            let Some((edge_id, _)) = lines.adjacency[*node_id]
+        for &node in external_nodes.values() {
+            if let Some(&(edge_id, _)) = lines.adjacency[node]
                 .iter()
                 .find(|(edge_id, _)| !normalization.visited_edges[*edge_id])
-            else {
-                continue;
-            };
-            let legs = lines.normalize(*edge_id, &mut normalization, model, false)?;
-            let legs = legs.into_iter().collect::<Vec<_>>();
-            // Both spinor and ghost chains anticommute. Ghosts therefore
-            // enter external permutation signs even though their scalar
-            // propagators do not contribute antifermion spin sums.
-            if !model
-                .particle_by_id(external.particle)?
-                .is_anticommutating()
             {
-                continue;
+                lines.normalize(edge_id, &mut normalization, model, false)?;
             }
-            let [first_leg, second_leg] = legs.as_slice() else {
-                return Err(GenerationError::InvalidExternalFermionLegCount { legs });
-            };
-            let first = external_nodes
-                .get(first_leg)
-                .ok_or(GenerationError::MissingExternalParticle { index: *first_leg })?;
-            let second = external_nodes
-                .get(second_leg)
-                .ok_or(GenerationError::MissingExternalParticle { index: *second_leg })?;
-            let first_particle = all_incoming_particle(&first.1, model)?;
-            let second_particle = all_incoming_particle(&second.1, model)?;
-            let (anti_leg, anti, particle_leg, particle) = match (
-                first_particle.is_anticommutating(),
-                first_particle.is_antiparticle(),
-                second_particle.is_anticommutating(),
-                second_particle.is_antiparticle(),
-            ) {
-                (true, true, true, false) => {
-                    (*first_leg, first_particle, *second_leg, second_particle)
-                }
-                (true, false, true, true) => {
-                    (*second_leg, second_particle, *first_leg, first_particle)
-                }
-                _ => {
-                    return Err(GenerationError::InvalidExternalFermionPair {
-                        legs: [*first_leg, *second_leg],
-                        particles: [first_particle.pdg_code, second_particle.pdg_code],
-                    });
-                }
-            };
-            pairings
-                .entry((anti.pdg_code, particle.pdg_code))
-                .or_default()
-                .push((anti_leg, particle_leg));
-            line_pairings.push((*first_leg, *second_leg));
         }
         for edge_id in 0..graph.n_edges() {
             let particle = model.particle_by_id(graph.edge(edge_id).particle)?;
-            if (particle.is_fermion() || particle.is_ghost())
-                && !normalization.visited_edges[edge_id]
-            {
+            if particle.is_anticommutating() && !normalization.visited_edges[edge_id] {
                 lines.normalize(edge_id, &mut normalization, model, true)?;
             }
         }
@@ -5273,7 +5174,7 @@ impl ResolvedProcess {
             let canonicalize_virtual_antiparticle = normalized_vertices[edge_id].is_none()
                 && !edge.is_external()
                 && particle.is_antiparticle()
-                && !(particle.is_fermion() || particle.is_ghost());
+                && !particle.is_anticommutating();
             let (left, right) = normalized_vertices[edge_id].unwrap_or({
                 if canonicalize_virtual_antiparticle {
                     (ends[edge_id].1, ends[edge_id].0)
@@ -5297,98 +5198,39 @@ impl ResolvedProcess {
         let positions = (0..graph.n_vertices()).collect::<Vec<_>>();
         let normalized_graph = graph.reframed(&positions, edges, |external| external);
 
-        let concatenated_lines = pairings
-            .values()
-            .flat_map(|lines| lines.iter().flat_map(|(anti, particle)| [*anti, *particle]))
-            .collect::<Vec<_>>();
-        let external_ordering_negative = match self.generation_type {
-            GenerationType::Amplitude
-                if self.symmetrize_external_fermions
-                    && (self.symmetrize_initial || self.symmetrize_final) =>
-            {
-                false
-            }
-            GenerationType::Amplitude => permutation_is_odd(&concatenated_lines),
-            GenerationType::CrossSection => {
-                // Sewing permutes n external fermion chains into c cycles, with
-                // parity (-1)^(n-c) = (-1)^(n+c). This is not the separate
-                // virtual-loop sign: closing a single chain is an even
-                // permutation. Internal cycles, cut antifermion propagators,
-                // and sewn antifermion spin sums carry their own signs.
-                // The crossed-decay regression compares the full covariant
-                // sector to positive physical Dirac spin sums for both charges.
-                (line_pairings.len() + self.external_fermion_loop_count(&line_pairings)?) % 2 == 1
-            }
-        };
-        let antifermion_spin_sum_negative = self.generation_type == GenerationType::CrossSection
-            && self
-                .incoming
-                .iter()
-                .filter(|particle| particle.is_fermion() && particle.is_antiparticle())
-                .count()
-                % 2
-                == 1;
-
         Ok(NormalizedFermionFlow {
             graph: normalized_graph,
             reversed_edges,
-            signs: FermionSigns {
-                internal_loop_negative: false,
-                include_external_ordering: self.generation_type == GenerationType::CrossSection
-                    || !(self.symmetrize_external_fermions
-                        && (self.symmetrize_initial || self.symmetrize_final)),
-                external_ordering_negative,
-                include_antifermion_spin_sum: self.generation_type == GenerationType::CrossSection,
-                antifermion_spin_sum_negative,
-            },
         })
     }
 
-    fn external_fermion_loop_count(
-        &self,
-        line_pairings: &[(usize, usize)],
-    ) -> Result<usize, GenerationError> {
-        let mut adjacency: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        let mut connect = |left: usize, right: usize| {
-            adjacency.entry(left).or_default().push(right);
-            adjacency.entry(right).or_default().push(left);
-        };
-        for &(left, right) in line_pairings {
-            connect(left, right);
-        }
-        for (index, particle) in self.incoming.iter().enumerate() {
-            if particle.is_anticommutating() {
-                connect(index, self.incoming.len() + index);
-            }
-        }
-        for (&leg, neighbors) in &adjacency {
-            if neighbors.len() != 2 {
-                return Err(GenerationError::InvalidExternalFermionLoopDegree {
-                    leg,
-                    degree: neighbors.len(),
-                });
-            }
-        }
+    /// Whether the exchange of external fermions enters the sign of a graph.
+    fn orders_external_fermions(&self) -> bool {
+        self.generation_type == GenerationType::CrossSection
+            || !(self.symmetrize_external_fermions
+                && (self.symmetrize_initial || self.symmetrize_final))
+    }
 
-        let mut visited = BTreeSet::new();
-        let mut loops = 0;
-        for &start in adjacency.keys() {
-            if !visited.insert(start) {
-                continue;
-            }
-            loops += 1;
-            let mut stack = vec![start];
-            while let Some(leg) = stack.pop() {
-                if let Some(neighbors) = adjacency.get(&leg) {
-                    for &neighbor in neighbors {
-                        if visited.insert(neighbor) {
-                            stack.push(neighbor);
-                        }
-                    }
-                }
-            }
-        }
-        Ok(loops)
+    /// The signs of a graph. Its antifermion propagators and spin sums carry their own: ghosts
+    /// exchange like fermions, but contribute no spin sum.
+    fn fermion_signs(&self, lines: &mut FermionLines) -> Result<FermionSigns, GenerationError> {
+        let cross_section = self.generation_type == GenerationType::CrossSection;
+        let line_signs = lines.field_lines.signs(if cross_section {
+            ExternalOrder::Beams(self.incoming.len())
+        } else {
+            ExternalOrder::Process
+        })?;
+        let antifermions = (self.incoming.iter())
+            .filter(|particle| particle.is_fermion() && particle.is_antiparticle())
+            .count();
+        let include_external_ordering = self.orders_external_fermions();
+        Ok(FermionSigns {
+            internal_loop_negative: line_signs.internal_negative,
+            include_external_ordering,
+            external_ordering_negative: include_external_ordering && line_signs.external_negative,
+            include_antifermion_spin_sum: cross_section,
+            antifermion_spin_sum_negative: cross_section && antifermions % 2 == 1,
+        })
     }
 
     /// A necessary bound for the already expanded cross-section targets.
@@ -8818,9 +8660,9 @@ mod tests {
             .unwrap();
         graph.add_edge(right, antiparticle, true, fermion).unwrap();
 
-        let normalized = process
-            .normalize_fermion_flows(&graph.build(), &model)
-            .unwrap();
+        let built = graph.build();
+        let mut lines = FermionLines::new(&built, &model).unwrap();
+        let normalized = ResolvedProcess::normalize_fermion_flows(&lines, &model).unwrap();
         assert_eq!(graph.ends(&normalized.graph, 0), (particle_vertex, left));
         assert_eq!(graph.ends(&normalized.graph, 1), (left, right));
         assert_eq!(graph.ends(&normalized.graph, 2), (right, antiparticle));
@@ -8833,10 +8675,11 @@ mod tests {
             vec![particle(&model, 1); 3],
         );
         assert_eq!(normalized.reversed_edges, BTreeSet::from([EdgeId(1)]));
-        assert!(normalized.signs.external_ordering_negative);
-        assert!(normalized.signs.include_external_ordering);
-        assert!(!normalized.signs.include_antifermion_spin_sum);
-        assert!(!normalized.signs.antifermion_spin_sum_negative);
+        let signs = process.fermion_signs(&mut lines).unwrap();
+        assert!(signs.external_ordering_negative);
+        assert!(signs.include_external_ordering);
+        assert!(!signs.include_antifermion_spin_sum);
+        assert!(!signs.antifermion_spin_sum_negative);
 
         let symmetrized = ResolvedProcess::new(
             &model,
@@ -8853,10 +8696,10 @@ mod tests {
                 }),
         )
         .unwrap()
-        .normalize_fermion_flows(&graph.build(), &model)
+        .fermion_signs(&mut lines)
         .unwrap();
-        assert!(!symmetrized.signs.include_external_ordering);
-        assert!(!symmetrized.signs.external_ordering_negative);
+        assert!(!symmetrized.include_external_ordering);
+        assert!(!symmetrized.external_ordering_negative);
     }
 
     #[test]
@@ -8906,16 +8749,17 @@ mod tests {
         graph.add_edge(right, left, true, flow).unwrap();
         graph.add_edge(right, antighost, true, flow).unwrap();
 
-        let normalized = process
-            .normalize_fermion_flows(&graph.build(), &model)
-            .unwrap();
+        let built = graph.build();
+        let mut lines = FermionLines::new(&built, &model).unwrap();
+        let normalized = ResolvedProcess::normalize_fermion_flows(&lines, &model).unwrap();
         assert_eq!(graph.ends(&normalized.graph, 0), (ghost, left));
         assert_eq!(graph.ends(&normalized.graph, 1), (left, right));
         assert_eq!(graph.ends(&normalized.graph, 2), (right, antighost));
         // The all-incoming order [ghost, antighost] is one transposition
         // from the canonical [antighost, ghost] order, just as for spinors.
-        assert!(normalized.signs.external_ordering_negative);
-        assert!(!normalized.signs.antifermion_spin_sum_negative);
+        let signs = process.fermion_signs(&mut lines).unwrap();
+        assert!(signs.external_ordering_negative);
+        assert!(!signs.antifermion_spin_sum_negative);
     }
 
     /// The `scalars_2p_3p` fixture with the quartic vertex `name` of `particles`.
@@ -10655,6 +10499,15 @@ mod tests {
         }
     }
 
+    /// The signs of `graph` in an amplitude with its external legs.
+    fn amplitude_signs(model: &Model, graph: &GeneratedGraph) -> FermionSigns {
+        let process = Process::new(Vec::<i64>::new(), Vec::<i64>::new());
+        let request = process.clone().amplitude(Loops::total(0..=0));
+        ResolvedProcess::new(model, &process, GenerationType::Amplitude, &request)
+            .and_then(|process| process.fermion_signs(&mut FermionLines::new(graph, model)?))
+            .unwrap()
+    }
+
     #[test]
     fn closed_fermion_loops_always_contribute_their_sign() {
         let generator = Generator::new(fermion_model());
@@ -10677,10 +10530,8 @@ mod tests {
             .add_edge(interaction, external, false, particle(&generator.model, 22))
             .unwrap();
 
-        let loop_count = generator
-            .closed_fermion_loop_count(&graph.build(), false)
-            .unwrap();
-        assert_eq!(loop_count, 1);
+        let signs = amplitude_signs(&generator.model, &graph.build());
+        assert!(signs.internal_loop_negative);
         let diagram = generator
             .to_diagram(
                 Some("loop".to_owned()),
@@ -10693,7 +10544,7 @@ mod tests {
                     spectator_cuts: Vec::new(),
                 },
                 FermionSigns {
-                    internal_loop_negative: loop_count % 2 == 1,
+                    internal_loop_negative: signs.internal_loop_negative,
                     ..FermionSigns::default()
                 },
                 1,
@@ -10747,13 +10598,10 @@ mod tests {
                     .add_edge(left, right, true, particle(&model, pdg))
                     .unwrap();
             }
-            signs.push(
-                process
-                    .normalize_fermion_flows(&graph.build(), &model)
-                    .unwrap()
-                    .signs
-                    .external_ordering_negative,
-            );
+            let graph = graph.build();
+            let mut lines = FermionLines::new(&graph, &model).unwrap();
+            let line_signs = process.fermion_signs(&mut lines).unwrap();
+            signs.push(line_signs.external_ordering_negative);
         }
         assert_ne!(
             signs[0], signs[1],
@@ -10811,7 +10659,7 @@ mod tests {
     }
 
     #[test]
-    fn closed_anticommutating_loop_counts() {
+    fn every_closed_anticommuting_line_changes_the_sign() {
         let model = standard_model();
         let mut definition = serde_json::to_value(&model).unwrap();
         for particle in definition["particles"].as_array_mut().unwrap() {
@@ -10830,25 +10678,21 @@ mod tests {
         // physical vector/Goldstone/ghost quartets used for covariant cuts.
         definition["covariant_cut_multiplets"] = json!({});
         let half_integer_ghost_model: Model = serde_json::from_value(definition).unwrap();
-        let generators = [
-            Generator::new(model),
-            Generator::new(half_integer_ghost_model),
-        ];
-        for (name, edges, expected, expected_fermions) in [
-            ("ghost", vec![(0, 1, 9000005), (1, 0, 9000005)], 1, 0),
-            ("antighost", vec![(0, 1, -9000005), (1, 0, -9000005)], 1, 0),
-            ("ghost self-loop", vec![(0, 0, 9000005)], 1, 0),
-            ("Dirac", vec![(0, 1, 5), (1, 0, 5)], 1, 1),
-            ("anti-Dirac", vec![(0, 1, -5), (1, 0, -5)], 1, 1),
-            ("Dirac self-loop", vec![(0, 0, 5)], 1, 1),
-            ("open Dirac chain", vec![(0, 1, 5), (1, 2, 5)], 0, 0),
+        let models = [model, half_integer_ghost_model];
+        for (name, edges, closed_lines) in [
+            ("ghost", vec![(0, 1, 9000005), (1, 0, 9000005)], 1),
+            ("antighost", vec![(0, 1, -9000005), (1, 0, -9000005)], 1),
+            ("ghost self-loop", vec![(0, 0, 9000005)], 1),
+            ("Dirac", vec![(0, 1, 5), (1, 0, 5)], 1),
+            ("anti-Dirac", vec![(0, 1, -5), (1, 0, -5)], 1),
+            ("Dirac self-loop", vec![(0, 0, 5)], 1),
+            ("open Dirac chain", vec![(0, 1, 5), (1, 2, 5)], 0),
             (
                 "open ghost chain",
                 vec![(0, 1, 9000005), (1, 2, 9000005)],
                 0,
-                0,
             ),
-            ("gluon cycle", vec![(0, 1, 21), (1, 0, 21)], 0, 0),
+            ("gluon cycle", vec![(0, 1, 21), (1, 0, 21)], 0),
             (
                 "ghost and Dirac loops joined by a gluon",
                 vec![
@@ -10859,7 +10703,6 @@ mod tests {
                     (3, 2, 5),
                 ],
                 2,
-                1,
             ),
             (
                 "two ghost loops joined by a gluon",
@@ -10871,17 +10714,25 @@ mod tests {
                     (3, 2, 9000005),
                 ],
                 2,
-                0,
             ),
             (
                 "two Dirac loops joined by a gluon",
                 vec![(0, 1, 5), (1, 0, 5), (1, 2, 21), (2, 3, 5), (3, 2, 5)],
                 2,
-                2,
+            ),
+            (
+                "two Dirac loops and a ghost loop",
+                vec![
+                    (0, 0, 5),
+                    (0, 1, 21),
+                    (1, 1, 5),
+                    (1, 2, 21),
+                    (2, 2, 9000005),
+                ],
+                3,
             ),
         ] {
-            for generator in &generators {
-                let model = &generator.model;
+            for model in &models {
                 let mut graph = Graph::new();
                 let last_node = edges.iter().flat_map(|(a, b, _)| [*a, *b]).max().unwrap();
                 for _ in 0..=last_node {
@@ -10890,26 +10741,19 @@ mod tests {
                 for &(a, b, pdg) in &edges {
                     graph.add_edge(a, b, true, edge(model, pdg)).unwrap();
                 }
+                let signs = amplitude_signs(model, &graph.build());
                 assert_eq!(
-                    generator
-                        .closed_fermion_loop_count(&graph.build(), true)
-                        .unwrap(),
-                    expected,
+                    signs.internal_loop_negative,
+                    closed_lines % 2 == 1,
                     "{name}"
                 );
-                assert_eq!(
-                    generator
-                        .closed_fermion_loop_count(&graph.build(), false)
-                        .unwrap(),
-                    expected_fermions,
-                    "fermion filter: {name}"
-                );
+                assert!(!signs.external_ordering_negative, "{name}");
             }
         }
     }
 
     #[test]
-    fn ghost_loop_count_excludes_open_chains_and_counts_each_closed_component() {
+    fn ghost_loop_sign_excludes_open_chains_and_counts_each_closed_component() {
         let generator = Generator::new(standard_model());
         let mut graph = Graph::new();
         let incoming = graph.add_node(ColoredNode::External(ExternalNode {
@@ -10935,12 +10779,8 @@ mod tests {
         graph
             .add_edge(line, gluon, false, edge(&generator.model, 21))
             .unwrap();
-        assert_eq!(
-            generator
-                .closed_fermion_loop_count(&graph.build(), true)
-                .unwrap(),
-            0
-        );
+        let signs = amplitude_signs(&generator.model, &graph.build());
+        assert!(!signs.internal_loop_negative);
 
         for loop_count in 1..=2 {
             let interaction =
@@ -10953,18 +10793,8 @@ mod tests {
                     edge(&generator.model, 9000005),
                 )
                 .unwrap();
-            assert_eq!(
-                generator
-                    .closed_fermion_loop_count(&graph.build(), true)
-                    .unwrap(),
-                loop_count,
-            );
-            assert_eq!(
-                generator
-                    .closed_fermion_loop_count(&graph.build(), false)
-                    .unwrap(),
-                0
-            );
+            let signs = amplitude_signs(&generator.model, &graph.build());
+            assert_eq!(signs.internal_loop_negative, loop_count == 1);
         }
     }
 
@@ -11045,7 +10875,7 @@ mod tests {
         }
 
         assert!(matches!(
-            generator.closed_fermion_loop_count(&graph.build(), false),
+            FermionLines::new(&graph.build(), &generator.model),
             Err(GenerationError::UnsupportedFermionBranching {
                 vertex,
                 degree: 3

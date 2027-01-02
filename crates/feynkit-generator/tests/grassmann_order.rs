@@ -258,6 +258,47 @@ fn with_unsupported_rules(version: u32) -> Arc<Model> {
     read(&definition)
 }
 
+/// [`version_1`] with two ghosts that are their own antiparticles. The PDG code of `k` is positive
+/// and that of `l` negative, so a line of version 1 can join them.
+fn self_conjugate_ghosts() -> Arc<Model> {
+    let mut definition = definition();
+    for (index, name, pdg_code) in [(11, "k", 9000013), (12, "l", -9000014)] {
+        let mut particle = definition["particles"][index].clone();
+        for key in ["name", "antiname"] {
+            particle[key] = json!(name);
+        }
+        particle["pdg_code"] = json!(pdg_code);
+        (definition["particles"].as_array_mut().unwrap()).push(particle);
+    }
+    (definition["lorentz_structures"].as_array_mut().unwrap())
+        .push(json!({"name": "UUS", "spins": [-1, -1, 1], "structure": "1"}));
+    let rules = definition["vertex_rules"].as_array_mut().unwrap();
+    for (name, particles) in [
+        ("K", ["k", "c~", "h"]),
+        ("L", ["l", "c", "h"]),
+        ("KL", ["k", "l", "h"]),
+    ] {
+        rules.push(json!({
+            "name": name, "particles": particles, "color_structures": ["1"],
+            "lorentz_structures": ["UUS"], "couplings": [["GC_H"]]
+        }));
+    }
+    read(&definition)
+}
+
+/// The weight of the only graph of `request`, which is also that of its count.
+fn weight(model: &Arc<Model>, request: &Request) -> Atom {
+    let run = Run::default().threads(1);
+    let [diagram] = &build(model, request, &run)[..] else {
+        panic!("one graph: {request:?}")
+    };
+    let weight = expressions::evaluate_overall_factor(diagram.overall_factor().as_view()).expand();
+    let counts = request.count(Arc::clone(model), &run).unwrap();
+    assert_eq!(counts.diagrams, 1_u32.into());
+    assert_eq!(counts.physical_weight.to_string(), weight.to_string());
+    weight
+}
+
 fn build(model: &Arc<Model>, request: &Request, run: &Run) -> Vec<FeynmanDiagram> {
     let built = request
         .generate(Arc::clone(model), run)
@@ -603,6 +644,29 @@ fn hand_written_graph() {
     for writing in WRITINGS {
         assert_eq!(ruled(same_model(&["EB"], writing)), expected, "{writing:?}");
     }
+}
+
+/// Both ends of a beam of `k` or `l` are of one kind, so its spin sum has no order. The sign is
+/// that of the cycles to which the beams close the lines.
+#[test]
+fn beams_of_two_ghosts_that_are_their_own_antiparticles() {
+    let model = self_conjugate_ghosts();
+    for beams in [["k", "l"], ["l", "k"]] {
+        // The two lines of c go from each beam to the other one: one cycle, one exchange.
+        let request = cross_section(beams, ["c", "c~"], 1, &["K", "L"]);
+        assert_eq!(weight(&model, &request), Atom::num(-1), "{beams:?}");
+    }
+}
+
+/// The line between two external legs gives a factor of its own, which a request with symmetrized
+/// external fermions leaves out.
+#[test]
+fn external_ghosts_that_are_their_own_antiparticles() {
+    let model = self_conjugate_ghosts();
+    let request = amplitude(["k", "l"], ["h"], 0, &["KL"]);
+    assert_eq!(weight(&model, &request), Atom::num(-1));
+    let symmetrized = request.with_symmetrize(Symmetrize::INITIAL | Symmetrize::EXTERNAL_FERMIONS);
+    assert_eq!(weight(&model, &symmetrized), Atom::num(1));
 }
 
 #[test]
