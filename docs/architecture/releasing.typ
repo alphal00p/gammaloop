@@ -257,6 +257,16 @@ points to it, and copies the packages from that commit. It then tags their
 snapshots `vX.Y.Z` in the mirrors without moving the mirror branches; an
 existing tag must hold the same files.
 
+The workflow runs in two jobs. The `stage` job holds no credentials. It checks
+the inputs, stages both packages and uploads their snapshots as one archive,
+whose SHA-256 digest is an output of the job. The `mirror` job runs only for a
+workflow run on `main`, in the `typst-mirror` environment that holds
+`TYPST_MIRROR_TOKEN`. It checks the downloaded archive against that digest
+before it checks out the mirrors, and then pushes or tags the snapshots. It runs
+no code of the packages. Dispatched on another branch, the workflow runs only
+the `stage` job: the `typst-mirror-snapshots` artifact is a preview of the
+mirrored files, and the run neither accesses the token nor changes a mirror.
+
 Typst Universe publishes a package when its pull request to
 #link("https://github.com/typst/packages")[`typst/packages`] merges.
 `Publish Typst packages`
@@ -311,8 +321,10 @@ One-time setup:
   `TYPST_UNIVERSE_TOKEN` secret: a token of the fork's owner that can push to
   the fork and open pull requests on `typst/packages`, such as a classic token
   with the `public_repo` scope.
-+ Give the `TYPST_MIRROR_TOKEN` repository secret read and write access to the
-  contents of `lcnbr/kurvst` and `lcnbr/linnest`.
++ Create the `typst-mirror` environment, restricted to `main`, with the
+  `TYPST_MIRROR_TOKEN` secret: a token with read and write access to the contents
+  of `lcnbr/kurvst` and `lcnbr/linnest`. Delete any repository secret of that
+  name, which workflows on every branch could read.
 
 == Symbolica licensing
 

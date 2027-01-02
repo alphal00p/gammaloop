@@ -484,6 +484,58 @@ class PinnedActionTests(unittest.TestCase):
                 action_references(f"{step}\n")
 
 
+def workflow_jobs(workflow: str) -> tuple[str, dict[str, str]]:
+    """Return the text before the jobs of a workflow, and the text of every job."""
+
+    header, jobs = workflow.split("\njobs:\n")
+    _, *parts = re.split(r"^  ([\w-]+):\n", jobs, flags=re.MULTILINE)
+    return header, dict(zip(parts[::2], parts[1::2], strict=True))
+
+
+class MirrorCredentialTests(unittest.TestCase):
+    """Only a job on main may hold the token that writes to the Typst mirrors."""
+
+    def setUp(self):
+        path = ROOT / ".github/workflows/mirror-typst-packages.yml"
+        self.header, self.jobs = workflow_jobs(path.read_text())
+
+    def test_only_the_mirror_job_reads_secrets(self):
+        self.assertEqual(list(self.jobs), ["stage", "mirror"])
+        for name, text in (("header", self.header), ("stage", self.jobs["stage"])):
+            with self.subTest(part=name):
+                self.assertNotRegex(text, r"(?i)\bsecrets\b|TYPST_MIRROR_TOKEN")
+                self.assertNotRegex(text, r"\benvironment:")
+        self.assertEqual(
+            set(re.findall(r"\bsecrets\b\S*", self.jobs["mirror"])),
+            {"secrets.TYPST_MIRROR_TOKEN"},
+        )
+
+    def test_the_mirror_job_runs_only_on_main_in_its_environment(self):
+        settings = self.jobs["mirror"].split("\n    steps:\n")[0].splitlines()
+        self.assertIn("    needs: stage", settings)
+        self.assertIn("    environment: typst-mirror", settings)
+        self.assertIn(
+            "    if: github.repository == 'alphal00p/gammaloop'"
+            " && github.ref == 'refs/heads/main'",
+            settings,
+        )
+
+    def test_the_snapshots_are_verified_before_the_mirrors_are_checked_out(self):
+        self.assertIn("      snapshots_sha256: ", self.jobs["stage"])
+        mirror = self.jobs["mirror"]
+        positions = [
+            mirror.index(text)
+            for text in (
+                "uses: actions/download-artifact@",
+                "${{ needs.stage.outputs.snapshots_sha256 }}",
+                "tar --extract",
+                "uses: actions/checkout@",
+                "push origin",
+            )
+        ]
+        self.assertEqual(positions, sorted(positions))
+
+
 class TagFilterTests(unittest.TestCase):
     def test_reads_the_documentation_workflow_tag_filters(self):
         filters = docs_filters()
