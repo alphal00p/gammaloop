@@ -804,20 +804,59 @@ small enough for a confirmation run to fit the four-minute budget.
 The `sm-gl1-state-io` case generates GL1 with the builtin `sm-default` model,
 one evaluator and no UV counterterms, then starts two more CLI processes on the
 generated state, both with `--read-only-state -n`. The first runs
-`save state -p` into twenty new folders; the second loads the state and quits
+`save state -p` into fifty new folders; the second loads the state and quits
 without saving. `state_save_seconds` and `state_load_seconds` are the Hyperfine
 wall times of these complete processes. Both include CLI startup, and the save
 metric includes the one load that must precede it. The commands exist on every
 baseline CLI, and each revision reads only states it wrote itself.
 
+Every save calls `fsync` on each file and folder it writes. On the shared disk of
+a hosted runner those waits took between a sixth and three quarters of the save
+process and varied enough to leave unchanged code inconclusive. On Linux the
+runner therefore saves into a temporary folder on the `tmpfs` at `/dev/shm`. The
+process still serializes the state and makes the same `write`, `rename` and
+`fsync` calls, but never waits for a device. `state_save_seconds` thus measures
+serialization and system calls, not disk throughput.
+
+All fifty saved states exist at the same time. Together they take about 24 MiB
+in 750 files, far more than their Symbolica archives alone. Before the paired
+comparison starts, the runner checks that `/dev/shm` is a writable `tmpfs` with
+ample room: for fifty saves, 150 MiB and 2048 inodes available to an unprivileged
+user. It then creates one temporary folder there and passes it to every trial of
+both revisions, so the two sides never save to different storage. If the check
+fails, as on macOS, or the folder cannot be created, both revisions save next to
+the generated state. The scope of `state_save_seconds` names the selected storage,
+which keeps times from `tmpfs` and from disk in separate histories.
+
+The trials run one after another and save directly into that folder; none creates
+a folder of its own on `tmpfs`. After both timed processes of a trial have
+finished, the adapter checks every copy, copies the last one next to the generated
+state and empties the folder, also after a failure. Each trial first removes
+whatever a killed predecessor left there, so at most one trial's saves occupy
+`tmpfs`. The parent reads the device and inode of its folder once, right after
+creating it, and passes them to both adapters. Before each cleanup pass the runner
+opens the folder without following links and verifies its name prefix, owner,
+device and inode. It then removes the contents through that open directory
+descriptor, so replacing the path during a pass cannot redirect the removals.
+
+The parent runner removes the folder after the comparison, even if an adapter was
+killed for exceeding its budget. This cleanup is best effort: if a removal fails,
+the runner prints a warning to standard error and keeps the sealed capture valid.
+Files can stay behind if the parent runner itself is killed, if `/dev/shm` denies
+their removal, or if the folder is renamed or replaced before a cleanup. In the
+last case the runner warns and leaves a replacement untouched; a trial whose
+folder was replaced is rejected.
+
 The Symbolica archive in this state is about 44 kB, but an unbuffered export
-writes it in over ten thousand calls of a few bytes. Twenty saves make that cost
-a visible part of the process, so losing the export buffer blocks the gate. The
-import happens once per process and its ten thousand unbuffered reads take only
-about five milliseconds. The load metric therefore detects larger load or
-startup regressions, not the loss of the import buffer alone. The state is also
-too small to measure the effect of transparent huge pages on large runs; the
-peak RAM limit only guards against a gross increase.
+writes it in over ten thousand calls of a few bytes. On a hosted runner they add
+about 3.5 milliseconds to a save of about 15. Fifty saves lift that cost to
+roughly 0.17 seconds, above the 0.1-second floor that twenty saves would not
+reach, so losing the export buffer blocks the gate. The import happens once per
+process and its ten thousand unbuffered reads take only about five milliseconds.
+The load metric therefore detects larger load or startup regressions, not the
+loss of the import buffer alone. The state is also too small to measure the
+effect of transparent huge pages on large runs; the peak RAM limit only guards
+against a gross increase.
 
 A state without a manifest or with an empty Symbolica archive is rejected,
 because the CLI would otherwise start from a blank state and exit successfully.

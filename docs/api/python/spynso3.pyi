@@ -632,7 +632,8 @@ class DisplaySettings:
         Notes
         -----
         The tensor_view option affects concrete tensor HTML, not symbolic
-        TensorExpression algebra or TensorNetwork graph rendering.
+        TensorExpression algebra or TensorNetwork graph rendering. The labels
+        of a TensorNetwork graph use the other options.
         """
     @staticmethod
     def ports() -> DisplaySettings:
@@ -9185,7 +9186,7 @@ class TensorNetwork:
         >>> network = TensorNetwork(tensor)
         >>> source = network.to_dot()
         """
-    def to_linnest(self, *, config: typing.Optional[RenderSettings] = None) -> builtins.str:
+    def to_linnest(self, *, config: typing.Optional[RenderSettings] = None, settings: typing.Optional[DisplaySettings] = None, show_half_edge_index: builtins.bool = False) -> builtins.str:
         r"""
         Export a self-contained Typst document embedding the native SVG graph.
 
@@ -9199,11 +9200,20 @@ class TensorNetwork:
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
         >>> output = network.to_linnest()
+        >>> output = network.to_linnest(show_half_edge_index=True)
 
         Parameters
         ----------
         config : RenderSettings, optional
             Graph layout and rendering options. Omit for the standard network view.
+        settings : DisplaySettings, optional
+            Tensor notation of the nodes and of the index of every tensor slot. Among
+            others, index_style selects the index labels and show_dimensions adds the
+            representation and dimension to them. Defaults to DisplaySettings().
+        show_half_edge_index : bool, optional
+            Label every half-edge with its ID h_k, on tensor slots and on
+            expression dependencies. The label of a tensor slot stays in the middle
+            of its edge. Defaults to False.
 
         Returns
         -------
@@ -9216,8 +9226,10 @@ class TensorNetwork:
         symbolic computation in tensor notation, use formatted() or to_svg().
         Graph geometry is drawn in Rust. Static exports reuse completed measurements,
         otherwise use optional Typst or estimated MathML label sizes.
+
+        Raises ValueError for invalid settings.
         """
-    def render(self, *, config: typing.Optional[RenderSettings] = None) -> DiagramView:
+    def render(self, *, config: typing.Optional[RenderSettings] = None, settings: typing.Optional[DisplaySettings] = None, show_half_edge_index: builtins.bool = False) -> DiagramView:
         r"""
         Render a displayable snapshot of the current network graph.
 
@@ -9231,11 +9243,20 @@ class TensorNetwork:
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
         >>> output = network.render()
+        >>> output = network.render(show_half_edge_index=True)
 
         Parameters
         ----------
         config : RenderSettings, optional
             Graph layout and rendering options. Omit for the standard network view.
+        settings : DisplaySettings, optional
+            Tensor notation of the nodes and of the index of every tensor slot. Among
+            others, index_style selects the index labels and show_dimensions adds the
+            representation and dimension to them. Defaults to DisplaySettings().
+        show_half_edge_index : bool, optional
+            Label every half-edge with its ID h_k, on tensor slots and on
+            expression dependencies. The label of a tensor slot stays in the middle
+            of its edge. Defaults to False.
 
         Returns
         -------
@@ -9248,6 +9269,11 @@ class TensorNetwork:
         symbolic computation in tensor notation, use formatted() or to_svg().
         Graph geometry is drawn in Rust. Static exports reuse completed measurements,
         otherwise use optional Typst or estimated MathML label sizes.
+
+        The two tensors of a contraction own dual slots. Hovering or selecting a
+        half-edge names its node and slot position there, and the index,
+        representation, dimension, duality and metric of its own slot, whichever
+        labels are shown. Raises ValueError for invalid settings.
         """
     def format_tensor(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:
         r"""
@@ -9361,7 +9387,7 @@ class TensorNetwork:
         progress, retaining a snapshot of that source. Use render() or to_html()
         for the network graph.
         """
-    def to_html(self, *, config: typing.Optional[RenderSettings] = None, browser: typing.Optional[builtins.str] = None) -> builtins.str:
+    def to_html(self, *, config: typing.Optional[RenderSettings] = None, browser: typing.Optional[builtins.str] = None, settings: typing.Optional[DisplaySettings] = None, show_half_edge_index: builtins.bool = False) -> builtins.str:
         r"""
         Display the current network graph and execution status.
 
@@ -9375,11 +9401,23 @@ class TensorNetwork:
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
         >>> output = network.to_html()
+        >>> output = network.to_html(show_half_edge_index=True)
 
         Parameters
         ----------
         config : RenderSettings, optional
             Graph layout and rendering options. Omit for the standard network view.
+        browser : {'chromium'} or None, optional
+            Measure the labels in headless Chromium. None uses optional Typst or
+            estimated label sizes.
+        settings : DisplaySettings, optional
+            Tensor notation of the nodes and of the index of every tensor slot. Among
+            others, index_style selects the index labels and show_dimensions adds the
+            representation and dimension to them. Defaults to DisplaySettings().
+        show_half_edge_index : bool, optional
+            Label every half-edge with its ID h_k, on tensor slots and on
+            expression dependencies. The label of a tensor slot stays in the middle
+            of its edge. Defaults to False.
 
         Returns
         -------
@@ -9392,6 +9430,11 @@ class TensorNetwork:
         symbolic computation in tensor notation, use formatted() or to_svg().
         Graph geometry is drawn in Rust. Static exports reuse completed measurements,
         otherwise use optional Typst or estimated MathML label sizes.
+
+        The two tensors of a contraction own dual slots. Hovering or selecting a
+        half-edge names its node and slot position there, and the index,
+        representation, dimension, duality and metric of its own slot, whichever
+        labels are shown. Raises ValueError for invalid settings.
         """
     def to_svg(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> builtins.str:
         r"""

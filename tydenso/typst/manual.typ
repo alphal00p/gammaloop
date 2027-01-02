@@ -198,19 +198,20 @@ Each built-in owns a conventional palette for integer slots:
   inset: 5pt,
   stroke: 0.4pt + rgb("#d7cfda"),
   table.header([*Constructor*], [*Class*], [*Palette*], [*Base row*]),
-  [`mink`], [inline metric], [$mu, nu, rho, sigma$], [top],
-  [`euc`], [self-dual], [$i, j, k, l$], [top],
-  [`lor`], [dualizable], [$mu, nu, rho, sigma$], [top],
-  [`bis`], [self-dual], [$a, b, c, d$], [bottom],
+  [`mink`], [inline metric], [$mu, nu, rho, sigma, lambda, tau, kappa, omega$], [top],
+  [`euc`], [self-dual], [$i, j, k, l, m, n, r, s$], [top],
+  [`lor`], [dualizable], [$mu, nu, rho, sigma, lambda, tau, kappa, omega$], [top],
+  [`bis`], [self-dual], [$a, b, c, d, e, f$], [bottom],
   [`spf`], [dualizable], [$alpha, beta, gamma, delta$], [top],
-  [`cof`], [dualizable], [$i, j, k, l$], [top],
-  [`coad`], [self-dual], [$a, b, c, d$], [top],
-  [`cos`], [dualizable], [$I, J, K, L$], [top],
+  [`cof`], [dualizable], [$i, j, k, l, m, n, r, s$], [top],
+  [`coad`], [self-dual], [$a, b, c, d, e, f$], [top],
+  [`cos`], [dualizable], [$I, J, K, L, M, N, R, S$], [top],
 )
 
-Every palette starts at 1. After its fourth entry it repeats with a numeric
-subscript, so `slot(mink(4), 5)` displays as $mu_1$. A dualizable
-representation uses the same palette for its dual; only the script row flips.
+Every palette starts at 1. After its last entry it repeats with a numeric
+subscript, so `slot(mink(4), 5)` displays as $lambda$ and `slot(mink(4), 9)` as
+$mu_1$. A dualizable representation uses the same palette for its dual; only the
+script row flips.
 
 A custom representation can name its automatic indices. The palette repeats;
 each pass adds a subscript. Manually written indices use the same notation but

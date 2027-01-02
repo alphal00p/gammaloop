@@ -12,6 +12,79 @@
     .at(name, default: default)
 }
 
+// One JSON token (RFC 8259): a string, a number, a literal, a structural
+// character, or whitespace. Strings escape supplementary characters as UTF-16
+// surrogate pairs; a lone surrogate escape, which the decoder refuses, matches
+// no string token and so leaves its backslash uncovered.
+#let _json-token = regex(
+  "\"(?:[^\"\\\\\\x00-\\x1f]|\\\\[\"\\\\/bfnrt]|\\\\u(?:[0-9a-cA-Ce-fE-F][0-9a-fA-F]{3}|[dD][0-7][0-9a-fA-F]{2}|[dD][89abAB][0-9a-fA-F]{2}\\\\u[dD][c-fC-F][0-9a-fA-F]{2}))*\""
+    + "|-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
+    + "|true|false|null|[{}\\[\\]:,]|[ \\t\\n\\r]+",
+)
+
+// Whether the decoder accepts the JSON number `token`. It refuses magnitudes
+// that overflow a finite float and underflows the rest to zero. Within a few
+// ULPs of `f64::MAX`, `serde_json`'s fast path can disagree with `float(token)`
+// on values above `1.7976931348623157e308` or mantissas longer than 19 digits,
+// so that narrow band is checked by normalized decimal digits.
+#let _json-finite(token) = {
+  let value = calc.abs(float(token))
+  if value <= 1.7976931348623e308 { return true }
+  if value == float.inf { return false }
+  let body = token.trim("-", at: start)
+  let parts = body.replace("E", "e").split("e")
+  let mantissa = parts.at(0)
+  let raw = mantissa.replace(".", "")
+  if raw.len() > 19 { return false }
+  let exp = if parts.len() > 1 { int(parts.at(1)) } else { 0 }
+  let dot = mantissa.position(".")
+  let lead = raw.len() - raw.trim("0", at: start).len()
+  let digits = raw.slice(lead).trim("0", at: end)
+  let int-len = if dot == none { mantissa.len() } else { dot }
+  let scale = exp + int-len - lead - 1
+  scale < 308 or (scale == 308 and digits <= "17976931348623157")
+}
+
+// `text` decoded as a JSON object, or `none` unless it is one. Typst's `json`
+// aborts on malformed input and has no fallible form, so hand-written DOT
+// values such as `external="{leg}"` are tokenized and checked against the JSON
+// grammar first. This standalone template keeps an identical copy of
+// `impl/physics-edge-style.typ`'s decoder, since neither imports the other.
+#let _json-object(text) = {
+  if type(text) != str or not text.trim().starts-with("{") { return none }
+  let tokens = text.matches(_json-token)
+  // Matches never overlap, so full coverage leaves no unknown character.
+  if tokens.map(token => token.end - token.start).sum(default: 0) != text.len() {
+    return none
+  }
+  let open = ()
+  let expect = "value"
+  for token in tokens.map(token => token.text).filter(token => token.trim() != "") {
+    let close = if open.len() > 0 and open.last() == "{" { "}" } else { "]" }
+    if expect in ("value", "value-or-close") and token not in ("}", "]", ":", ",") {
+      if token in ("{", "[") {
+        open.push(token)
+        // Well below the decoder's recursion limit.
+        if open.len() > 64 { return none }
+        expect = if token == "{" { "key-or-close" } else { "value-or-close" }
+      } else if token.at(0) in "-0123456789" and not _json-finite(token) {
+        return none
+      } else { expect = "comma-or-close" }
+    } else if expect in ("key", "key-or-close") and token.starts-with("\"") {
+      expect = "colon"
+    } else if expect == "colon" and token == ":" {
+      expect = "value"
+    } else if expect == "comma-or-close" and token == "," {
+      expect = if close == "}" { "key" } else { "value" }
+    } else if expect in ("comma-or-close", "key-or-close", "value-or-close") and token == close {
+      let _ = open.pop()
+      expect = "comma-or-close"
+    } else { return none }
+    if open.len() == 0 and expect == "comma-or-close" { expect = "end" }
+  }
+  if expect == "end" { json(bytes(text)) } else { none }
+}
+
 // The connection tag of a sewn initial-state edge (both endpoints present):
 // its `is_cut` field (compact DOT, native FeynKit data) or else the
 // `connection` of its non-null `external` statement (annotated FeynKit DOT).
@@ -21,10 +94,9 @@
   let tag = _field(edge, "is_cut")
   if tag != none { return tag }
   let external = _field(edge, "external")
-  // Only a JSON object is FeynKit's leg record; other hand-written values are no tag.
-  if type(external) == str and external.trim().starts-with("{") {
-    external = json(bytes(external))
-  }
+  // Only a JSON object is FeynKit's leg record; other hand-written values,
+  // malformed JSON included, are no tag.
+  if type(external) == str { external = _json-object(external) }
   if type(external) == dictionary { external.at("connection", default: none) }
 }
 
@@ -161,6 +233,10 @@
   edge-style-options: (:),
   show-node-index: false,
   debug: false,
+  show-half-edge-ids: auto,
+  show-tensor-indices: false,
+  index-style: "alphabet",
+  show-dimensions: false,
   amplitude-mode: false,
   cross-section-mode: false,
   additional-data: (:),
@@ -185,6 +261,22 @@
         typst-fields: typst-fields,
       )
   )
+  // Half-edge IDs follow `debug` unless requested explicitly; an explicit
+  // draw option stays authoritative for both Linnest and the physics labels.
+  let show-half-edge-ids = options.at("show-half-edge-ids", default: show-half-edge-ids)
+  if show-half-edge-ids in (auto, "auto") { show-half-edge-ids = debug }
+  show-half-edge-ids = diagram-options.at("show-half-edge-ids", default: show-half-edge-ids)
+  show-half-edge-ids = show-half-edge-ids in (true, "true", "\"true\"")
+  options.insert("show-half-edge-ids", show-half-edge-ids)
+  options.insert(
+    "show-tensor-indices",
+    options.at("show-tensor-indices", default: show-tensor-indices),
+  )
+  // Half-edge tensor indices print as the tensor display does: in this index
+  // style, with or without representation dimensions.
+  for (key, value) in (("index-style", index-style), ("show-dimensions", show-dimensions)) {
+    options.insert(key, options.at(key, default: value))
+  }
   let show-momentum = options.at("show-momentum", default: auto)
   if show-momentum == auto {
     show-momentum = options.at("momentum-arrows", default: false)
@@ -198,10 +290,12 @@
     (
       scope: scope,
       unit: unit,
+      // Plain vertices draw without their DOT names, as in the native
+      // renderer, so nodes keep the minimum radius; explicit labels remain.
       node-label: if debug or show-node-index {
         node => [$n_(#node.vid)$]
       } else {
-        auto
+        node => node.at("label", default: none)
       },
       node-label-style: (padding: 0.08),
     )
@@ -263,7 +357,7 @@
       defaults.insert("initial-repulsion", 0.15)
       defaults.insert("repulsion-growth", 0.7)
     }
-    let draw-opts = (show-half-edge-ids: debug) + diagram-options
+    let draw-opts = (show-half-edge-ids: show-half-edge-ids) + diagram-options
     let use-annulus = annulus != false and annulus != none and mode.cross-section
     if not use-annulus and mode.cross-section and show-seam-cuts and overlays != none {
       let compose-cb(existing, extra) = (sg, bounds) => {
@@ -272,9 +366,18 @@
         }
         extra(sg, bounds)
       }
-      let seam-cb = (sg, _) => overlays.seam-cuts(sg)
+      let seam-cb = (sg, bounds) => overlays.seam-cuts(sg, bounds)
       draw-opts.insert("draw-after", compose-cb(draw-opts.at("draw-after", default: none), seam-cb))
-      draw-opts.insert("label-avoid", compose-cb(draw-opts.at("label-avoid", default: none), seam-cb))
+      // Label obstacles may be `none`, an element array, or `(boxes:, elements:)`;
+      // join the parts separately so a caller's boxes survive the seam rays.
+      let obstacle-parts(value) = if value == none { (boxes: (), elements: ()) } else if type(value) == dictionary {
+        (boxes: value.at("boxes", default: ()), elements: value.at("elements", default: ()))
+      } else { (boxes: (), elements: value) }
+      let label-avoid = draw-opts.at("label-avoid", default: none)
+      draw-opts.insert("label-avoid", (sg, bounds) => {
+        let own = obstacle-parts(if type(label-avoid) == function { label-avoid(sg, bounds) } else { label-avoid })
+        (boxes: own.boxes, elements: (own.elements, seam-cb(sg, bounds)))
+      })
     }
     (renderer.layout-graph)(
       (
@@ -332,6 +435,8 @@
     "external-length",
     "show-node-index",
     "debug",
+    "show-half-edge-ids",
+    "show-tensor-indices",
     "columns",
     "rows",
   ) {
@@ -375,7 +480,10 @@
     physics: physics,
     edge-style: edge-style,
     diagram-options: drawing,
-    unit: drawing.at("unit", default: styles.at("unit", default: 1.5)),
+    // An explicit `draw: (unit: auto)` inherits the style unit, as in `draw`.
+    unit: if drawing.at("unit", default: auto) == auto {
+      styles.at("unit", default: 1.5)
+    } else { drawing.unit },
     scope: drawing.at("scope", default: styles.at("scope", default: (:))),
     // The V1 boundary accepts native values only; executable field evaluation
     // remains an explicit choice of the standalone physics callback API.
@@ -383,6 +491,8 @@
     edge-style-options: physics-options,
     show-node-index: options.at("show-node-index", default: false),
     debug: options.at("debug", default: false),
+    show-half-edge-ids: options.at("show-half-edge-ids", default: auto),
+    show-tensor-indices: options.at("show-tensor-indices", default: false),
     amplitude-mode: mode == "amplitude",
     cross-section-mode: mode == "cross-section",
     auto-mode: mode == "auto",

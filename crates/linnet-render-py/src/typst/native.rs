@@ -374,6 +374,7 @@ impl RenderSettingsTransport {
             layout_edges: None,
             label_feedback: false,
             overlays: Default::default(),
+            svg_theme: None,
         });
         let default_nodes = mem::take(&mut scene.nodes);
         let default_edges = mem::take(&mut scene.edges);
@@ -743,6 +744,8 @@ impl RenderSettingsTransport {
                 momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
                 split_gap: 0.0,
                 label,
+                source_label: None,
+                sink_label: None,
                 details: scene.graph.edges[index]
                     .name
                     .iter()

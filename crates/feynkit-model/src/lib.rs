@@ -21,9 +21,10 @@ pub use evaluation::{
 };
 pub use model::quantum_number::{quantum_number_from_float, quantum_number_from_json};
 pub use model::{
-    Coupling, CouplingId, LineKind, LineStyle, LorentzStructure, LorentzStructureId, Model,
-    ModelFingerprint, ModelFormFactor, ModelFormFactorId, ModelFunction, ModelFunctionId, Order,
-    OrderId, Parameter, ParameterId, ParameterMathMl, ParameterNature, ParameterType, Particle,
-    ParticleId, Propagator, PropagatorId, VertexRule, VertexRuleId,
+    Coupling, CouplingId, HalfEdgeIndexKind, HalfEdgeIndexSlot, LineKind, LineStyle,
+    LorentzStructure, LorentzStructureId, Model, ModelFingerprint, ModelFormFactor,
+    ModelFormFactorId, ModelFunction, ModelFunctionId, Order, OrderId, Parameter, ParameterId,
+    ParameterMathMl, ParameterNature, ParameterType, Particle, ParticleId, Propagator,
+    PropagatorId, VertexRule, VertexRuleId,
 };
 pub use scalar_bindings::resolve_scalar_bindings;
