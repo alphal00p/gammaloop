@@ -161,6 +161,13 @@ pub enum UfoLoadError {
         #[source]
         source: Box<ModelError>,
     },
+    /// A `.json` input of a version that has keys which `ufo_model_loader` does not know. The
+    /// loader would drop them.
+    #[error(
+        "model file '{}' has format version {found}, but ufo_model_loader keeps only the keys of version 1. Read it with Model::from_path (Python: Model(path))",
+        path.display()
+    )]
+    SourceVersion { path: PathBuf, found: u32 },
     /// A model that the Python loader returned and that [`Model::from_json`] refuses. The
     /// installed loader may be newer than this reader and write keys that it does not know.
     #[error(
@@ -245,10 +252,16 @@ fn load_model(
     // The Python loader drops the keys it does not know and accepts more values than the Rust
     // reader. Check the keys of the original text, and leave its values to the loader.
     if let Some(json) = json_text.as_deref() {
-        Model::check_json_keys(json).map_err(|source| UfoLoadError::SourceJson {
+        let found = Model::check_json_keys(json).map_err(|source| UfoLoadError::SourceJson {
             path: path.to_path_buf(),
             source: Box::new(source),
         })?;
+        if found > 1 {
+            return Err(UfoLoadError::SourceVersion {
+                path: path.to_path_buf(),
+                found,
+            });
+        }
     }
     // The Python loader creates symbols while parsing parameter expressions.
     // Declare their printers first, before even a forward reference can do so.
@@ -880,15 +893,28 @@ sys.modules["ufo_model_loader.raw"] = raw
             ));
             // Another version of the format need not have the lists of this one.
             for (version, expected) in [
-                (0, "unsupported model schema version 0; expected 1"),
-                (2, "unsupported model schema version 2; expected 1"),
-                (99, "unsupported model schema version 99; expected 1"),
+                (0, "unsupported model schema version 0; expected 1 or 2"),
+                (3, "unsupported model schema version 3; expected 1 or 2"),
+                (99, "unsupported model schema version 99; expected 1 or 2"),
             ] {
                 cases.push((
                     format!(r#"{{"restricton":null,"schema_version":{version}}}"#),
                     expected,
                 ));
             }
+            // The loader would drop the keys of version 2, so it never sees such a file.
+            let mut ordered = definition.clone();
+            ordered["vertex_rules"][0]["grassmann_order"] = json!([]);
+            for json in [&definition, &ordered] {
+                cases.push((
+                    (json.to_string()).replacen('{', r#"{"schema_version":2,"#, 1),
+                    "has format version 2, but ufo_model_loader keeps only the keys of version 1. Read it with Model::from_path (Python: Model(path))",
+                ));
+            }
+            cases.push((
+                ordered.to_string(),
+                r#"the key `grassmann_order` needs "schema_version": 2"#,
+            ));
             for version in ["null", "1.0", "\"1\"", "-1"] {
                 cases.push((
                     text.replacen('{', &format!(r#"{{"schema_version":{version},"#), 1),

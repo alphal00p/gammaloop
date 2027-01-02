@@ -1435,6 +1435,57 @@ impl PyVertexRule {
             .collect()
     }
 
+    /// Return the order of the anticommuting legs for which this rule states its coefficient.
+    ///
+    /// The entries are positions in ``particles``, counted from 0, of the fermions and ghosts.
+    /// A rule with the legs ``["e+", "e-", "a"]`` and the order ``[1, 0]`` states the
+    /// coefficient of the monomial with the leg ``e-`` before the leg ``e+``. Only a model file
+    /// of version 2 states orders. The value is None for a rule that states none.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``VertexRule`` class example:
+    ///
+    /// >>> assert vertex.grassmann_order is None
+    #[getter]
+    fn grassmann_order(&self) -> Option<Vec<usize>> {
+        self.inner().grassmann_order.clone()
+    }
+
+    /// Return the factor, 1 or -1, that belongs to every coupling of this rule.
+    ///
+    /// The coefficient of a rule is used for one fixed order of its anticommuting legs: the
+    /// antiparticles first, then the self-conjugate legs, then the particles, and legs of one
+    /// kind as they stand in ``particles``. The labels in ``particles`` say what a leg is. First
+    /// the self-conjugate legs are set apart. Of the others, those with a negative PDG code are
+    /// antiparticles, and the rest are particles. For ghosts whose propagator is the contraction
+    /// of the ghost with the antighost, as ``i/(p^2-M^2)`` is for the quadratic term
+    /// ``cbar*(p^2-M^2)*c``, this order goes with the coefficient of the monomial
+    /// "antighost, ghost", whichever of the two has the negative code.
+    ///
+    /// The factor is the sign of the permutation from ``grassmann_order`` to that order, since
+    /// these fields anticommute. It is 1 for a rule that states no order.
+    ///
+    /// The numerator that FeynKit builds for a vertex contains the factor already.
+    /// ``couplings``, the fermion sign of a graph, its overall factor and the weight of a count
+    /// do not: if you multiply one of these signs or factors with the ``couplings`` of the
+    /// graph, multiply with this factor too. After grouping, the overall factor also contains
+    /// the numerators of the other graphs of the group, divided by the numerator that is kept.
+    /// The signs in these ratios are right, and the ``couplings`` of the graph that is kept
+    /// still need this factor.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``VertexRule`` class example:
+    ///
+    /// >>> assert vertex.coupling_sign == 1
+    #[getter]
+    fn coupling_sign(&self) -> PyResult<i64> {
+        self.inner()
+            .coupling_sign(&self.model)
+            .map_err(error::model)
+    }
+
     /// Combine the coupling-order powers referenced by this vertex.
     ///
     /// Examples
@@ -1488,8 +1539,10 @@ impl PyVertexRule {
                 })
             })
             .collect::<Vec<_>>();
+        let order = (self.inner().grassmann_order.as_ref())
+            .map_or_else(String::new, |order| format!(", grassmann_order={order:?}"));
         format!(
-            "VertexRule({:?}, particles={:?}, color=[{}], lorentz=[{}], couplings=[{}])",
+            "VertexRule({:?}, particles={:?}{order}, color=[{}], lorentz=[{}], couplings=[{}])",
             self.name(),
             self.particles(),
             colors.join(", "),
@@ -1564,20 +1617,23 @@ impl PyVertexRule {
         if couplings.is_empty() {
             couplings.push_str("No nonzero couplings");
         }
-        Ok(display::record_html(
-            "Vertex rule",
-            self.name(),
-            &[
-                ("Particles (leg order)", particles),
-                ("Color structures", colors),
-                ("Lorentz structures", lorentz),
-                ("Coupling terms", couplings),
-                (
-                    "Orders",
-                    display::escape_html(&format!("{:?}", self.coupling_orders())),
-                ),
-            ],
-        ))
+        let mut rows = vec![
+            ("Particles (leg order)", particles),
+            ("Color structures", colors),
+            ("Lorentz structures", lorentz),
+            ("Coupling terms", couplings),
+            (
+                "Orders",
+                display::escape_html(&format!("{:?}", self.coupling_orders())),
+            ),
+        ];
+        // This table counts the legs from 1, as the row of the particles does.
+        if let Some(order) = &self.inner().grassmann_order {
+            let order = order.iter().map(|leg| (leg + 1).to_string());
+            let order = order.collect::<Vec<_>>().join(", ");
+            rows.insert(1, ("Grassmann order (legs as above)", order));
+        }
+        Ok(display::record_html("Vertex rule", self.name(), &rows))
     }
 
     /// Write the complete text summary to an IPython pretty printer.
@@ -3346,6 +3402,24 @@ impl PyModel {
         self.inner.name()
     }
 
+    /// Return the version of the model file format that this model is written in.
+    ///
+    /// It is the version of the file from which the model was read. A model that is made from
+    /// another one keeps its version. Built-in models and files that name no version have
+    /// version 1. ``to_json`` writes a version above 1 as the first key, ``schema_version``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import hepkit as hep
+    /// >>> model = hep.Model.phi4()
+    /// >>> assert model.schema_version == 1
+    /// >>> newer = hep.Model.from_json(model.to_json().replace("{", '{"schema_version": 2,', 1))
+    /// >>> assert newer.schema_version == 2
+    #[getter]
+    fn schema_version(&self) -> u32 {
+        self.inner.schema_version()
+    }
+
     /// Return the applied restriction name, when present.
     ///
     /// Examples
@@ -4208,6 +4282,38 @@ mod tests {
                     assert!(row.contains(expected), "{name} {label}: {row}");
                     assert!(!row.contains("ZERO"), "{name} {label}: {row}");
                 }
+            }
+        });
+    }
+
+    #[test]
+    fn a_vertex_rule_shows_its_grassmann_order_if_it_states_one() {
+        let model = Model::standard_model();
+        let electron = model.particle_id("e-").unwrap();
+        let mut definition = serde_json::to_value(model.qed_sector([electron]).unwrap()).unwrap();
+        let version_1 = Model::from_json(&definition.to_string()).unwrap();
+        definition["schema_version"] = json!(2);
+        definition["vertex_rules"][0]["grassmann_order"] = json!([1, 0]);
+        let version_2 = Model::from_json(&definition.to_string()).unwrap();
+        Python::initialize();
+        Python::attach(|py| {
+            for (model, version, order, sign) in [
+                (version_1, 1, None, 1),
+                (version_2, 2, Some(vec![1, 0]), -1),
+            ] {
+                let model = PyModel::from(Arc::new(model));
+                assert_eq!(model.schema_version(), version);
+                let rule =
+                    PyVertexRule::new(VertexRuleId::from_index(0), Arc::clone(model.as_model()));
+                assert_eq!(rule.grassmann_order(), order);
+                assert_eq!(rule.coupling_sign().unwrap(), sign);
+                let stated = order.is_some();
+                let text = rule.__repr__();
+                assert_eq!(text.contains("grassmann_order=[1, 0]"), stated, "{text}");
+                assert_eq!(text.contains("grassmann_order"), stated, "{text}");
+                let html = rule._repr_html_(py).unwrap();
+                assert_eq!(html.contains("Grassmann order"), stated, "{html}");
+                assert_eq!(html.contains(">2, 1<"), stated, "{html}");
             }
         });
     }

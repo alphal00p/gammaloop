@@ -1,11 +1,14 @@
 use super::utils::*;
 use super::*;
 use feynkit_graph::expressions::evaluate_overall_factor;
+use feynkit_model::Model;
 use gammaloop_api::commands::integrate::RendererOption;
 use gammalooprs::graph::FeynmanGraph;
 use gammalooprs::processes::ProcessCollection;
 use gammalooprs::settings::global::OrientationPattern;
+use serde_json::json;
 use std::f64::consts::PI;
+use std::fs;
 use symbolica::atom::Atom;
 
 #[test]
@@ -82,6 +85,99 @@ helicities = [0,0,0,0]
         );
         clean_test(&cli.cli_settings.state.folder);
     }
+    Ok(())
+}
+
+#[test]
+fn a_vertex_rule_gives_one_amplitude_for_both_orders_of_its_fermions() -> Result<()> {
+    let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
+    let sm = Model::standard_model();
+    let version_1 = sm.qed_sector([sm.particle_id("e-")?, sm.particle_id("mu-")?])?;
+    // In version 2, the muon rule states the opposite coefficient for the muon before the
+    // antimuon. The electron rule keeps the order that version 1 reads.
+    let mut version_2 = serde_json::to_value(&version_1)?;
+    version_2["schema_version"] = json!(2);
+    for rule in version_2["vertex_rules"].as_array_mut().unwrap() {
+        rule["grassmann_order"] = if rule["particles"] == json!(["mu+", "mu-", "a"]) {
+            rule["couplings"] = json!([["GC_OPPOSITE"]]);
+            json!([1, 0])
+        } else {
+            assert_eq!(rule["particles"], json!(["e+", "e-", "a"]));
+            json!([0, 1])
+        };
+    }
+    let [coupling] = version_2["couplings"].as_array().unwrap().as_slice() else {
+        panic!("both leptons have the same charge")
+    };
+    let mut opposite = coupling.clone();
+    opposite["name"] = json!("GC_OPPOSITE");
+    opposite["expression"] = json!(format!("-({})", coupling["expression"].as_str().unwrap()));
+    for part in opposite["value"].as_array_mut().unwrap() {
+        *part = json!(-part.as_f64().unwrap());
+    }
+    version_2["couplings"]
+        .as_array_mut()
+        .unwrap()
+        .push(opposite);
+
+    let mut values = Vec::new();
+    for (version, model) in [(1, version_1.to_json()?), (2, version_2.to_string())] {
+        let test_name = format!("fermion_order_version_{version}");
+        let root = get_tests_workspace_path().join(&test_name);
+        clean_test(&root);
+        fs::create_dir_all(&root)?;
+        let file = root.join("leptons.json");
+        fs::write(&file, model)?;
+        let mut cli = get_test_cli(None, root.join("state"), Some(test_name), true)?;
+        run_commands(
+            &mut cli,
+            &[
+                &format!("import model '{}'", file.display()),
+                "set global kv global.generation.evaluator.compile=false global.generation.evaluator.summed=false global.generation.evaluator.iterative_orientation_optimization=false global.generation.uv.subtract_uv=false global.generation.uv.generate_integrated=false global.generation.threshold_subtraction.enable_thresholds=false",
+                r#"set default-runtime string '
+[general]
+evaluator_method = "SingleParametric"
+integral_unit = "none"
+disable_flux_factor = true
+[subtraction]
+disable_threshold_subtraction = true
+[sampling]
+graphs = "summed"
+orientations = "summed"
+lmb_multichanneling = false
+lmb_channels = "summed"
+[kinematics]
+e_cm = 1.0
+[kinematics.externals]
+type = "constant"
+[kinematics.externals.data]
+momenta = [[0.5,0.0,0.0,0.5],[0.5,0.0,0.0,-0.5],[0.5,0.3,0.0,0.4],"dependent"]
+helicities = [1,-1,1,-1]
+'"#,
+                "generate amp e- e+ > mu- mu+ [{0}] -p tree -i leptons",
+            ],
+        )?;
+        assert_eq!(cli.state.model.schema_version(), version);
+        let (_, value) = Inspect {
+            process: Some(ProcessRef::Unqualified("tree".to_string())),
+            integrand_name: Some("leptons".to_string()),
+            point: vec![],
+            momentum_space: true,
+            graph_id: Some(0),
+            ..Default::default()
+        }
+        .run(&mut cli.state)?;
+        clean_test(&root);
+        values.push(value);
+    }
+    let [expected, found] = values.as_slice() else {
+        panic!("two versions were evaluated")
+    };
+    assert!(expected.norm_squared() > 1.0e-6, "{expected:e}");
+    assert!(
+        (*found - *expected).norm_squared() < 1.0e-24 * expected.norm_squared(),
+        "{found:e} and {expected:e}"
+    );
     Ok(())
 }
 

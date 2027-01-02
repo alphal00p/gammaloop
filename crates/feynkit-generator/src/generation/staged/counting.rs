@@ -6,11 +6,12 @@
 //! from it is the automorphism order of the compact assignment, the multiplicity of its
 //! interchangeable legs, its coupling orders and the Grassmann sign of its prepared input. When
 //! every rule joins anticommuting lines pairwise and in flow (one incoming and one outgoing
-//! anticommuting stub, or none), and every anticommuting leg is a directed particle or
-//! antiparticle, those lines neither branch nor end inside the graph, so preparation raises no
-//! fermion-flow error and the sign is a property of the compact assignment: the parity of its
-//! closed anticommuting loops, and unless symmetrized external fermions drop it, the parity of
-//! its external line ordering. Other requests count through physical preparation.
+//! anticommuting stub, or none: [`feynkit_model::VertexRule::has_graph_sign`]), and every
+//! anticommuting leg is a directed particle or antiparticle, those lines neither branch nor end
+//! inside the graph, so preparation raises no fermion-flow error and the sign is a property of
+//! the compact assignment: the parity of its closed anticommuting loops, and unless symmetrized
+//! external fermions drop it, the parity of its external line ordering. Other requests count
+//! through physical preparation.
 
 use super::{
     BTreeMap, BigInt, BigRational, CompactDiagram, Counts, ExternalLabel, GenerationError,
@@ -79,22 +80,17 @@ impl<'a> Counter<'a> {
             .map(|particle| particle.is_anticommutating())
             .collect::<Vec<_>>();
         let mut signed = false;
-        for stubs in &search.signatures.stubs {
+        for (&rule, stubs) in search.signatures.rules.iter().zip(&search.signatures.stubs) {
+            if !model.vertex_rule_by_id(rule)?.has_graph_sign(model)? {
+                return Ok(None);
+            }
             for stub in stubs {
                 let particle = model.particle_by_id(stub.field)?;
                 if anticommuting[stub.field.index()] != anticommuting[particle.antiparticle.index()]
                 {
                     return Ok(None);
                 }
-            }
-            let mut flows = stubs
-                .iter()
-                .filter(|stub| anticommuting[stub.field.index()])
-                .map(|stub| stub.flow);
-            match (flows.next(), flows.next(), flows.next()) {
-                (None, ..) => {}
-                (Some(Some(first)), Some(Some(second)), None) if first != second => signed = true,
-                _ => return Ok(None),
+                signed |= anticommuting[stub.field.index()];
             }
         }
         let resolved = &search.resolved;

@@ -8,6 +8,7 @@ use linnet::half_edge::algorithms::DirectionBasis;
 use linnet::half_edge::algorithms::topological_order::TopoError;
 use linnet::half_edge::builder::HedgeGraphBuilder;
 use linnet::half_edge::involution::Orientation;
+use linnet::permutation::Permutation;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use symbolica::atom::{Atom, AtomCore, AtomView, NamespacedSymbol, Symbol, UserData};
@@ -31,7 +32,7 @@ pub(crate) mod quantum_number;
 mod quantum_number_token;
 mod tex_label;
 
-use format::SCHEMA_VERSION;
+use format::{FIRST_VERSION, Written};
 pub use half_edge_index::{HalfEdgeIndexKind, HalfEdgeIndexSlot};
 pub use parameter_print::ParameterMathMl;
 use tex_label::TexLabel;
@@ -219,6 +220,12 @@ pub(crate) struct VertexRuleDefinition {
     pub color_structures: Vec<String>,
     pub lorentz_structures: Vec<String>,
     pub couplings: Vec<Vec<Option<String>>>,
+    #[serde(
+        default,
+        deserialize_with = "format::key_of_version_2",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub grassmann_order: Option<Option<Vec<usize>>>,
 }
 
 /// A callable function declared by a UFO model.
@@ -260,9 +267,10 @@ pub(crate) struct ModelDefinition {
     pub functions: Vec<ModelFunctionDefinition>,
     #[serde(default)]
     pub form_factors: Vec<ModelFormFactorDefinition>,
-    /// Always the supported version. It is not written, so fingerprints do not depend on it.
+    /// One of the supported versions. [`Written`] writes it if it is not the first one, so the
+    /// output and the fingerprints of a version 1 model do not depend on it.
     #[serde(
-        default = "format::schema_version",
+        default = "format::first_version",
         deserialize_with = "format::supported_version",
         skip_serializing
     )]
@@ -845,6 +853,15 @@ impl Parameter {
     }
 }
 
+/// The kinds of anticommuting legs, in the order in which the coefficient of a vertex rule is
+/// used. See [`VertexRule::coupling_sign`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum AnticommutingLeg {
+    Antiparticle,
+    SelfConjugate,
+    Particle,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VertexRule {
     pub name: String,
@@ -852,9 +869,136 @@ pub struct VertexRule {
     pub color_structures: Vec<Atom>,
     pub lorentz_structures: Vec<LorentzStructureId>,
     pub couplings: Vec<Vec<Option<CouplingId>>>,
+    /// Positions in [`Self::particles`], counted from 0, of the anticommuting legs (see
+    /// [`Particle::is_anticommutating`]) in the order of the monomial whose coefficient this
+    /// rule states. A model file of version 1 cannot state it.
+    pub grassmann_order: Option<Vec<usize>>,
 }
 
 impl VertexRule {
+    /// The factor, 1 or -1, that belongs to every coupling of this rule.
+    ///
+    /// The coefficient of a rule is used for one fixed order of its anticommuting legs: the
+    /// antiparticles first, then the self-conjugate legs, then the particles, and legs of one kind
+    /// in the order of [`Self::particles`]. The labels in [`Self::particles`] say what a leg is.
+    /// First the self-conjugate legs are set apart. Of the others, those with a negative PDG code
+    /// are antiparticles, and the rest are particles. For a fermion, the fixed order is ψ̄ψ. For
+    /// ghosts whose propagator is the contraction of the ghost with the antighost, as
+    /// `i/(p^2-M^2)` is for the quadratic term `c̄(p^2-M^2)c`, this order goes with the coefficient
+    /// of the monomial "antighost, ghost", whichever of the two has the negative code.
+    ///
+    /// A rule may state its coefficient for another order, [`Self::grassmann_order`]. These fields
+    /// anticommute, ψψ̄ = -ψ̄ψ, so this factor is the sign of the permutation between the two
+    /// orders. It is defined for every rule, and it is 1 for a rule that states no order, as in
+    /// every model file of version 1.
+    ///
+    /// The generator puts the factor beside the coupling in the numerator of a vertex.
+    /// [`Self::couplings`], the fermion sign of a graph, its overall factor and the weight of a
+    /// count do not contain it: whoever multiplies one of these signs or factors with the couplings
+    /// of the graph needs this factor too. After grouping, the overall factor also contains the
+    /// numerators of the other graphs of the group, divided by the numerator that is kept. The
+    /// signs in these ratios are right, and the couplings of the graph that is kept still need
+    /// this factor.
+    ///
+    /// ```
+    /// use feynkit_model::{Model, ModelError};
+    /// let sm = Model::standard_model();
+    /// let version_1 = sm.qed_sector([sm.particle_id("e-")?])?;
+    /// let [rule] = version_1.vertex_rules() else { panic!("one rule: e+ e- a") };
+    /// assert_eq!(rule.coupling_sign(&version_1)?, 1);
+    ///
+    /// // The same coefficient in version 2, for either order of e+ (0) and e- (1).
+    /// let name = format!(r#""name":"{}""#, rule.name);
+    /// for (order, sign) in [("[0,1]", 1), ("[1,0]", -1)] {
+    ///     let json = (version_1.to_json()?)
+    ///         .replacen('{', r#"{"schema_version":2,"#, 1)
+    ///         .replace(&name, &format!(r#"{name},"grassmann_order":{order}"#));
+    ///     let version_2 = Model::from_json(&json)?;
+    ///     assert_eq!(version_2.vertex_rules()[0].coupling_sign(&version_2)?, sign);
+    /// }
+    /// # Ok::<(), ModelError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `model` must be the model of this rule. A rule knows its particles only by their numbers:
+    /// returns [`ModelError::NotFound`] if `model` has no particle with one of these numbers.
+    /// Another model is not noticed otherwise, and a rule that states no order gives 1 for every
+    /// model.
+    pub fn coupling_sign(&self, model: &Model) -> Result<i64, ModelError> {
+        let Some(order) = &self.grassmann_order else {
+            return Ok(1);
+        };
+        let legs = self.anticommuting_legs(model)?;
+        let stated = (order.iter())
+            .map(|position| (legs.get(position), position))
+            .collect::<Vec<_>>();
+        Ok(Permutation::sort(stated).sign().into())
+    }
+
+    /// Whether the fermion sign of a graph with this rule is defined.
+    ///
+    /// That sign counts closed lines and orders open ones, so the rule must continue at most one
+    /// line of anticommuting fields and direct it: it has no anticommuting leg, or exactly one
+    /// antiparticle and one particle, neither of them self-conjugate. In a model of version 2 the
+    /// generator refuses a graph with any other rule. In a model of version 1 it does not refuse
+    /// a graph for this reason.
+    ///
+    /// The sign is computed along lines that run from an antiparticle leg to a particle leg. For
+    /// two self-conjugate legs, nothing here fixes the direction of the line and the matching form
+    /// of the spinor structure.
+    ///
+    /// A graph that is written by hand is not refused for its fermion sign: it states its own
+    /// overall factor, or has the factor 1. The fermion sign in this factor is the one for the
+    /// fixed order of every rule, see [`Self::coupling_sign`], and not for the order that a rule
+    /// states. FeynKit puts [`Self::coupling_sign`] into each vertex that it builds. In a vertex
+    /// numerator you supply yourself, multiply each coupling taken from a rule by that rule's
+    /// [`Self::coupling_sign`] once.
+    ///
+    /// ```
+    /// use feynkit_model::{Model, ModelError};
+    /// let model = Model::standard_model();
+    /// for rule in model.vertex_rules() {
+    ///     assert!(rule.has_graph_sign(&model)?, "{}", rule.name);
+    /// }
+    /// # Ok::<(), ModelError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `model` must be the model of this rule. A rule knows its particles only by their numbers:
+    /// returns [`ModelError::NotFound`] if `model` has no particle with one of these numbers.
+    /// Another model is not noticed otherwise.
+    pub fn has_graph_sign(&self, model: &Model) -> Result<bool, ModelError> {
+        let legs = self.anticommuting_legs(model)?;
+        Ok(legs.is_empty()
+            || legs.len() == 2
+                && legs.values().any(|leg| *leg == AnticommutingLeg::Particle)
+                && (legs.values()).any(|leg| *leg == AnticommutingLeg::Antiparticle))
+    }
+
+    /// The anticommuting legs by their positions.
+    fn anticommuting_legs(
+        &self,
+        model: &Model,
+    ) -> Result<BTreeMap<usize, AnticommutingLeg>, ModelError> {
+        let mut legs = BTreeMap::new();
+        for (position, &id) in self.particles.iter().enumerate() {
+            let particle = model.particle_by_id(id)?;
+            if particle.is_anticommutating() {
+                let leg = if model.particle_is_self_conjugate(id) {
+                    AnticommutingLeg::SelfConjugate
+                } else if particle.is_antiparticle() {
+                    AnticommutingLeg::Antiparticle
+                } else {
+                    AnticommutingLeg::Particle
+                };
+                legs.insert(position, leg);
+            }
+        }
+        Ok(legs)
+    }
+
     /// Return the largest power of every coupling order represented by an
     /// entry in this vertex's color/Lorentz coupling matrix.
     pub fn coupling_orders(&self, model: &Model) -> BTreeMap<String, usize> {
@@ -902,6 +1046,7 @@ struct ModelIndexes {
 /// A validated physics model with fallible, indexed lookups.
 #[derive(Clone, Debug)]
 pub struct Model {
+    schema_version: u32,
     covariant_cut_multiplets: BTreeMap<i64, [i64; 4]>,
     name: String,
     restriction: Option<String>,
@@ -964,7 +1109,7 @@ impl Model {
             vertex_rules: Vec::new(),
             functions: Vec::new(),
             form_factors: Vec::new(),
-            schema_version: SCHEMA_VERSION,
+            schema_version: FIRST_VERSION,
             raw_ufo: IgnoredAny,
             raw_ufo_error: IgnoredAny,
         })
@@ -1279,6 +1424,7 @@ impl Model {
                                 .collect()
                         })
                         .collect(),
+                    grassmann_order: vertex.grassmann_order.clone().flatten(),
                 })
             })
             .collect::<Result<Vec<_>, ModelError>>()?;
@@ -1327,6 +1473,7 @@ impl Model {
             })
             .collect::<Result<Vec<_>, ModelError>>()?;
         let model = Self {
+            schema_version: definition.schema_version,
             covariant_cut_multiplets: definition.covariant_cut_multiplets,
             name: definition.name,
             restriction: definition.restriction,
@@ -1348,7 +1495,99 @@ impl Model {
             structure_fingerprint: OnceLock::new(),
         };
         model.validate_covariant_cut_multiplets()?;
+        model.validate_grassmann_orders()?;
+        model.validate_split_indices()?;
         Ok(model)
+    }
+
+    /// Check the orders of the anticommuting legs, which a file of version 2 has to state.
+    fn validate_grassmann_orders(&self) -> Result<(), ModelError> {
+        if self.schema_version == FIRST_VERSION {
+            return Ok(());
+        }
+        let mut missing = Vec::new();
+        for rule in &self.vertex_rules {
+            let legs = rule.anticommuting_legs(self)?;
+            if let Some(order) = &rule.grassmann_order {
+                let mut stated = order.clone();
+                stated.sort_unstable();
+                if !stated.iter().eq(legs.keys()) {
+                    return Err(ModelValidationError::InvalidGrassmannOrder {
+                        rule: rule.name.clone(),
+                        order: order.clone(),
+                        legs: legs.into_keys().collect(),
+                    }
+                    .into());
+                }
+            } else if legs.len() > 1 {
+                // Two legs of one kind have no order in version 1.
+                let read = (legs.iter())
+                    .map(|(&position, &leg)| (leg, position))
+                    .collect::<BTreeMap<_, _>>();
+                let read = (read.len() == legs.len()).then(|| read.into_values().collect());
+                missing.push((rule.name.clone(), read));
+            }
+        }
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(ModelValidationError::MissingGrassmannOrders { rules: missing }.into())
+        }
+    }
+
+    /// Refuse `Bar(...)` and `Hat(...)` in structures and propagators. Other programs write the
+    /// four-dimensional and the remaining part of an index in this way. This is not the notation for
+    /// a part of an index here, so the call would be read as the name of an index, and contracted
+    /// without a split.
+    fn validate_split_indices(&self) -> Result<(), ModelError> {
+        let declared = (self.functions.iter().map(|function| &function.name))
+            .chain(self.form_factors.iter().map(|factor| &factor.name))
+            .map(|name| name.strip_prefix("UFO::").unwrap_or(name))
+            .collect::<Vec<_>>();
+        // A symbol that does not exist yet is in no expression.
+        let heads = ["Bar", "Hat"]
+            .into_iter()
+            .filter(|head| !declared.contains(head))
+            .filter_map(|head| {
+                let name = format!("UFO::{head}");
+                Some((head, Symbol::get_symbol(NamespacedSymbol::parse(&name))?))
+            })
+            .collect::<Vec<_>>();
+        if heads.is_empty() {
+            return Ok(());
+        }
+        let expressions = (self.propagators.iter())
+            .flat_map(|propagator| {
+                let parts = [&propagator.numerator, &propagator.denominator];
+                parts.map(|part| (EntityKind::Propagator, &propagator.name, part))
+            })
+            .chain(self.lorentz_structures.iter().map(|lorentz| {
+                let structure = &lorentz.structure;
+                (EntityKind::LorentzStructure, &lorentz.name, structure)
+            }))
+            .chain(self.vertex_rules.iter().flat_map(|rule| {
+                let colors = rule.color_structures.iter();
+                colors.map(|color| (EntityKind::VertexRule, &rule.name, color))
+            }));
+        for (kind, name, expression) in expressions {
+            let mut found = None;
+            expression.visitor(&mut |atom| {
+                if let AtomView::Fun(function) = atom {
+                    let symbol = function.get_symbol();
+                    found = found.or(heads.iter().find(|(_, head)| *head == symbol));
+                }
+                found.is_none()
+            });
+            if let Some((function, _)) = found {
+                return Err(ModelValidationError::SplitIndex {
+                    kind,
+                    name: name.clone(),
+                    function,
+                }
+                .into());
+            }
+        }
+        Ok(())
     }
 
     /// Physical vector PDG -> [vector, Goldstone, ghost, antighost]. Equal masses do not infer a quartet.
@@ -1487,10 +1726,17 @@ impl Model {
     /// `UFO::complexconjugate` helper in parameter and coupling expressions to
     /// builtin conjugation. Declared functions and customized symbols are retained.
     ///
-    /// The file may name the version of its format with `"schema_version": 1`; a file without
-    /// it has that version. The keys `raw_ufo` and `raw_ufo_error`, which the Python package
-    /// `ufo_model_loader` may add, are accepted and not kept. [`Self::to_json`] writes none of
-    /// the three.
+    /// The file may name the version of its format with `"schema_version"`. Versions 1 and 2 are
+    /// read, and a file without the key has version 1. The model keeps its version, and
+    /// [`Self::to_json`] writes it as the first key if it is above 1. The keys `raw_ufo` and
+    /// `raw_ufo_error`, which the Python package `ufo_model_loader` may add, are accepted and
+    /// not kept.
+    ///
+    /// Version 2 has one more key, `grassmann_order` of a vertex rule: the order of the
+    /// anticommuting legs for which the rule states its coefficient. See
+    /// [`VertexRule::grassmann_order`] and [`VertexRule::coupling_sign`]. It is
+    /// compulsory for every rule with two or more anticommuting legs, because a missing order
+    /// would be a silent sign. A file of version 1 cannot have it.
     ///
     /// ```
     /// use feynkit_model::{Model, ModelError};
@@ -1498,10 +1744,10 @@ impl Model {
     /// let restored = Model::from_json(&model.to_json()?)?;
     /// assert_eq!(restored.fingerprint(), model.fingerprint());
     ///
-    /// let newer = model.to_json()?.replacen('{', r#"{"schema_version":2,"#, 1);
+    /// let newer = model.to_json()?.replacen('{', r#"{"schema_version":3,"#, 1);
     /// assert!(matches!(
     ///     Model::from_json(&newer),
-    ///     Err(ModelError::UnsupportedSchemaVersion { expected: 1, found: 2 })
+    ///     Err(ModelError::UnsupportedSchemaVersion { expected: 2, found: 3 })
     /// ));
     /// # Ok::<(), ModelError>(())
     /// ```
@@ -1509,28 +1755,59 @@ impl Model {
     /// # Errors
     ///
     /// Returns [`ModelError::UnsupportedSchemaVersion`] for a JSON object with one
-    /// `schema_version` that is a `u32` other than 1, whatever its other keys are. Returns
-    /// [`ModelError::Json`] for text that is not JSON, for a version of another type, and for a
-    /// missing, unknown or repeated key on the model object or on one of its entries. Other errors
-    /// report inconsistent definitions and expressions that cannot be parsed.
+    /// `schema_version` that is a `u32` other than 1 and 2, whatever its other keys are. Returns
+    /// [`ModelError::Json`] for text that is not JSON, for a value of another type, for a
+    /// missing, unknown or repeated key on the model object or on one of its entries, and for a
+    /// key of version 2 in a file of version 1. Returns [`ModelError::Validation`] for a missing
+    /// or wrong `grassmann_order`. Other errors report inconsistent definitions and expressions
+    /// that cannot be parsed.
+    ///
+    /// In a model that is a JSON object, the version is checked first, then the keys, then the
+    /// values. A missing key is found with the values, and so is a key of version 2 in an entry
+    /// that is written as an array of its values. A model that is written as an array is read from
+    /// front to back, as with `Deserialize`, and a key of version 2 is found at the end.
     pub fn from_json(json: &str) -> Result<Self, ModelError> {
-        let definition =
-            serde_json::from_str(json).map_err(|error| format::read_error(json, error))?;
-        Self::new(definition)
+        Self::new(format::read(json)?)
     }
 
-    /// Check the version and the keys of a model file without reading its values.
+    /// The version of the model file format that this model was read from and is written in.
+    ///
+    /// Built-in models and files that name no version have version 1. A model that is made from
+    /// another one keeps its version.
+    ///
+    /// ```
+    /// use feynkit_model::{Model, ModelError};
+    /// let scalar = Model::phi4();
+    /// assert_eq!(scalar.schema_version(), 1);
+    /// let json = scalar.to_json()?.replacen('{', r#"{"schema_version":2,"#, 1);
+    /// let newer = Model::from_json(&json)?;
+    /// assert_eq!(newer.schema_version(), 2);
+    /// assert_eq!(newer.to_json()?, json);
+    /// # Ok::<(), ModelError>(())
+    /// ```
+    #[must_use]
+    pub fn schema_version(&self) -> u32 {
+        self.schema_version
+    }
+
+    /// Check the version and the keys of a model file, and return the version.
     ///
     /// This is for adapters that give the file to another reader first, which may drop the keys
     /// it does not know and may accept values that [`Self::from_json`] does not. The keys of the
-    /// model object and of the entries of its lists are compared, as they are written, with
-    /// those that [`Self::from_json`] accepts. A value in place of a list or of an entry is left
-    /// to the other reader. No model is built and no symbol is created.
+    /// model object and of the entries of its lists are compared with those that
+    /// [`Self::from_json`] accepts. Two names of one value, as `goldstone` and `goldstoneboson`,
+    /// count as two keys. The values are left to the other reader, also a value of another type in
+    /// place of a list or of an entry. No model is built and no symbol is created.
+    ///
+    /// [`Self::from_json`] reads the model object or an entry also from an array of its values. A
+    /// key is then only a position, and a key of a later version is found only if the whole file
+    /// can be read. If it cannot, a model that is written as an array is refused, and a file with
+    /// such an entry is left to the other reader.
     ///
     /// ```
     /// use feynkit_model::Model;
     /// let file = r#"{"name":"toy","parameters":[{"name":"g","value":"to be filled in"}]}"#;
-    /// Model::check_json_keys(file)?;
+    /// assert_eq!(Model::check_json_keys(file)?, 1);
     ///
     /// let misspelled = file.replace("value", "valeu");
     /// let error = Model::check_json_keys(&misspelled).unwrap_err();
@@ -1541,9 +1818,9 @@ impl Model {
     /// # Errors
     ///
     /// Returns [`ModelError::UnsupportedSchemaVersion`] as [`Self::from_json`] does, and
-    /// [`ModelError::Json`] for text that is not JSON, for a version of another type, and for an
-    /// unknown or repeated key.
-    pub fn check_json_keys(json: &str) -> Result<(), ModelError> {
+    /// [`ModelError::Json`] for text that is not a JSON object or a model written as an array, for
+    /// a version of another type, and for a key that is unknown, repeated or of a later version.
+    pub fn check_json_keys(json: &str) -> Result<u32, ModelError> {
         format::check_keys(json)
     }
 
@@ -1685,6 +1962,7 @@ impl Model {
                                 .collect()
                         })
                         .collect(),
+                    grassmann_order: vertex.grassmann_order.clone().map(Some),
                 })
                 .collect(),
             functions: self
@@ -1705,7 +1983,7 @@ impl Model {
                     value: form_factor.value.as_ref().map(&expression),
                 })
                 .collect(),
-            schema_version: SCHEMA_VERSION,
+            schema_version: self.schema_version,
             raw_ufo: IgnoredAny,
             raw_ufo_error: IgnoredAny,
         }
@@ -1727,7 +2005,7 @@ impl Model {
             for parameter in &mut definition.parameters {
                 parameter.mathmlname = None;
             }
-            let bytes = serde_json::to_vec(&definition)
+            let bytes = serde_json::to_vec(&Written::from(&definition))
                 .expect("canonical model definitions are always JSON serializable");
             ModelFingerprint(*blake3::hash(&bytes).as_bytes())
         })
@@ -2032,7 +2310,8 @@ impl Model {
                     }
                 }
             }
-            let interaction = interaction.expand();
+            // The reference has the antiparticle first.
+            let interaction = (interaction * vertex.coupling_sign(self)?).expand();
             let coefficient = interaction.coefficient(&reference);
             if coefficient.is_zero() || !(interaction - &coefficient * structure).expand().is_zero()
             {
@@ -2674,7 +2953,7 @@ impl Serialize for Model {
     where
         S: Serializer,
     {
-        self.definition().serialize(serializer)
+        Written::from(&self.definition()).serialize(serializer)
     }
 }
 
@@ -2684,6 +2963,7 @@ impl<'de> Deserialize<'de> for Model {
         D: Deserializer<'de>,
     {
         let definition = ModelDefinition::deserialize(deserializer)?;
+        format::check_definition(&definition).map_err(de::Error::custom)?;
         Self::new(definition).map_err(de::Error::custom)
     }
 }

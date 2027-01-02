@@ -349,6 +349,10 @@ impl Graph {
             else {
                 return false;
             };
+            // `minimal_spin` has the antiparticle first.
+            let Ok(sign) = rule.coupling_sign(model) else {
+                return false;
+            };
             let Ok(node_label) = u16::try_from(node.0) else {
                 return false;
             };
@@ -394,7 +398,10 @@ impl Graph {
                 return false;
             };
             same_tensor(
-                Atom::var(symbolica::symbol!(&format!("UFO::{}", coupling.name))) * color * spin,
+                Atom::var(symbolica::symbol!(&format!("UFO::{}", coupling.name)))
+                    * color
+                    * spin
+                    * sign,
                 &vertex.num.value,
             )
         }) {
@@ -2741,6 +2748,7 @@ impl VakintMomentumSolution {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
     use spenso::chain;
     use spenso::structure::abstract_index::AIND_SYMBOLS;
     use spenso::structure::slot::DummyAind;
@@ -2748,6 +2756,7 @@ mod tests {
     use symbolica::symbol;
 
     use crate::initialisation::test_initialise;
+    use crate::model::Model;
     use crate::numerator::AppliedFeynmanRule;
     use crate::utils;
     use crate::utils::symbolica_ext::Q_I;
@@ -3481,6 +3490,61 @@ mod tests {
             &quark_parent.full_filter().subtract(&external),
             &child
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn qcd_insertion_ward_certificate_reads_a_rule_with_the_particle_first() -> Result<()> {
+        test_initialise()?;
+        let source = include_str!(
+            "../../../../../tests/resources/graphs/paper_appendix_b1_nested_gluon_self_energy.dot"
+        );
+        let vertices = |model: &Model| -> Result<(bool, Vec<Atom>)> {
+            let graph = Graph::from_dot(source, model)?.remove(0);
+            let external: SuBitGraph = graph.external_filter();
+            let parent = graph.full_filter().subtract(&external);
+            let mut child = graph.empty_subgraph::<SuBitGraph>();
+            for edge in [EdgeIndex(3), EdgeIndex(4)] {
+                child.add(graph[&edge].1);
+            }
+            let vertices = graph
+                .iter_nodes_of(&parent)
+                .map(|(_, _, vertex)| model.expand_couplings(vertex.num.value.expression()))
+                .collect();
+            let certified =
+                graph.has_qcd_self_energy_insertion_ward_identity(model, &parent, &child);
+            Ok((certified, vertices))
+        };
+        let sm = Model::standard_model();
+        let version_1 = sm.qcd_sector([sm.particle_id("t")?])?;
+        let (certified, expected) = vertices(&version_1)?;
+        assert!(certified);
+
+        // The quark-gluon rule states the opposite coefficient for the particle first.
+        let mut definition = serde_json::to_value(&version_1)?;
+        definition["schema_version"] = json!(2);
+        let mut coupling = None;
+        for rule in definition["vertex_rules"].as_array_mut().unwrap() {
+            if rule["particles"] == json!(["t~", "t", "g"]) {
+                coupling = Some(rule["couplings"][0][0].take());
+                rule["couplings"][0][0] = json!("GC_OPPOSITE");
+                rule["grassmann_order"] = json!([1, 0]);
+            } else if rule["particles"] == json!(["ghG", "ghG~", "g"]) {
+                rule["grassmann_order"] = json!([1, 0]);
+            }
+        }
+        let couplings = definition["couplings"].as_array_mut().unwrap();
+        let mut opposite = couplings
+            .iter()
+            .find(|entry| Some(&entry["name"]) == coupling.as_ref())
+            .unwrap()
+            .clone();
+        opposite["name"] = json!("GC_OPPOSITE");
+        opposite["expression"] = json!(format!("-({})", opposite["expression"].as_str().unwrap()));
+        opposite["value"] = json!(null);
+        couplings.push(opposite);
+        let version_2 = Model::from_json(&definition.to_string())?;
+        assert_eq!(vertices(&version_2)?, (true, expected));
         Ok(())
     }
 
