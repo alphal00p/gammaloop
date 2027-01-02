@@ -1,4 +1,5 @@
 use crate::subtraction::amplitude_counterterm::AmplitudeCountertermEvaluator;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::fs;
@@ -35,6 +36,7 @@ use crate::cff::esurface::{
 use crate::cff::expression::OrientationID;
 use crate::cff::orientations::GraphOrientation;
 use crate::cff::surface::{HsurfaceID, HybridSurfaceID};
+use crate::graph::edge::EdgeMass;
 use crate::graph::parse::complete_group_parsing;
 use crate::graph::{
     FeynmanGraph, Graph, GraphGroup, GraphGroupPosition, GroupId, LMBext, LmbIndex,
@@ -161,6 +163,40 @@ pub(crate) fn amplitude_threshold_event_info<T: FloatLike>(
 
 /// Num(sigma_1,sigma_2,...)*(CFF_1 delta(edge(1),1) delta_(1,1,1,-1,1)+CFF_3 delta_(1,1,1,-1,1)+CFF_2 delta_(1,1,1,-1,1))
 impl AmplitudeGraphTerm {
+    /// The external momenta of a run.
+    fn externals(&self, settings: &RuntimeSettings) -> Result<ExternalFourMomenta<F<f64>>> {
+        settings
+            .kinematics
+            .externals
+            .get_dependent_externals(DependentMomentaConstructor::Amplitude(
+                &self.graph.get_external_signature(),
+            ))
+            .with_context(|| {
+                format!("when getting externals to build amplitude graph term for integrand for graph: {}", self.graph.name)
+            })
+    }
+
+    /// Refuse a squared mass with negative real part at the values of a run, and store nothing.
+    fn validate_squared_masses(&self, settings: &RuntimeSettings, model: &Model) -> Result<()> {
+        // The stored values are those of the last warm-up, and the parameters of the graph have
+        // none: the evaluators take them from the settings at each point. So an expression needs
+        // a copy.
+        let mut parameters = Cow::Borrowed(&self.graph.param_builder);
+        if (self.graph.iter_edges())
+            .any(|(_, _, edge)| matches!(edge.data.mass, EdgeMass::Evaluator(_)))
+        {
+            let parameters = parameters.to_mut();
+            parameters.add_external_four_mom_all_derivatives(&self.externals(settings)?);
+            parameters.scale_values(&settings.general);
+            parameters.initialize_model_values(model)?;
+            parameters
+                .additional_params_value(&settings.additional_params())
+                .wrap_err_with(|| format!("in graph '{}'", self.graph.name))?;
+        }
+        self.graph
+            .validate_squared_masses(model, &parameters, |_| true)
+    }
+
     pub fn threshold_counterterm_metadata(&self) -> Option<&ThresholdCountertermMetadataRegistry> {
         self.threshold_counterterm.metadata_registry.as_ref()
     }
@@ -1299,15 +1335,7 @@ impl GraphTerm for AmplitudeGraphTerm {
                 .expected_scale(F(settings.kinematics.e_cm), model),
         );
 
-        let externals = settings
-            .kinematics
-            .externals
-            .get_dependent_externals(DependentMomentaConstructor::Amplitude(
-                &self.graph.get_external_signature(),
-            ))
-            .with_context(|| {
-                format!("when getting externals to build amplitude graph term for integrand for graph: {}", self.graph.name)
-            })?;
+        let externals = self.externals(settings)?;
 
         self.graph
             .param_builder
@@ -1341,26 +1369,7 @@ impl GraphTerm for AmplitudeGraphTerm {
             }
         }
 
-        self.graph
-            .param_builder
-            .m_uv_value(Complex::new_re(F(settings.general.m_uv)));
-
-        self.graph
-            .param_builder
-            .renormalization_localization_scale_value(Complex::new_re(F(settings
-                .general
-                .renormalization_localization_scale)));
-        self.graph
-            .param_builder
-            .mu_r_sq_value(Complex::new_re(F(settings.general.mu_r_sq())));
-        self.graph
-            .param_builder
-            .inverse_temperature_value(Complex::new_re(F(settings.general.inverse_temperature)));
-        self.graph
-            .param_builder
-            .numerator_sampling_scale_value(Complex::new_re(F(settings
-                .general
-                .numerator_sampling_scale)));
+        self.graph.param_builder.scale_values(&settings.general);
         if matches!(&settings.sampling,
             SamplingSettings::DiscreteGraphs(discrete)
                 if matches!(discrete.sampling_type, DiscreteGraphSamplingType::TropicalSampling(_)))
@@ -3072,6 +3081,12 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
                 .filter_map(|term| term.fixed_on_shell_spatial_velocity.as_ref())
                 .collect::<Vec<_>>(),
         )?;
+        // Before the first graph stores anything. Every graph has all parameters of the model, and
+        // the update of any of them would advise to generate again with the complex value: for a
+        // negative square that ends here too.
+        for term in &self.data.graph_terms {
+            term.validate_squared_masses(&self.settings, model)?;
+        }
 
         self.data.rotations = Some(
             Some(Rotation::new(RotationMethod::Identity))

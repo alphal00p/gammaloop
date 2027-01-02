@@ -25,7 +25,7 @@ use typed_index_collections::TiVec;
 use crate::cff::generation::ShiftRewrite;
 use crate::cff::surface::HsurfaceID;
 use crate::integrands::process::param_builder::{
-    FnMapEntry, ParamBuilderGraph, SplitPolarizations,
+    FnMapEntry, ParamBuilder, ParamBuilderGraph, SplitPolarizations,
 };
 use crate::model::{Model, ParticleId, UFOSymbol, VertexRuleIdGammaLoopExt};
 use crate::momentum::sample::{ExternalFourMomenta, ExternalIndex, LoopMomenta};
@@ -346,6 +346,47 @@ impl Graph {
                 self.name,
                 surface.to_atom(&[])
             ));
+        }
+        Ok(())
+    }
+
+    /// Refuse a line whose squared mass has a negative real part, before an amplitude or a
+    /// vacuum integral takes numbers.
+    ///
+    /// Energies `(q² + m²)^(1/2)` and logarithms of `m²` are evaluated on the principal branch,
+    /// which for `m² < 0` can be the side of `m² + i0`.
+    ///
+    /// The lines that pass `is_checked` are checked. A mass that is an expression is evaluated
+    /// with `parameters`: pass those of the numbers that follow. The graph stays as it is.
+    /// The check reads the masses in double precision: a cancellation in an expression can hide
+    /// a negative square that a run in higher precision sees.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error that names the graph, the edge and the value of its mass, for the first
+    /// such line.
+    pub fn validate_squared_masses(
+        &self,
+        model: &Model,
+        parameters: &ParamBuilder,
+        is_checked: impl Fn(&HedgePair) -> bool,
+    ) -> eyre::Result<()> {
+        for (pair, edge_id, edge) in self.iter_edges() {
+            if !is_checked(&pair) {
+                continue;
+            }
+            let Some(mass) = edge.data.mass.detached().value::<f64>(model, parameters) else {
+                continue;
+            };
+            // `|Im m| > |Re m|` is `Re m² < 0`. The root of -1 is evaluated as `6e-17 + i`.
+            if mass.im.0.abs() > mass.re.0.abs() {
+                return Err(eyre!(
+                    "Graph '{}' has mass '{}' = {mass} on edge {edge_id}, with the square {}. A squared mass with negative real part is unsupported here. For negative real m², the principal logarithm and, when |q|² + m² < 0, the principal energy can select the opposite boundary value from the Feynman prescription. Purely symbolic operations skip this check.",
+                    self.name,
+                    edge.data.mass_atom(model),
+                    mass * mass
+                ));
+            }
         }
         Ok(())
     }
@@ -1907,6 +1948,61 @@ mod tests {
         assert!(error.contains("unsupported complex mass"));
         assert!(error.contains("edge e0"));
         assert!(error.contains("complex-mass scheme"));
+        Ok(())
+    }
+
+    #[test]
+    fn amplitudes_refuse_a_squared_mass_with_a_negative_real_part() -> eyre::Result<()> {
+        test_initialise()?;
+        let model = load_generic_model("sm");
+        for (external, internal, refused) in [
+            ("0", "2", None),
+            ("0", "-2", None),
+            ("0", "2-𝑖/10", None),
+            ("2+𝑖/10", "2", None),
+            ("0", "𝑖", Some("e1")),
+            ("0", "1/10-2𝑖", Some("e1")),
+            ("𝑖", "2", Some("e0")),
+            // A scale and a parameter of the graph have the values of the run.
+            ("0", "1+𝑖*(gammalooprs::mUV-3)", None),
+            ("0", "1+𝑖*gammalooprs::mUV", Some("e1")),
+            ("0", "1+𝑖*(m1-5)", None),
+            ("0", "𝑖*m1", Some("e1")),
+        ] {
+            let mut graphs: Vec<Graph> = Graph::unit_numerator_fixtures(
+                &(format!(
+                    r#"digraph negative_square {{
+                    params="m1";
+                    ext [style=invis]; A [num=1]; B [num=1]; edge [num=1 particle="H"];
+                    ext -> A [id=0 mass="{external}"];
+                    A -> B [id=1 mass="{internal}"];
+                    A -> B [id=2 mass=0];
+                }}"#
+                )),
+                &model,
+            )?;
+            assert_eq!(graphs.len(), 1);
+            let graph = graphs.remove(0);
+            let mut parameters = graph.param_builder.clone();
+            parameters.m_uv_value(Complex::new_re(F(3.0)));
+            parameters.additional_params_value(&[F(5.0)])?;
+            // The graph is saved as before, also after a refusal.
+            let encoded = || bincode::encode_to_vec(&graph, bincode::config::standard());
+            let before = encoded()?;
+            for (is_paired, edge) in [(false, "e0"), (true, "e1")] {
+                let is_checked = |pair: &HedgePair| pair.is_paired() == is_paired;
+                let result = graph.validate_squared_masses(&model, &parameters, is_checked);
+                assert_eq!(encoded()?, before, "{external}, {internal}");
+                if refused != Some(edge) {
+                    result?;
+                    continue;
+                }
+                let error = result.unwrap_err().to_string();
+                for part in ["'negative_square'", &format!("on edge {edge}"), "real part"] {
+                    assert!(error.contains(part), "{external}, {internal}: {error}");
+                }
+            }
+        }
         Ok(())
     }
 

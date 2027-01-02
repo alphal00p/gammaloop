@@ -70,6 +70,8 @@ mod scalar_phase_conventions;
 mod smoke;
 #[path = "test_runs/spin_sums.rs"]
 mod spin_sums;
+#[path = "test_runs/squared_mass.rs"]
+mod squared_mass;
 #[path = "test_runs/test_3d_reps.rs"]
 mod test_3d_reps;
 #[path = "test_runs/test_integrated_uv_cts.rs"]

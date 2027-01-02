@@ -560,6 +560,10 @@ fn amplitude_graph_groups(
         .context("While constructing amplitude external momenta for integrand information")?;
     let e_cm = F(integrand.settings.kinematics.e_cm);
     let existence_tolerance = F(integrand.settings.subtraction.esurface_existence_threshold);
+    for graph_term in &integrand.data.graph_terms {
+        let graph = &graph_term.graph;
+        graph.validate_squared_masses(model, &graph.param_builder, |_| true)?;
+    }
     let real_mass_vectors = integrand
         .data
         .graph_terms
