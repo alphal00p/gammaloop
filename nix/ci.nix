@@ -30,7 +30,7 @@
       # Archive filtersets reject test() predicates, so apply this only when running.
       runFilter =
         if hasUfoWheel then null
-        else "not (test(=commands::import::model::tests::ufo_and_json_restrictions_preserve_model_content) or test(=commands::import::model::tests::fresh_sm_ufo_preserves_virtual_gauge_and_covariant_cut_states))";
+        else "not (test(=commands::import::model::tests::ufo_and_json_restrictions_preserve_model_content) or test(=commands::import::model::tests::fresh_sm_ufo_preserves_virtual_gauge_and_covariant_cut_states) or test(=commands::import::model::tests::json_files_keep_values_that_only_the_python_loader_reads) or test(=commands::import::model::tests::python_loader_output_with_raw_sources_loads))";
       packages = [
         "gammaloop-api"
         "gammaloop-tracing-filter"

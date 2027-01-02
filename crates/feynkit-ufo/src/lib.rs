@@ -154,6 +154,24 @@ pub enum UfoLoadError {
         #[source]
         source: serde_json::Error,
     },
+    /// A `.json` input that [`Model::check_json_keys`] refuses.
+    #[error("invalid model file '{}': {source}", path.display())]
+    SourceJson {
+        path: PathBuf,
+        #[source]
+        source: Box<ModelError>,
+    },
+    /// A model that the Python loader returned and that [`Model::from_json`] refuses. The
+    /// installed loader may be newer than this reader and write keys that it does not know.
+    #[error(
+        "could not read the model returned by ufo_model_loader {}: {source}",
+        loader_version.as_deref().unwrap_or("of unknown version")
+    )]
+    LoaderOutput {
+        loader_version: Option<String>,
+        #[source]
+        source: Box<ModelError>,
+    },
     #[error("could not deserialize the loaded model: {source}")]
     ModelJson {
         #[source]
@@ -207,25 +225,44 @@ fn load_model(
     let input_model_path = path.to_str().ok_or_else(|| UfoLoadError::NonUtf8Path {
         path: path.to_path_buf(),
     })?;
-    // The Python loader creates symbols while parsing parameter expressions.
-    // Declare their printers first, before even a forward reference can do so.
     let metadata_source = CString::new(include_str!("model_metadata.py")).unwrap();
-    let (labels, source_model, json_particles) = (|| {
-        PyModule::from_code(
+    // Resolve the path once, so that the file checked here is the one the Python loader opens.
+    // It stays a Python string, because the folders above a relative path need not be UTF-8.
+    let (metadata_module, model_path, json_text) = (|| {
+        let module = PyModule::from_code(
             py,
             &metadata_source,
             c"model_metadata.py",
             c"_model_metadata",
-        )?
-        .getattr("model_metadata")?
-        .call1((input_model_path,))?
-        .extract::<(
-            Vec<(String, DisplayNames)>,
-            Option<Py<PyAny>>,
-            Option<JsonParticleNumbers>,
-        )>()
+        )?;
+        let (model_path, json_text) = module
+            .getattr("resolve_model_path")?
+            .call1((input_model_path,))?
+            .extract::<(Py<PyAny>, Option<String>)>()?;
+        Ok((module, model_path, json_text))
     })()
     .map_err(|source| UfoLoadError::Load { source })?;
+    // The Python loader drops the keys it does not know and accepts more values than the Rust
+    // reader. Check the keys of the original text, and leave its values to the loader.
+    if let Some(json) = json_text.as_deref() {
+        Model::check_json_keys(json).map_err(|source| UfoLoadError::SourceJson {
+            path: path.to_path_buf(),
+            source: Box::new(source),
+        })?;
+    }
+    // The Python loader creates symbols while parsing parameter expressions.
+    // Declare their printers first, before even a forward reference can do so.
+    let (labels, source_model, json_particles) = metadata_module
+        .getattr("model_metadata")
+        .and_then(|read| read.call1((&model_path, json_text)))
+        .and_then(|metadata| {
+            metadata.extract::<(
+                Vec<(String, DisplayNames)>,
+                Option<Py<PyAny>>,
+                Option<JsonParticleNumbers>,
+            )>()
+        })
+        .map_err(|source| UfoLoadError::Load { source })?;
     // Validate the source quantum numbers before publishing parameter labels.
     // Python's own model serialization can reject a non-finite float first.
     let metadata = (|| -> Result<Result<Option<String>, UfoLoadError>, PyErr> {
@@ -342,7 +379,7 @@ fn load_model(
     // wrap_indices_in_lorentz_structures
     let kwargs = PyDict::new(py);
     kwargs
-        .set_item("input_model_path", input_model_path)
+        .set_item("input_model_path", model_path)
         .map_err(|source| UfoLoadError::Arguments { source })?;
     match options.restriction_name.as_deref() {
         Some(name) => kwargs.set_item("restriction_name", name),
@@ -366,7 +403,7 @@ fn load_model(
         .map_err(|source| UfoLoadError::Output { source })?;
 
     // to_json() -> String
-    let mut model_json = to_json(py, &py_model)?;
+    let model_json = to_json(py, &py_model)?;
     let card_json = to_json(py, &py_card)?;
 
     let enrich = || -> Result<String, serde_json::Error> {
@@ -407,13 +444,15 @@ fn load_model(
         }
         serde_json::to_string(&serialized)
     };
-    model_json = enrich().map_err(|source| UfoLoadError::ModelJson {
-        source: source.into(),
-    })?;
 
     // Deserialize into the standalone Rust types.
-    let model =
-        Model::from_json(&model_json).map_err(|source| UfoLoadError::ModelJson { source })?;
+    let model = enrich()
+        .map_err(ModelError::from)
+        .and_then(|model_json| Model::from_json(&model_json))
+        .map_err(|source| UfoLoadError::LoaderOutput {
+            loader_version: loader_version(py),
+            source: Box::new(source),
+        })?;
     let parameters = ParameterCard::from_json(&card_json)
         .map_err(|source| UfoLoadError::ParameterCardJson { source })?;
 
@@ -439,6 +478,14 @@ fn load_model(
     })
 }
 
+/// The version of the installed loader package, if its metadata can be found.
+fn loader_version(py: Python<'_>) -> Option<String> {
+    PyModule::import(py, "importlib.metadata")
+        .and_then(|metadata| metadata.call_method1("version", ("ufo-model-loader",)))
+        .and_then(|version| version.extract())
+        .ok()
+}
+
 fn to_json(py: Python<'_>, value: &Py<PyAny>) -> Result<String, UfoLoadError> {
     value
         .call_method0(py, "to_json")
@@ -449,8 +496,16 @@ fn to_json(py: Python<'_>, value: &Py<PyAny>) -> Result<String, UfoLoadError> {
 #[cfg(test)]
 mod tests {
     use std::ffi::CString;
+    use std::fs;
+    #[cfg(unix)]
+    use std::os::unix::fs as unix_fs;
+    use std::sync::Mutex;
+    #[cfg(unix)]
+    use std::{env, iter};
 
+    use pyo3::Bound;
     use pyo3::types::{PyDict, PyModule};
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -478,8 +533,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn forwards_options_and_deserializes_json() {
+    /// The tests share one interpreter, and with it the module table that holds the loader.
+    static LOADER: Mutex<()> = Mutex::new(());
+
+    /// Run `test` in an empty directory with a Python loader that returns `commands.output`,
+    /// `MODEL_JSON` unless a test replaces it, and records its arguments in `commands.seen`.
+    fn with_fake_loader(test: impl FnOnce(Python<'_>, &Path, &Bound<'_, PyModule>)) {
+        let _loader = LOADER.lock().unwrap();
         Python::initialize();
         Python::attach(|py| {
             let temporary = PyModule::import(py, "tempfile")
@@ -493,15 +553,12 @@ mod tests {
                 .unwrap()
                 .extract::<PathBuf>()
                 .unwrap();
-            let model_path = directory.join("scalar.json");
-            std::fs::write(&model_path, MODEL_JSON).unwrap();
             let code = format!(
                 r#"
 import contextlib
 import sys
 import types
 
-MODEL_JSON = {MODEL_JSON:?}
 CARD_JSON = '{{"mass":[2.5,0.0]}}'
 seen = {{}}
 
@@ -514,7 +571,7 @@ class JsonValue:
 
 def load_model(**kwargs):
     seen.update(kwargs)
-    return JsonValue(MODEL_JSON), JsonValue(CARD_JSON)
+    return JsonValue(commands.output), JsonValue(CARD_JSON)
 
 package = types.ModuleType("ufo_model_loader")
 package.__path__ = []
@@ -530,6 +587,7 @@ raw.imported_ufo_module = imported_ufo_module
 commands = types.ModuleType("ufo_model_loader.commands")
 commands.load_model = load_model
 commands.seen = seen
+commands.output = {MODEL_JSON:?}
 package.commands = commands
 package.common = common
 package.raw = raw
@@ -546,6 +604,38 @@ sys.modules["ufo_model_loader.raw"] = raw
                 c"feynkit_ufo_test",
             )
             .unwrap();
+
+            let commands = PyModule::import(py, "ufo_model_loader.commands").unwrap();
+            test(py, &directory, &commands);
+
+            let modules = PyModule::import(py, "sys")
+                .unwrap()
+                .getattr("modules")
+                .unwrap()
+                .cast_into::<PyDict>()
+                .unwrap();
+            for module in ["", ".commands", ".common", ".raw"] {
+                modules
+                    .del_item(format!("ufo_model_loader{module}"))
+                    .unwrap();
+            }
+            temporary.call_method0("cleanup").unwrap();
+        });
+    }
+
+    fn seen<'py>(commands: &Bound<'py, PyModule>) -> Bound<'py, PyDict> {
+        commands
+            .getattr("seen")
+            .unwrap()
+            .cast_into::<PyDict>()
+            .unwrap()
+    }
+
+    #[test]
+    fn forwards_options_and_deserializes_json() {
+        with_fake_loader(|py, directory, commands| {
+            let model_path = directory.join("scalar.json");
+            fs::write(&model_path, MODEL_JSON).unwrap();
 
             let loader = UfoLoader::new()
                 .restriction_name("massless")
@@ -575,12 +665,7 @@ sys.modules["ufo_model_loader.raw"] = raw
                 }
             );
 
-            let commands = PyModule::import(py, "ufo_model_loader.commands").unwrap();
-            let seen = commands
-                .getattr("seen")
-                .unwrap()
-                .cast_into::<PyDict>()
-                .unwrap();
+            let seen = seen(commands);
             assert_eq!(
                 seen.get_item("input_model_path")
                     .unwrap()
@@ -620,7 +705,7 @@ sys.modules["ufo_model_loader.raw"] = raw
             file_model["particles"][0]["charge"] = (2.0 / 3.0).into();
             file_model["particles"][0]["y_charge"] = (1.0 / 3.0).into();
             file_model["particles"][0]["y_charge_right"] = serde_json::Value::Null;
-            std::fs::write(&model_path, file_model.to_string()).unwrap();
+            fs::write(&model_path, file_model.to_string()).unwrap();
             let file = loader.load(py, &model_path).unwrap();
             let s = file.model.particle("s").unwrap();
             assert_eq!(s.charge.to_string(), "2/3");
@@ -632,7 +717,7 @@ sys.modules["ufo_model_loader.raw"] = raw
                 ("1/1000001", "1/1000001"),
             ] {
                 file_model["particles"][0]["charge"] = spelling.into();
-                std::fs::write(&model_path, file_model.to_string()).unwrap();
+                fs::write(&model_path, file_model.to_string()).unwrap();
                 let file = loader.load(py, &model_path).unwrap();
                 assert_eq!(
                     file.model.particle("s").unwrap().charge.to_string(),
@@ -640,7 +725,7 @@ sys.modules["ufo_model_loader.raw"] = raw
                 );
             }
             file_model["particles"][0]["charge"] = "1/-3".into();
-            std::fs::write(&model_path, file_model.to_string()).unwrap();
+            fs::write(&model_path, file_model.to_string()).unwrap();
             let error = loader.load(py, &model_path).unwrap_err();
             assert!(
                 error
@@ -648,7 +733,7 @@ sys.modules["ufo_model_loader.raw"] = raw
                     .contains("field 'charge' for particle 's'")
             );
             file_model["particles"][0]["charge"] = 0.6666666.into();
-            std::fs::write(&model_path, file_model.to_string()).unwrap();
+            fs::write(&model_path, file_model.to_string()).unwrap();
             assert!(matches!(
                 loader.load(py, &model_path),
                 Err(UfoLoadError::JsonQuantumNumber { particle, field: "charge", .. })
@@ -668,7 +753,7 @@ sys.modules["ufo_model_loader.raw"] = raw
             ).unwrap();
             modules.set_item("scalar", &source).unwrap();
             let model_directory = directory.join("scalar");
-            std::fs::create_dir(&model_directory).unwrap();
+            fs::create_dir(&model_directory).unwrap();
             let exact = loader.load(py, &model_directory).unwrap();
             assert_eq!(
                 exact
@@ -740,11 +825,194 @@ sys.modules["ufo_model_loader.raw"] = raw
             }
             assert!(seen.is_empty(), "invalid source reached the Python loader");
             modules.del_item("scalar").unwrap();
-            modules.del_item("ufo_model_loader.commands").unwrap();
-            modules.del_item("ufo_model_loader.raw").unwrap();
-            modules.del_item("ufo_model_loader.common").unwrap();
-            modules.del_item("ufo_model_loader").unwrap();
-            temporary.call_method0("cleanup").unwrap();
+        });
+    }
+
+    /// A model file with an entry in every list of the format.
+    fn definition() -> Value {
+        let mut definition: Value =
+            serde_json::from_str(&Model::phi4().to_json().unwrap()).unwrap();
+        definition["functions"] = json!([{"name": "f", "arguments": ["x"], "expression": "x"}]);
+        definition["form_factors"] = json!([{"name": "F", "type": "real", "value": "f(2)"}]);
+        definition
+    }
+
+    fn refusal(py: Python<'_>, path: &Path) -> String {
+        UfoLoader::new().load(py, path).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn a_model_file_is_checked_before_the_python_loader_rewrites_it() {
+        with_fake_loader(|py, directory, commands| {
+            let definition = definition();
+            let mut misspelled = vec![definition.clone()];
+            misspelled[0]["restricton"] = json!("default");
+            for (list, entries) in definition.as_object().unwrap() {
+                if entries.get(0).is_some_and(Value::is_object) {
+                    let mut candidate = definition.clone();
+                    candidate[list][0]["restricton"] = json!("default");
+                    misspelled.push(candidate);
+                }
+            }
+            assert_eq!(misspelled.len(), 10, "the model object and its nine lists");
+            let text = definition.to_string();
+            let unknown = "unknown field `restricton`";
+            let mut cases: Vec<(String, &str)> = misspelled
+                .iter()
+                .map(|candidate| (candidate.to_string(), unknown))
+                .collect();
+            // Python keeps the last of two equal keys and would hide the first list.
+            cases.push((
+                text.replacen('{', r#"{"particles":[{"restricton":null}],"#, 1),
+                unknown,
+            ));
+            cases.push((
+                text.replacen('{', r#"{"particles":[],"#, 1),
+                "duplicate field `particles`",
+            ));
+            cases.push((
+                text.replacen(r#""pdg_code""#, r#""pdg_code":7,"pdg_code""#, 1),
+                "duplicate field `pdg_code`",
+            ));
+            cases.push((
+                text.replacen('{', r#"{"schema_version":99,"schema_version":1,"#, 1),
+                "duplicate field `schema_version`",
+            ));
+            // Another version of the format need not have the lists of this one.
+            for (version, expected) in [
+                (0, "unsupported model schema version 0; expected 1"),
+                (2, "unsupported model schema version 2; expected 1"),
+                (99, "unsupported model schema version 99; expected 1"),
+            ] {
+                cases.push((
+                    format!(r#"{{"restricton":null,"schema_version":{version}}}"#),
+                    expected,
+                ));
+            }
+            for version in ["null", "1.0", "\"1\"", "-1"] {
+                cases.push((
+                    text.replacen('{', &format!(r#"{{"schema_version":{version},"#), 1),
+                    "expected u32",
+                ));
+            }
+
+            // The loader takes the suffix in any case of letters.
+            for name in ["model.json", "model.JSON"] {
+                let path = directory.join(name);
+                for (json, expected) in &cases {
+                    fs::write(&path, json).unwrap();
+                    let error = refusal(py, &path);
+                    assert!(error.contains(expected), "{expected}: {error}");
+                    assert!(error.contains(path.to_str().unwrap()), "{error}");
+                }
+                assert!(seen(commands).is_empty(), "a refused file was loaded");
+                for key in [
+                    r#""schema_version":1"#,
+                    r#""raw_ufo":{"schema_version":2}"#,
+                    r#""raw_ufo_error":null"#,
+                ] {
+                    fs::write(&path, text.replacen('{', &format!("{{{key},"), 1)).unwrap();
+                    UfoLoader::new().load(py, &path).unwrap();
+                }
+                seen(commands).clear();
+            }
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_checked_model_file_is_the_one_the_python_loader_opens() {
+        with_fake_loader(|py, directory, commands| {
+            // `link/../model.json` is `work/model.json` once the `..` is removed from the text,
+            // as the loader does for a relative path, and `data/model.json` behind the link.
+            let [work, data] = ["work", "data"].map(|name| directory.join(name));
+            fs::create_dir(&work).unwrap();
+            fs::create_dir_all(data.join("target")).unwrap();
+            unix_fs::symlink(data.join("target"), work.join("link")).unwrap();
+            let absolute = work.join("link/../model.json");
+            let depth = env::current_dir().unwrap().components().count() - 1;
+            let relative: PathBuf = iter::repeat_n(Path::new(".."), depth)
+                .chain([absolute.strip_prefix("/").unwrap()])
+                .collect();
+
+            let charged = |charge: &str| {
+                let mut model: Value = serde_json::from_str(MODEL_JSON).unwrap();
+                model["particles"][0]["charge"] = json!(charge);
+                model
+            };
+            let valid = charged("1/2");
+            let mut misspelled = valid.clone();
+            misspelled["particles"][0]["restricton"] = json!("default");
+            for (path, opened, other, resolved) in [
+                (&relative, &work, &data, &work.join("model.json")),
+                (&absolute, &data, &work, &absolute),
+            ] {
+                // The charges are read from the file, not from the output of the Python loader.
+                fs::write(opened.join("model.json"), valid.to_string()).unwrap();
+                fs::write(other.join("model.json"), charged("1/4").to_string()).unwrap();
+                let loaded = UfoLoader::new().load(py, path).unwrap();
+                assert_eq!(
+                    loaded.model.particle("s").unwrap().charge.to_string(),
+                    "1/2"
+                );
+
+                fs::write(opened.join("model.json"), misspelled.to_string()).unwrap();
+                fs::write(other.join("model.json"), valid.to_string()).unwrap();
+                let error = refusal(py, path);
+                assert!(error.contains("unknown field `restricton`"), "{error}");
+                assert!(error.contains(path.to_str().unwrap()), "{error}");
+
+                fs::write(opened.join("model.json"), valid.to_string()).unwrap();
+                fs::write(other.join("model.json"), misspelled.to_string()).unwrap();
+                let loaded = UfoLoader::new().load(py, path).unwrap();
+                assert_eq!(&loaded.diagnostics.source, path);
+                let input: PathBuf = seen(commands)
+                    .get_item("input_model_path")
+                    .unwrap()
+                    .unwrap()
+                    .extract()
+                    .unwrap();
+                assert_eq!(&input, resolved);
+            }
+        });
+    }
+
+    #[test]
+    fn a_refused_loader_output_names_the_key_and_the_loader_version() {
+        with_fake_loader(|py, directory, commands| {
+            let path = directory.join("scalar.json");
+            fs::write(&path, MODEL_JSON).unwrap();
+            let mut output: Value = serde_json::from_str(MODEL_JSON).unwrap();
+            output["particles"][0]["display_hint"] = json!("wavy");
+            commands.setattr("output", output.to_string()).unwrap();
+
+            // The installed package, if there is one, must not decide the result.
+            let metadata = PyModule::import(py, "importlib.metadata").unwrap();
+            let version = metadata.getattr("version").unwrap();
+            let lookups = PyModule::from_code(
+                py,
+                c"
+from importlib.metadata import PackageNotFoundError
+
+def missing(name):
+    raise PackageNotFoundError(name)
+
+def installed(name):
+    return {'ufo-model-loader': '1.2.3'}[name]
+",
+                c"lookups.py",
+                c"lookups",
+            )
+            .unwrap();
+            for (lookup, expected) in [("missing", "unknown version"), ("installed", "1.2.3")] {
+                metadata
+                    .setattr("version", lookups.getattr(lookup).unwrap())
+                    .unwrap();
+                let error = refusal(py, &path);
+                assert!(error.contains("unknown field `display_hint`"), "{error}");
+                assert!(error.contains(expected), "{error}");
+            }
+            metadata.setattr("version", version).unwrap();
         });
     }
 }

@@ -233,6 +233,9 @@ depends = ["docs/products/feynkit/content/quickstart-python.typ:5"]
 [cell."docs/products/feynkit/content/quickstart-python.typ:7"]
 depends = []
 
+[cell."docs/products/feynkit/content/quickstart-python.typ:8"]
+depends = []
+
 [cell."docs/products/feynkit/content/showcase-cff.typ:1"]
 depends = ["docs/products/feynkit/content/api.typ:3"]
 

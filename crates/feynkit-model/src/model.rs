@@ -8,6 +8,7 @@ use linnet::half_edge::algorithms::DirectionBasis;
 use linnet::half_edge::algorithms::topological_order::TopoError;
 use linnet::half_edge::builder::HedgeGraphBuilder;
 use linnet::half_edge::involution::Orientation;
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use symbolica::atom::{Atom, AtomCore, AtomView, NamespacedSymbol, Symbol, UserData};
 use symbolica::domains::rational::Rational;
@@ -23,12 +24,14 @@ use crate::{
 };
 
 mod builtins;
+mod format;
 mod half_edge_index;
 mod parameter_print;
 pub(crate) mod quantum_number;
 mod quantum_number_token;
 mod tex_label;
 
+use format::SCHEMA_VERSION;
 pub use half_edge_index::{HalfEdgeIndexKind, HalfEdgeIndexSlot};
 pub use parameter_print::ParameterMathMl;
 use tex_label::TexLabel;
@@ -94,6 +97,7 @@ fn is_even_in_momentum(denominator: &Atom) -> bool {
 /// The UFO convention stores twice the spin plus one (scalar = 1, spinor = 2,
 /// vector = 3, and tensor = 5).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ParticleDefinition {
     pub pdg_code: i64,
     pub name: String,
@@ -135,6 +139,7 @@ pub(crate) struct ParticleDefinition {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PropagatorDefinition {
     pub name: String,
     pub particle: String,
@@ -143,6 +148,7 @@ pub(crate) struct PropagatorDefinition {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct LorentzStructureDefinition {
     pub name: String,
     pub spins: Vec<i64>,
@@ -150,6 +156,7 @@ pub(crate) struct LorentzStructureDefinition {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct CouplingDefinition {
     pub name: String,
     pub expression: String,
@@ -176,6 +183,7 @@ pub enum ParameterType {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ParameterDefinition {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -196,6 +204,7 @@ pub(crate) struct ParameterDefinition {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Order {
     pub name: String,
     pub expansion_order: i64,
@@ -203,6 +212,7 @@ pub struct Order {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct VertexRuleDefinition {
     pub name: String,
     pub particles: Vec<String>,
@@ -213,6 +223,7 @@ pub(crate) struct VertexRuleDefinition {
 
 /// A callable function declared by a UFO model.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ModelFunctionDefinition {
     pub name: String,
     #[serde(default)]
@@ -222,6 +233,7 @@ pub(crate) struct ModelFunctionDefinition {
 
 /// Metadata for a UFO form factor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ModelFormFactorDefinition {
     pub name: String,
     #[serde(rename = "type")]
@@ -231,6 +243,7 @@ pub(crate) struct ModelFormFactorDefinition {
 
 /// Serializable data from which a validated [`Model`] is constructed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ModelDefinition {
     pub name: String,
     pub restriction: Option<String>,
@@ -247,6 +260,19 @@ pub(crate) struct ModelDefinition {
     pub functions: Vec<ModelFunctionDefinition>,
     #[serde(default)]
     pub form_factors: Vec<ModelFormFactorDefinition>,
+    /// Always the supported version. It is not written, so fingerprints do not depend on it.
+    #[serde(
+        default = "format::schema_version",
+        deserialize_with = "format::supported_version",
+        skip_serializing
+    )]
+    pub schema_version: u32,
+    /// The original sources of a UFO model, which `ufo_model_loader` may add to its output.
+    #[serde(default, skip_serializing)]
+    pub raw_ufo: IgnoredAny,
+    /// The reason for which `ufo_model_loader` could not add them.
+    #[serde(default, skip_serializing)]
+    pub raw_ufo_error: IgnoredAny,
 }
 
 macro_rules! entity_id {
@@ -938,6 +964,9 @@ impl Model {
             vertex_rules: Vec::new(),
             functions: Vec::new(),
             form_factors: Vec::new(),
+            schema_version: SCHEMA_VERSION,
+            raw_ufo: IgnoredAny,
+            raw_ufo_error: IgnoredAny,
         })
         .expect("an empty model definition is valid")
     }
@@ -1458,15 +1487,64 @@ impl Model {
     /// `UFO::complexconjugate` helper in parameter and coupling expressions to
     /// builtin conjugation. Declared functions and customized symbols are retained.
     ///
+    /// The file may name the version of its format with `"schema_version": 1`; a file without
+    /// it has that version. The keys `raw_ufo` and `raw_ufo_error`, which the Python package
+    /// `ufo_model_loader` may add, are accepted and not kept. [`Self::to_json`] writes none of
+    /// the three.
+    ///
     /// ```
-    /// use feynkit_model::Model;
+    /// use feynkit_model::{Model, ModelError};
     /// let model = Model::standard_model();
     /// let restored = Model::from_json(&model.to_json()?)?;
     /// assert_eq!(restored.fingerprint(), model.fingerprint());
+    ///
+    /// let newer = model.to_json()?.replacen('{', r#"{"schema_version":2,"#, 1);
+    /// assert!(matches!(
+    ///     Model::from_json(&newer),
+    ///     Err(ModelError::UnsupportedSchemaVersion { expected: 1, found: 2 })
+    /// ));
+    /// # Ok::<(), ModelError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelError::UnsupportedSchemaVersion`] for a JSON object with one
+    /// `schema_version` that is a `u32` other than 1, whatever its other keys are. Returns
+    /// [`ModelError::Json`] for text that is not JSON, for a version of another type, and for a
+    /// missing, unknown or repeated key on the model object or on one of its entries. Other errors
+    /// report inconsistent definitions and expressions that cannot be parsed.
+    pub fn from_json(json: &str) -> Result<Self, ModelError> {
+        let definition =
+            serde_json::from_str(json).map_err(|error| format::read_error(json, error))?;
+        Self::new(definition)
+    }
+
+    /// Check the version and the keys of a model file without reading its values.
+    ///
+    /// This is for adapters that give the file to another reader first, which may drop the keys
+    /// it does not know and may accept values that [`Self::from_json`] does not. The keys of the
+    /// model object and of the entries of its lists are compared, as they are written, with
+    /// those that [`Self::from_json`] accepts. A value in place of a list or of an entry is left
+    /// to the other reader. No model is built and no symbol is created.
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// let file = r#"{"name":"toy","parameters":[{"name":"g","value":"to be filled in"}]}"#;
+    /// Model::check_json_keys(file)?;
+    ///
+    /// let misspelled = file.replace("value", "valeu");
+    /// let error = Model::check_json_keys(&misspelled).unwrap_err();
+    /// assert!(error.to_string().contains("unknown field `valeu`"));
     /// # Ok::<(), feynkit_model::ModelError>(())
     /// ```
-    pub fn from_json(json: &str) -> Result<Self, ModelError> {
-        Self::new(serde_json::from_str(json)?)
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelError::UnsupportedSchemaVersion`] as [`Self::from_json`] does, and
+    /// [`ModelError::Json`] for text that is not JSON, for a version of another type, and for an
+    /// unknown or repeated key.
+    pub fn check_json_keys(json: &str) -> Result<(), ModelError> {
+        format::check_keys(json)
     }
 
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self, ModelError> {
@@ -1627,6 +1705,9 @@ impl Model {
                     value: form_factor.value.as_ref().map(&expression),
                 })
                 .collect(),
+            schema_version: SCHEMA_VERSION,
+            raw_ufo: IgnoredAny,
+            raw_ufo_error: IgnoredAny,
         }
     }
 

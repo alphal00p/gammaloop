@@ -1,6 +1,8 @@
 use clap::Args;
 use color_eyre::Result;
 use colored::Colorize;
+#[cfg(feature = "ufo-import")]
+use eyre::Report;
 use eyre::{eyre, Context};
 use gammalooprs::utils::F;
 #[cfg(feature = "ufo-import")]
@@ -103,9 +105,11 @@ pub(crate) fn load_ufo_model(
         let loader = UfoLoader::new()
             .simplify_model(simplify_model)
             .restriction_name(restriction_name.as_deref().unwrap_or("full"));
-        let loaded = loader
-            .load(py, path)
-            .wrap_err_with(|| format!("Failed to load UFO model from {}", path.display()))?;
+        // The Python API shows only the outermost message, so that one names the cause.
+        let loaded = loader.load(py, path).map_err(|error| {
+            let message = format!("Failed to load UFO model from {}: {error}", path.display());
+            Report::new(error).wrap_err(message)
+        })?;
 
         Ok((loaded.model, loaded.parameters.into()))
     })
@@ -1557,6 +1561,115 @@ mod tests {
             );
             result
         })?;
+        Ok(())
+    }
+
+    #[cfg(feature = "ufo-import")]
+    #[test]
+    fn json_files_keep_values_that_only_the_python_loader_reads() -> Result<()> {
+        test_initialise()?;
+        let root = tempdir()?;
+        let path = root.path().join("python_values.json");
+        fs::write(
+            root.path().join("restrict_card.json"),
+            r#"{"g": [2.5, 0.0]}"#,
+        )?;
+        // `g` has no value before the card is applied. The expressions, the one-component
+        // value, the map of orders and the decimal charges are Python loader input.
+        let text = r#"{
+            "name": "python_values", "restriction": null,
+            "orders": [{"name": "QED", "expansion_order": 99, "hierarchy": 1}],
+            "parameters": [
+                {"name": "ZERO", "lhablock": null, "lhacode": null, "nature": "internal",
+                 "parameter_type": "real", "value": [0.0, 0.0], "expression": "0.0"},
+                {"name": "g", "lhablock": "SMINPUTS", "lhacode": [1], "nature": "external",
+                 "parameter_type": "real", "value": null, "expression": null},
+                {"name": "mass", "lhablock": "MASS", "lhacode": [1], "nature": "external",
+                 "parameter_type": "real", "value": [1.5], "expression": null},
+                {"name": "half", "lhablock": null, "lhacode": null, "nature": "internal",
+                 "parameter_type": "real", "value": null, "expression": "0.5*g"},
+                {"name": "cosine", "lhablock": null, "lhacode": null, "nature": "internal",
+                 "parameter_type": "complex", "value": null, "expression": "cmath.cos(half)"}
+            ],
+            "particles": [
+                {"pdg_code": 9000001, "name": "s", "antiname": "s~", "spin": 1, "color": 1,
+                 "mass": "mass", "width": "ZERO", "texname": "s", "antitexname": "s~",
+                 "charge": "0.5", "y_charge": "1e-3", "ghost_number": 0, "lepton_number": 0},
+                {"pdg_code": -9000001, "name": "s~", "antiname": "s", "spin": 1, "color": 1,
+                 "mass": "mass", "width": "ZERO", "texname": "s~", "antitexname": "s",
+                 "charge": "-0.5", "y_charge": "-1e-3", "ghost_number": 0, "lepton_number": 0}
+            ],
+            "propagators": [],
+            "lorentz_structures": [{"name": "SSSS", "spins": [1, 1, 1, 1], "structure": "1"}],
+            "couplings": [
+                {"name": "GC_1", "expression": "0.5*g", "orders": {"QED": 1}, "value": null}
+            ],
+            "vertex_rules": [
+                {"name": "V_1", "particles": ["s~", "s", "s~", "s"], "color_structures": ["1"],
+                 "lorentz_structures": ["SSSS"], "couplings": [["GC_1"]]}
+            ]
+        }"#;
+        let load = |text: &str| {
+            fs::write(&path, text)?;
+            load_ufo_model(&path, Some("card".into()), false)
+        };
+
+        let (model, card) = load(text)?;
+        assert_eq!(card[&"g".into()].re, F(2.5));
+        for (name, expected) in [("mass", 1.5), ("half", 1.25), ("cosine", 1.25_f64.cos())] {
+            let value = model.get_parameter(name).value.unwrap();
+            assert!((value.re - expected).abs() < 1.0e-14, "{name}: {value}");
+        }
+        let coupling = &model.couplings()[0];
+        assert_eq!(coupling.value.unwrap().re, 1.25);
+        assert_eq!(coupling.orders["QED"], 1);
+        let particle = model.particle("s")?;
+        assert_eq!(particle.charge, Rational::from((1, 2)));
+        assert_eq!(particle.y_charge, Some(Rational::from((1, 1000))));
+
+        for (valid, refused, cause) in [
+            (
+                "\"antitexname\"",
+                "\"antitexnam\"",
+                "unknown field `antitexnam`",
+            ),
+            (
+                "{",
+                "{\"schema_version\": 99,",
+                "unsupported model schema version 99; expected 1",
+            ),
+            (
+                "\"0.5\"",
+                "0.6666666",
+                "invalid model JSON field 'charge' for particle 's'",
+            ),
+        ] {
+            let error = load(&text.replacen(valid, refused, 1))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(cause), "{error}");
+            assert!(error.contains(path.to_str().unwrap()), "{error}");
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "ufo-import")]
+    #[test]
+    fn python_loader_output_with_raw_sources_loads() -> Result<()> {
+        test_initialise()?;
+        let path = api::test_workspace_root().join("assets/models/ufo/scalars");
+        let (imported, _) = load_ufo_model(&path, None, true)?;
+        let output: String = Python::attach(|py| {
+            py.import("ufo_model_loader.commands")?
+                .call_method1("load_model", (path.to_str().unwrap(), "full", true, true))?
+                .get_item(0)?
+                .call_method0("to_json")?
+                .extract()
+        })?;
+        assert!(output.contains("\"raw_ufo\""));
+        let model = Model::from_json(&output)?;
+        assert_eq!(model.vertex_rules().len(), imported.vertex_rules().len());
+        assert!(!model.to_json()?.contains("raw_ufo"));
         Ok(())
     }
 }

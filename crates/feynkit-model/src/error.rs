@@ -143,6 +143,12 @@ pub enum ModelError {
     },
     #[error("invalid JSON: {0}")]
     Json(#[from] serde_json::Error),
+    /// A model file whose `schema_version` is a `u32`, but not the version read here. A version
+    /// of another type is a [`Self::Json`] error. See [`Model::from_json`].
+    ///
+    /// [`Model::from_json`]: crate::Model::from_json
+    #[error("unsupported model schema version {found}; expected {expected}")]
+    UnsupportedSchemaVersion { expected: u32, found: u32 },
     #[error(
         "could not parse {kind} '{name}' field '{field}' as a symbolic expression: {message}; expression: {expression}"
     )]
