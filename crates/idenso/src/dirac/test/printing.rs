@@ -115,7 +115,7 @@ const EXPECTED: &[(&str, &str, &str)] = &[
     (
         "gamma0",
         "mathml",
-        "<mrow><mmultiscripts><mrow><msub><mi>γ</mi><mn>0</mn></msub></mrow><mrow data-symbolica-path=\"0\"><mrow data-symbolica-path=\"0/1\"><mi>a</mi></mrow></mrow><none/><mrow data-symbolica-path=\"1\"><mrow data-symbolica-path=\"1/1\"><mi>b</mi></mrow></mrow><none/></mmultiscripts></mrow>",
+        "<mrow><mmultiscripts><mrow><mrow><mo stretchy=\"false\">(</mo></mrow><mrow><msub><mi>γ</mi><mn>0</mn></msub></mrow><mrow><mo stretchy=\"false\">)</mo></mrow></mrow><mrow data-symbolica-path=\"0\"><mrow data-symbolica-path=\"0/1\"><mi>a</mi></mrow></mrow><none/><mrow data-symbolica-path=\"1\"><mrow data-symbolica-path=\"1/1\"><mi>b</mi></mrow></mrow><none/></mmultiscripts></mrow>",
     ),
     ("gamma5", "default", "gamma5(bis(4,1),bis(4,2))"),
     (
@@ -140,7 +140,7 @@ const EXPECTED: &[(&str, &str, &str)] = &[
     (
         "gamma5",
         "mathml",
-        "<mrow><mmultiscripts><mrow><msub><mi>γ</mi><mn>5</mn></msub></mrow><mrow data-symbolica-path=\"0\"><mrow data-symbolica-path=\"0/1\"><mi>a</mi></mrow></mrow><none/><mrow data-symbolica-path=\"1\"><mrow data-symbolica-path=\"1/1\"><mi>b</mi></mrow></mrow><none/></mmultiscripts></mrow>",
+        "<mrow><mmultiscripts><mrow><mrow><mo stretchy=\"false\">(</mo></mrow><mrow><msub><mi>γ</mi><mn>5</mn></msub></mrow><mrow><mo stretchy=\"false\">)</mo></mrow></mrow><mrow data-symbolica-path=\"0\"><mrow data-symbolica-path=\"0/1\"><mi>a</mi></mrow></mrow><none/><mrow data-symbolica-path=\"1\"><mrow data-symbolica-path=\"1/1\"><mi>b</mi></mrow></mrow><none/></mmultiscripts></mrow>",
     ),
     ("projp", "default", "projp(bis(4,1),bis(4,2))"),
     (
@@ -248,7 +248,7 @@ const EXPECTED: &[(&str, &str, &str)] = &[
     (
         "gamma5^2",
         "mathml",
-        "<msup><mrow data-symbolica-path=\"0\"><mrow><mmultiscripts><mrow><msub><mi>γ</mi><mn>5</mn></msub></mrow><mrow data-symbolica-path=\"0/0\"><mrow data-symbolica-path=\"0/0/1\"><mi>a</mi></mrow></mrow><none/><mrow data-symbolica-path=\"0/1\"><mrow data-symbolica-path=\"0/1/1\"><mi>b</mi></mrow></mrow><none/></mmultiscripts></mrow></mrow><mrow><mn>2</mn></mrow></msup>",
+        "<msup><mrow data-symbolica-path=\"0\"><mrow><mmultiscripts><mrow><mrow><mo stretchy=\"false\">(</mo></mrow><mrow><msub><mi>γ</mi><mn>5</mn></msub></mrow><mrow><mo stretchy=\"false\">)</mo></mrow></mrow><mrow data-symbolica-path=\"0/0\"><mrow data-symbolica-path=\"0/0/1\"><mi>a</mi></mrow></mrow><none/><mrow data-symbolica-path=\"0/1\"><mrow data-symbolica-path=\"0/1/1\"><mi>b</mi></mrow></mrow><none/></mmultiscripts></mrow></mrow><mrow><mn>2</mn></mrow></msup>",
     ),
     ("a*projp+x", "default", "a*projp(bis(4,1),bis(4,2))+x"),
     (
@@ -339,7 +339,7 @@ const EXPECTED: &[(&str, &str, &str)] = &[
     (
         "transposed",
         "mathml",
-        "<mrow><msup><mmultiscripts><mrow><mi>γ</mi></mrow><none/><mrow data-symbolica-path=\"2\"><mi>mu</mi></mrow></mmultiscripts><mi mathvariant=\"normal\">T</mi></msup></mrow>",
+        "<mrow><msup><mrow><mrow><mo stretchy=\"false\">(</mo></mrow><mmultiscripts><mrow><mi>γ</mi></mrow><none/><mrow data-symbolica-path=\"2\"><mi>mu</mi></mrow></mmultiscripts><mrow><mo stretchy=\"false\">)</mo></mrow></mrow><mi mathvariant=\"normal\">T</mi></msup></mrow>",
     ),
 ];
 

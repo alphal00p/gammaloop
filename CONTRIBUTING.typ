@@ -901,7 +901,9 @@ target layout and honor `CARGO_TARGET_DIR` and `--target-dir`. Without the
 template, the worker keeps them in its state directory. Hybrid's local linker
 can read the external build directory. Promoted results run in a Nix sandbox. Use
 `just backend=dyndrv clean` to discard the Hybrid build directory before
-measuring cold compiler reuse. Cargo owns the final files in an external target
+measuring cold compiler reuse. It preserves the shared incremental baseline, so
+also set `CARGO_DYNDRV_SHARED_INCREMENTAL=0` or `CARGO_INCREMENTAL=0` for cold
+incremental measurements. Cargo owns the final files in an external target
 directory.
 
 The audited worker is available via `CARGO_DYNDRV_MODE=nix` with explicit
@@ -963,9 +965,14 @@ Cargo's profiles and `CARGO_INCREMENTAL` select incremental compilation.
 The audited worker owns and retains each compiler's incremental
 state alongside its output. Failed builds retain incremental backing too, so
 collection cannot silently invalidate a Cargo-fresh dependency or cache.
-`CARGO_INCREMENTAL=0` explicitly disables it. The diagnostic
-`CARGO_DYNDRV_OBSERVE_INCREMENTAL=1` records actual object reuse; its additional
-hashing and held descriptors are excluded from normal performance claims.
+`CARGO_INCREMENTAL=0` explicitly disables it. Hybrid shares a per-user
+incremental baseline between worktrees by default when Cargo's build directory is
+external; otherwise it reports that sharing is disabled and keeps private state.
+Set `CARGO_DYNDRV_SHARED_INCREMENTAL=0` to opt out.
+
+The diagnostic `CARGO_DYNDRV_OBSERVE_INCREMENTAL=1` records actual object reuse;
+its additional hashing and held descriptors are excluded from normal performance
+claims.
 
 Compiler requests retain their complete owning source root, compiler dependencies
 and their source roots, declared generated inputs and additional roots referenced

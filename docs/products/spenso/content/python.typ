@@ -231,6 +231,32 @@ view = network.render(config=RenderSettings(
 display(view)
 ```
 
+`render`, `to_html` and `to_linnest` also take the `DisplaySettings` of the other tensor
+displays, which style the nodes and the tensor-index edges, and an option to show half-edge IDs:
+
+```python
+from symbolica.community.tensor import DisplaySettings
+
+network.render(
+    settings=DisplaySettings(index_style="graph", show_dimensions=True),
+    show_half_edge_index=True,
+)
+```
+
+An edge between two tensor slots is a single tensor index, which labels the middle of the edge.
+`show_half_edge_index` adds the ID $h_k$ to every half-edge, on tensor slots and on expression
+dependencies.
+
+Hovering a slot half-edge shows a compact card: the index, representation and dimension of its own
+slot, such as `cof*(3)`, the tensor and its position among the slots there, its side of the edge, and
+its duality and metric. Clicking pins the card and adds the exact slot, such as `dind(cof(3, i))`, the
+node and the other half-edge of a contraction. A pinned node likewise lists its full tensor name,
+storage and slots. The half-edges of an expression dependency report their output or input role
+instead. A computed result has no written slot order, so its slot half-edges name their storage axis.
+The details do not depend on the labels shown. A contraction joins a slot to its dual, so its two
+half-edges report different dualities unless the representation is self-dual. The port through which
+a sum or an even power reads an operand has the same slot as that operand.
+
 After browser measurement completes, retrieve the same view in a later cell:
 
 ```python
@@ -823,10 +849,14 @@ from Spenso objects. Its foldout shows the generated Typst source and alternativ
 layouts with vector arguments or vectors in index positions.
 `to_dots()` converts the compact metric form without evaluating component data.
 Compound graph indices and generated dummy indices use each representation's alphabet by default: Lorentz indices
-render as $mu, nu, rho, sigma$, fundamental color as $i, j, k, l$, and bispinor or adjoint
-color as $a, b, c, d$. The primary half-edge indices `hedge(0, 1)` to `hedge(3, 1)` take these
-four letters without subscripts; every other graph index takes a letter from the later
-cycles, which repeat the alphabet with subscripts. The kind and number
+render as $mu, nu, rho, sigma, lambda, tau, kappa, omega$, fundamental color and Euclidean
+indices as $i, j, k, l, m, n, r, s$, sextet color as $I, J, K, L, M, N, R, S$, bispinor and adjoint
+color as $a, b, c, d, e, f$, and spinor indices as $alpha, beta, gamma, delta$. The primary half-edge
+indices take these letters without subscripts: `hedge(0, 1)` to `hedge(7, 1)` with the eight-letter
+alphabets of `mink`, `lor`, `cof`, `euc` and `cos`, `hedge(0, 1)` to `hedge(5, 1)` with the
+six-letter alphabets of `bis` and `coad`, and `hedge(0, 1)` to `hedge(3, 1)` with the four-letter
+alphabet of `spf`. Every other graph index, from `hedge(8, 1)`, `hedge(6, 1)` or `hedge(4, 1)` on
+respectively, takes a letter from the later cycles, which repeat the alphabet with subscripts. The kind and number
 of a graph index determine its letter, so `hedge(2, 1)` ordinarily has the same label in every
 expression and differs from `edge(2, 1)` and `hedge(2, 2)`. An explicit index that already uses
 the label in the same expression shifts it. Very large numbers and custom index heads enter
@@ -864,9 +894,13 @@ preview = invariant.formatted(settings=explicit)
 Graph-derived indices record their origin as an edge, half-edge or vertex identifier
 and a local index label. Choose `DisplaySettings(index_style="graph")` to display this
 origin in abbreviated form, for example
-$mu_(upright("h4"))$ for `hedge(4,1)`, $mu_(upright("e4"))$ for `edge(4,1)`, or $mu_(upright("v4"))$ for `vertex(4,1)`.
+$mu_4$ for `hedge(4,1)`, $mu_(upright("e4"))$ for `edge(4,1)`, or $mu_(upright("v4"))$ for `vertex(4,1)`:
+a half-edge, which carries the indices of a diagram, shows only its number.
 The local index label is implicit when it equals one; other values remain visible, as in
-$mu_(upright("h4.2"))$ for `hedge(4,2)`.
+$mu_(upright("4.2"))$ for `hedge(4,2)`, while the one-argument `hedge(4)` reads $mu_(upright("h(4)"))$.
+Generated graph labels never collide with another index of the same representation: where another
+index of the same display already shows $mu_4$, such as the explicit Lorentz index 33 in the fifth
+cycle of the alphabet, `hedge(4,1)` reads $mu_(upright("h4"))$ instead, and then $mu_(upright("h(4,1)"))$.
 Use `index_style="alphabet"` for the compact default or `index_style="raw"` for the original
 symbolic index notation. Changing the display style preserves the underlying expressions, tensor
 interfaces, and exact notebook payloads. In raw mode, endpoint labels retain their existing

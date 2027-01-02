@@ -1,7 +1,9 @@
-use crate::graph_api::TypstJoinResult;
+use crate::api;
+use crate::graph_api::{self, TypstJoinResult};
 use std::collections::BTreeMap;
 use std::fs;
 
+use ciborium::Value;
 use figment::providers::Serialized;
 use figment::{Figment, Profile};
 use linnet::dot;
@@ -137,6 +139,71 @@ fn parsed_dot_layout_keys_survive_graph_info() {
         info.global_statements.get("subtitle").map(String::as_str),
         Some("nested")
     );
+}
+
+#[test]
+fn parsed_and_built_placement_defaults_survive_graph_info() {
+    let edge_defaults = BTreeMap::from([
+        ("label-pos".to_string(), "3,2".to_string()),
+        ("layout-label-gap".to_string(), "0.7".to_string()),
+        ("color".to_string(), "blue".to_string()),
+    ]);
+    let node_defaults = BTreeMap::from([
+        ("shift".to_string(), "1,1".to_string()),
+        ("color".to_string(), "red".to_string()),
+    ]);
+    let parsed = decode_graphs(
+        &api::parse_dot_graphs_bytes(
+            br#"digraph {
+                edge ["label-pos"="3,2", "layout-label-gap"="0.7", color=blue]
+                node [shift="1,1", color=red]
+                a -> b
+            }"#,
+        )
+        .unwrap(),
+    )
+    .remove(0);
+    let built = graph_api::graph_from_spec_bytes(&encode_graph_spec(&TestTemplatedGraphSpec {
+        name: "built".to_string(),
+        statements: BTreeMap::new(),
+        default_edge_statements: edge_defaults.clone(),
+        default_node_statements: node_defaults.clone(),
+        nodes: vec![
+            TestNodeSpec {
+                name: "a".to_string(),
+                statements: BTreeMap::new(),
+            },
+            TestNodeSpec {
+                name: "b".to_string(),
+                statements: BTreeMap::new(),
+            },
+        ],
+        edges: vec![TestEdgeSpec {
+            source: Some(TestEndpointSpec {
+                node: 0,
+                compass: None,
+                statement: None,
+            }),
+            sink: Some(TestEndpointSpec {
+                node: 1,
+                compass: None,
+                statement: None,
+            }),
+            statements: BTreeMap::new(),
+        }],
+    }))
+    .unwrap();
+    for graph in [parsed, built] {
+        let info: TypstDotGraphInfo = decode_cbor(&graph_api::graph_info_bytes(&graph).unwrap());
+        let unquoted = |statements: &BTreeMap<String, String>| -> BTreeMap<String, String> {
+            statements
+                .iter()
+                .map(|(key, value)| (key.trim_matches('"').to_string(), value.clone()))
+                .collect()
+        };
+        assert_eq!(unquoted(&info.default_edge_statements), edge_defaults);
+        assert_eq!(unquoted(&info.default_node_statements), node_defaults);
+    }
 }
 
 #[test]
@@ -432,6 +499,170 @@ fn explicit_dot_bend_survives_parse_and_layout() {
     let laid_out = layout_parsed_graph_bytes(&graph, &empty_config_bytes()).unwrap();
     let laid_out_edges: Vec<TypstDotEdge> = decode_cbor(&graph_edges_bytes(&laid_out).unwrap());
     assert_eq!(laid_out_edges[0].bend, Some(19.0));
+}
+
+#[test]
+fn label_position_authorship_survives_layout_and_dot_round_trips() {
+    let parsed = parse_dot_graphs_bytes(
+        br#"digraph {
+            ext [style=invis]
+            a -> b [id=0 "label-pos"="3,2"]
+            a -> ext [id=1]
+        }"#,
+    )
+    .unwrap();
+    let graph = decode_graphs(&parsed).remove(0);
+    let authorship = |bytes: &[u8]| -> Vec<(bool, bool)> {
+        let edges: Vec<TypstDotEdge> = decode_cbor(&graph_edges_bytes(bytes).unwrap());
+        edges
+            .iter()
+            .map(|edge| {
+                assert!(!edge.statements.contains_key("label-pos-set"));
+                (edge.label_pos.is_some(), edge.label_pos_set)
+            })
+            .collect()
+    };
+    let round_trip = |bytes: &[u8]| -> Vec<u8> {
+        let dot: String = decode_cbor(&graph_dot_bytes(bytes).unwrap());
+        decode_graphs(&parse_dot_graphs_bytes(dot.as_bytes()).unwrap()).remove(0)
+    };
+
+    // Authored DOT positions stay authored through a DOT round trip.
+    assert_eq!(authorship(&graph), [(true, true), (false, false)]);
+    assert_eq!(
+        authorship(&round_trip(&graph)),
+        [(true, true), (false, false)]
+    );
+
+    // Layout replaces every label position with a computed one, which DOT
+    // export marks so that reparsing does not mistake it for an authored one.
+    let laid_out = layout_parsed_graph_bytes(&graph, &empty_config_bytes()).unwrap();
+    assert_eq!(authorship(&laid_out), [(true, false), (true, false)]);
+    let reparsed = round_trip(&laid_out);
+    assert_eq!(authorship(&reparsed), [(true, false), (true, false)]);
+    let dot: String = decode_cbor(&graph_dot_bytes(&laid_out).unwrap());
+    assert!(dot.contains("\"label-pos-set\"=\"false\""), "{dot}");
+
+    // Re-authoring a computed position, by field or statement, marks it again.
+    for patch in [
+        Value::Map(vec![
+            ("index".into(), Value::Integer(1.into())),
+            ("label-pos".into(), Value::Text("3,2".into())),
+        ]),
+        Value::Map(vec![
+            ("index".into(), Value::Integer(1.into())),
+            (
+                "statements".into(),
+                Value::Map(vec![("label-pos".into(), Value::Text("3,2".into()))]),
+            ),
+        ]),
+    ] {
+        let patch = Value::Map(vec![("edges".into(), Value::Array(vec![patch]))]);
+        let patched =
+            graph_apply_structural_patches_bytes(&reparsed, &encode_cbor(&patch)).unwrap();
+        assert_eq!(authorship(&patched), [(true, false), (true, true)]);
+        assert_eq!(
+            authorship(&round_trip(&patched)),
+            [(true, false), (true, true)]
+        );
+    }
+}
+
+/// Lays out a pinned single-edge graph whose label position was authored at
+/// `99,98`, with fixed-gap labels.
+fn fixed_gap_layout_over_authored_label_pos() -> Vec<u8> {
+    let parsed = parse_dot_graphs_bytes(
+        br#"digraph {
+            a [id=0 pos="0,0!"]
+            b [id=1 pos="2,0!"]
+            a -> b [id=0 pos="1,1" "label-pos"="99,98" color=blue
+                    "label-width"="0.4" "label-height"="0.2"]
+        }"#,
+    )
+    .unwrap();
+    let graph = decode_graphs(&parsed).remove(0);
+    layout_parsed_graph_bytes(
+        &graph,
+        &encode_cbor(&BTreeMap::from([
+            ("layout-algo", "tree"),
+            ("layout-nodes", "fixed"),
+            ("label-layout", "fixed-gap"),
+            ("label-steps", "30"),
+        ])),
+    )
+    .unwrap()
+}
+
+#[test]
+fn unrelated_structural_patches_keep_computed_label_positions() {
+    let laid_out = fixed_gap_layout_over_authored_label_pos();
+    let label = |bytes: &[u8]| {
+        let edges: Vec<TypstDotEdge> = decode_cbor(&graph_edges_bytes(bytes).unwrap());
+        (edges[0].label_pos.clone(), edges[0].label_pos_set)
+    };
+    let (computed, authored) = label(&laid_out);
+    assert!(!authored);
+    assert!(computed.is_some());
+    assert_ne!(computed, Some(TypstPoint { x: 99.0, y: 98.0 }));
+
+    let edge_color = TestStructuralPatch {
+        nodes: Vec::new(),
+        edges: vec![TestEdgeStructuralPatch {
+            index: 0,
+            pos: None,
+            label_pos: None,
+            bend: None,
+            statements: BTreeMap::from([("color".into(), "red".into())]),
+        }],
+        hedges: Vec::new(),
+    };
+    let node_pos = TestStructuralPatch {
+        nodes: vec![TestNodeStructuralPatch {
+            index: 1,
+            pos: Some(TestPlacementSpec {
+                mode: Some("pin"),
+                x: Some(TestPlacementCoord::Number(3.0)),
+                y: Some(TestPlacementCoord::Number(0.5)),
+                reference: None,
+                dx: None,
+                dy: None,
+            }),
+            statements: BTreeMap::new(),
+        }],
+        edges: Vec::new(),
+        hedges: Vec::new(),
+    };
+    for patch in [edge_color, node_pos] {
+        let patched =
+            graph_apply_structural_patches_bytes(&laid_out, &encode_cbor(&patch)).unwrap();
+        assert_eq!(label(&patched), (computed.clone(), false));
+        let dot: String = decode_cbor(&graph_dot_bytes(&patched).unwrap());
+        assert!(!dot.contains("99,98"), "{dot}");
+    }
+}
+
+#[test]
+fn cleared_label_positions_do_not_return_as_authored() {
+    let round_trip = |bytes: &[u8]| -> Vec<u8> {
+        let dot: String = decode_cbor(&graph_dot_bytes(bytes).unwrap());
+        decode_graphs(&parse_dot_graphs_bytes(dot.as_bytes()).unwrap()).remove(0)
+    };
+    let reparsed = round_trip(&fixed_gap_layout_over_authored_label_pos());
+    let relaid = layout_parsed_graph_bytes(
+        &reparsed,
+        &encode_cbor(&BTreeMap::from([
+            ("layout-algo", "dot"),
+            ("layout-nodes", "fixed"),
+        ])),
+    )
+    .unwrap();
+    for bytes in [relaid.clone(), round_trip(&relaid)] {
+        let graph = graph_api::decode_typst_graph(&bytes).unwrap();
+        let edge = &graph.graph[EdgeIndex(0)];
+        assert!(edge.label_pos.is_none() && !edge.label_pos_explicit);
+        let dot: String = decode_cbor(&graph_dot_bytes(&bytes).unwrap());
+        assert!(!dot.contains("label-pos"), "{dot}");
+    }
 }
 
 #[derive(Serialize)]

@@ -591,6 +591,7 @@
     "feynkit-graph" = [
       "crates/feynkit-model/tests/fixtures"
       "crates/feynkit-graph/tests/fixtures"
+      "crates/clinnet/tests/resources/half-edge-index-sources.json"
     ];
     "feynkit-generator" = [
       "crates/feynkit-model/tests/fixtures"

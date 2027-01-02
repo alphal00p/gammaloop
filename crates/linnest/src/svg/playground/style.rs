@@ -421,6 +421,8 @@ pub(super) fn edge(record: &TypstDotEdge, pages: &mut Vec<LabelSource>) -> EdgeS
             momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
             split_gap: 0.0,
             label: page,
+            source_label: None,
+            sink_label: None,
             details: edge_details(record, particle, label.as_ref()),
         },
         kind,

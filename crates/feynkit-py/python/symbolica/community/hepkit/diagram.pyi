@@ -40,7 +40,7 @@ from symbolica.community.hepkit.integrals import IntegralFamily
 from symbolica.community.hepkit.kinematics import FourMomentum, Kinematics, ThreeMomentum
 from symbolica.community.hepkit.model import Model, Particle, Propagator, VertexRule
 from symbolica.community.hepkit.tensor import TensorReducer
-from symbolica.community.tensor import TensorExpression, TensorName
+from symbolica.community.tensor import DisplaySettings, TensorExpression, TensorName
 from symbolica.core import Expression
 
 _SelectedDiagram = typing.TypeVar("_SelectedDiagram", covariant=True)
@@ -4003,6 +4003,61 @@ class DiagramStyle:
         True
         """
     @property
+    def show_half_edge_index(self) -> typing.Optional[builtins.bool]:
+        r"""
+        Show diagram half-edge IDs ``h_k`` beside every half-edge.
+
+        Examples
+        --------
+        >>> hep.diagram.DiagramStyle(show_half_edge_index=True).show_half_edge_index
+        True
+        """
+    @property
+    def show_tensor_indices(self) -> typing.Optional[builtins.bool]:
+        r"""
+        Show canonical Lorentz, spinor and color indices beside every half-edge.
+
+        Examples
+        --------
+        >>> hep.diagram.DiagramStyle(show_tensor_indices=True).show_tensor_indices
+        True
+        """
+    @property
+    def tensor_settings(self) -> typing.Optional[DisplaySettings]:
+        r"""
+        Tensor display that prints half-edge tensor indices, exactly as it
+        prints the same indices in a tensor; None follows the render request.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import DisplaySettings
+        >>> style = hep.diagram.DiagramStyle(tensor_settings=DisplaySettings(index_style="graph"))
+        >>> style.tensor_settings.index_style
+        'graph'
+        """
+    @property
+    def index_style(self) -> typing.Optional[builtins.str]:
+        r"""
+        Index style of half-edge tensor indices, ``"alphabet"``, ``"graph"`` or
+        ``"raw"``; overrides ``tensor_settings``.
+
+        Examples
+        --------
+        >>> hep.diagram.DiagramStyle(index_style="raw").index_style
+        'raw'
+        """
+    @property
+    def show_dimensions(self) -> typing.Optional[builtins.bool]:
+        r"""
+        Show the representation and dimension of half-edge tensor indices;
+        overrides ``tensor_settings``.
+
+        Examples
+        --------
+        >>> hep.diagram.DiagramStyle(show_dimensions=True).show_dimensions
+        True
+        """
+    @property
     def momentum_arrows(self) -> typing.Optional[builtins.bool]:
         r"""
         Draw momentum arrows beside particle lines.
@@ -4075,14 +4130,14 @@ class DiagramStyle:
     @property
     def debug(self) -> typing.Optional[builtins.bool]:
         r"""
-        Show both vertex and edge indices unless individually overridden.
+        Show vertex, edge and half-edge indices unless individually overridden.
 
         Examples
         --------
         >>> hep.diagram.DiagramStyle(debug=True).debug
         True
         """
-    def __new__(cls, *, show_particle: typing.Optional[builtins.bool] = None, show_momentum: typing.Optional[builtins.bool] = None, show_edge_index: typing.Optional[builtins.bool] = None, show_node_index: typing.Optional[builtins.bool] = None, momentum_arrows: typing.Optional[builtins.bool] = None, split_initial_state: typing.Optional[builtins.bool] = None, show_seam_cuts: typing.Optional[builtins.bool] = None, annulus: typing.Optional[builtins.bool] = None, external_length: typing.Optional[builtins.float] = None, cut: typing.Optional[builtins.int] = None, cut_edges: typing.Optional[typing.Sequence[builtins.int]] = None, debug: typing.Optional[builtins.bool] = None) -> DiagramStyle:
+    def __new__(cls, *, show_particle: typing.Optional[builtins.bool] = None, show_momentum: typing.Optional[builtins.bool] = None, show_edge_index: typing.Optional[builtins.bool] = None, show_node_index: typing.Optional[builtins.bool] = None, show_half_edge_index: typing.Optional[builtins.bool] = None, show_tensor_indices: typing.Optional[builtins.bool] = None, tensor_settings: typing.Optional[DisplaySettings] = None, index_style: typing.Optional[builtins.str] = None, show_dimensions: typing.Optional[builtins.bool] = None, momentum_arrows: typing.Optional[builtins.bool] = None, split_initial_state: typing.Optional[builtins.bool] = None, show_seam_cuts: typing.Optional[builtins.bool] = None, annulus: typing.Optional[builtins.bool] = None, external_length: typing.Optional[builtins.float] = None, cut: typing.Optional[builtins.int] = None, cut_edges: typing.Optional[typing.Sequence[builtins.int]] = None, debug: typing.Optional[builtins.bool] = None) -> DiagramStyle:
         r"""
         Select physics presentation without changing graph layout or drawing settings.
 
@@ -4100,6 +4155,20 @@ class DiagramStyle:
             Show the physical edge indices.
         show_node_index : bool or None, optional
             Show the physical vertex indices.
+        show_half_edge_index : bool or None, optional
+            Show diagram half-edge IDs ``h_k`` beside every half-edge.
+        show_tensor_indices : bool or None, optional
+            Show canonical Lorentz, spinor and color indices beside every half-edge;
+            with ``show_half_edge_index`` they read ``h_k : mu, a``.
+        tensor_settings : DisplaySettings or None, optional
+            Tensor display that prints half-edge tensor indices; None follows the
+            render request.
+        index_style : str or None, optional
+            Index style of half-edge tensor indices, ``"alphabet"``, ``"graph"`` or
+            ``"raw"``; overrides ``tensor_settings``.
+        show_dimensions : bool or None, optional
+            Show the representation and dimension of half-edge tensor indices;
+            overrides ``tensor_settings``.
         momentum_arrows : bool or None, optional
             Draw momentum arrows beside particle lines.
         split_initial_state : bool or None, optional
@@ -4115,17 +4184,30 @@ class DiagramStyle:
         cut_edges : list[int] or None, optional
             Explicit physical edge IDs to cut with Option A bare split and a declarative cut ray.
         debug : bool or None, optional
-            Show both vertex and edge indices unless individually overridden.
+            Show vertex, edge and half-edge indices unless individually overridden.
+
+        Raises
+        ------
+        ValueError
+            If ``index_style`` is not a supported index style or
+            ``external_length`` is not a finite positive number.
         """
-    def replace(self, *, show_particle: typing.Optional[builtins.bool] = None, show_momentum: typing.Optional[builtins.bool] = None, show_edge_index: typing.Optional[builtins.bool] = None, show_node_index: typing.Optional[builtins.bool] = None, momentum_arrows: typing.Optional[builtins.bool] = None, split_initial_state: typing.Optional[builtins.bool] = None, show_seam_cuts: typing.Optional[builtins.bool] = None, annulus: typing.Optional[builtins.bool] = None, external_length: typing.Optional[builtins.float] = None, cut: typing.Optional[builtins.int] = None, cut_edges: typing.Optional[typing.Sequence[builtins.int]] = None, debug: typing.Optional[builtins.bool] = None) -> DiagramStyle:
+    def replace(self, *, show_particle: typing.Optional[builtins.bool] = ..., show_momentum: typing.Optional[builtins.bool] = ..., show_edge_index: typing.Optional[builtins.bool] = ..., show_node_index: typing.Optional[builtins.bool] = ..., show_half_edge_index: typing.Optional[builtins.bool] = ..., show_tensor_indices: typing.Optional[builtins.bool] = ..., tensor_settings: typing.Optional[DisplaySettings] = ..., index_style: typing.Optional[builtins.str] = ..., show_dimensions: typing.Optional[builtins.bool] = ..., momentum_arrows: typing.Optional[builtins.bool] = ..., split_initial_state: typing.Optional[builtins.bool] = ..., show_seam_cuts: typing.Optional[builtins.bool] = ..., annulus: typing.Optional[builtins.bool] = ..., external_length: typing.Optional[builtins.float] = ..., cut: typing.Optional[builtins.int] = ..., cut_edges: typing.Optional[typing.Sequence[builtins.int]] = ..., debug: typing.Optional[builtins.bool] = ...) -> DiagramStyle:
         r"""
         Return a copy of this style with the provided fields replaced.
+
+        An omitted argument keeps its field, an explicit ``None`` clears it to
+        the renderer default, and any other value sets it.
 
         Examples
         --------
         >>> style = hep.diagram.DiagramStyle(show_momentum=False).replace(show_momentum=True)
         >>> style.show_momentum
         True
+        >>> raw = hep.diagram.DiagramStyle(index_style="raw", show_dimensions=True)
+        >>> cleared = raw.replace(index_style=None)
+        >>> cleared.index_style is None, cleared.show_dimensions
+        (True, True)
 
         Parameters
         ----------
@@ -4137,6 +4219,16 @@ class DiagramStyle:
             Override whether internal/external edge indices are shown.
         show_node_index : bool or None, optional
             Override whether vertex indices are shown.
+        show_half_edge_index : bool or None, optional
+            Override whether half-edge IDs are shown.
+        show_tensor_indices : bool or None, optional
+            Override whether half-edge tensor indices are shown.
+        tensor_settings : DisplaySettings or None, optional
+            Override the tensor display that prints half-edge tensor indices.
+        index_style : str or None, optional
+            Override the index style of half-edge tensor indices.
+        show_dimensions : bool or None, optional
+            Override whether half-edge tensor indices show their dimensions.
         momentum_arrows : bool or None, optional
             Override whether momentum arrows accompany momentum labels.
         split_initial_state : bool or None, optional
@@ -4152,7 +4244,13 @@ class DiagramStyle:
         cut_edges : list[int] or None, optional
             Highlight an explicit list of edge indices as a cut (clears ``cut``).
         debug : bool or None, optional
-            Override debug overlay display (vertex and edge indices).
+            Override debug overlay display (vertex, edge and half-edge indices).
+
+        Raises
+        ------
+        ValueError
+            If ``index_style`` is not a supported index style or
+            ``external_length`` is not a finite positive number.
         """
     @staticmethod
     def preset_annulus() -> DiagramStyle:
@@ -4184,6 +4282,8 @@ class DiagramStyle:
         --------
         >>> repr(hep.diagram.DiagramStyle())
         'DiagramStyle()'
+        >>> repr(hep.diagram.DiagramStyle(index_style="graph", show_dimensions=True))
+        "DiagramStyle(show_dimensions=True, index_style='graph')"
         """
 
 @typing.final
@@ -10494,7 +10594,8 @@ class Skeleton:
         config : RenderSettings or None, optional
             Shared layout and drawing overrides.
         style : DiagramStyle or None, optional
-            Edge and node index labels; a skeleton has neither particle lines nor momenta.
+            Edge, node, and half-edge index labels; tensor indices appear only on
+            the particle legs, and a skeleton has no momenta.
         """
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
         r"""
