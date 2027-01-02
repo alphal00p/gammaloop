@@ -102,6 +102,15 @@ pub enum ModelValidationError {
         actual_antiparticle: String,
     },
     #[error(
+        "particle '{particle}' has the mass '{mass}', but its antiparticle '{antiparticle}' has the mass '{antiparticle_mass}'"
+    )]
+    DifferentMasses {
+        particle: String,
+        mass: String,
+        antiparticle: String,
+        antiparticle_mass: String,
+    },
+    #[error(
         "particle '{particle}' references propagator '{propagator}', which belongs to particle '{propagator_particle}'"
     )]
     PropagatorParticleMismatch {
@@ -238,6 +247,23 @@ pub enum ModelError {
         particle: String,
         expected: &'static str,
     },
+    /// See [`Model::validate_denominator`].
+    ///
+    /// [`Model::validate_denominator`]: crate::Model::validate_denominator
+    #[error(
+        "propagator '{propagator}' for the line of particle '{particle}' has the denominator '{denominator}' instead of '{expected}'"
+    )]
+    OtherDenominator {
+        particle: String,
+        propagator: String,
+        denominator: String,
+        expected: String,
+    },
+    /// See [`Model::validate_denominator`].
+    ///
+    /// [`Model::validate_denominator`]: crate::Model::validate_denominator
+    #[error("neither particle '{particle}' nor its antiparticle has a propagator")]
+    MissingPropagator { particle: String },
     #[error("parameter card references unknown parameter '{name}'")]
     UnknownCardParameter { name: String },
     #[error("parameter card cannot assign non-zero value to exact-zero parameter '{name}'")]

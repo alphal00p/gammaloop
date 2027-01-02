@@ -9,7 +9,8 @@
 mod color;
 mod spin;
 
-pub use color::{ColorRepresentation, ColorSum, ColorSumError};
+pub use color::{ColorSum, ColorSumError};
+pub use feynkit_graph::ColorRepresentation;
 pub use spin::{AxialReference, SpinSum, SpinSumError};
 
 use feynkit_graph::expressions;
@@ -892,6 +893,7 @@ impl Amplitude {
     ) -> Result<(SymbolicTensor<PartialStructure>, Vec<AmplitudeLeg>), AmplitudeError> {
         Self::check_unsewn(diagram)?;
         diagram.refuse_split_indices(STEP, Some(DiagramFactor::Projector))?;
+        diagram.validate_denominators(&diagram.internal_subgraph(), &BTreeMap::new())?;
         let numerator =
             Self::weighted_numerator(diagram)?.with_lorentz_dimension(options.dimension)?;
         let ports = numerator
@@ -1712,6 +1714,45 @@ mod deferred_tests {
             new(vec![photon, gluon]),
             Err(AmplitudeError::DifferentExternals(_))
         ));
+    }
+
+    /// An amplitude has the denominator `P^2 - M^2` for every line.
+    #[test]
+    fn a_line_with_another_denominator_is_refused_when_its_term_is_read() {
+        const STANDARD_MODEL: &str = include_str!("../../feynkit-model/tests/fixtures/sm.json");
+        let compton_with = |model: &str| compton(&Arc::new(Model::from_json(model).unwrap()));
+        let gluon = r#"^2",
+    "name": "g_propFeynman""#;
+        assert_eq!(STANDARD_MODEL.matches(gluon).count(), 1);
+        let squared = compton_with(&STANDARD_MODEL.replace(gluon, &gluon.replace("^2", "^4")));
+        // Only the third diagram has an internal gluon.
+        let deferred = Amplitude::new_deferred(squared.clone(), Default::default()).unwrap();
+        assert!(deferred.term(1).unwrap().is_some());
+        for result in [
+            deferred.term(2).map(drop),
+            deferred.expression().map(drop),
+            Amplitude::new(squared, Default::default()).map(drop),
+        ] {
+            let error = result.unwrap_err().to_string();
+            assert!(
+                error.contains("edge 6 ")
+                    && error.contains("of particle 'g' has the denominator '(P(idx(1,1)))^4'"),
+                "{error}"
+            );
+        }
+        // The edges of these diagrams have their own numerators, so the file need not have the line.
+        let entries = STANDARD_MODEL.split("}, {").collect::<Vec<_>>();
+        let others = (entries.iter().copied())
+            .filter(|entry| !entry.contains(r#""b_prop"#) && !entry.contains(r#""b~_prop"#))
+            .collect::<Vec<_>>();
+        assert_eq!(others.len(), entries.len() - 2);
+        let stated = compton_with(&others.join("}, {"));
+        assert_eq!(
+            Amplitude::new(stated, Default::default()).unwrap().terms(),
+            Amplitude::new(compton(&standard_model()), Default::default())
+                .unwrap()
+                .terms()
+        );
     }
 
     #[test]

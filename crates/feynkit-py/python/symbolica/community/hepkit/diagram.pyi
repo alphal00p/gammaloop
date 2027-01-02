@@ -5248,6 +5248,11 @@ class FeynmanDiagram:
         Move rational propagator factors out of a prepared numerator into these
         powers so they receive the same auxiliary-mass expansion. Powers do not
         change the selected region or its loop integration measure.
+        Without ``numerator``, an internal line of a region with a loop is refused if its
+        propagator in the model file has another denominator than ``P^2 - M^2`` (the term
+        ``i M Gamma`` of its particle is not used), or if it has none and the edge has only
+        the generated numerator: 1, on a colored line the color identity. If the denominator
+        is a power of ``P^2 - M^2``, give this power; otherwise give ``numerator``.
         Empty, tree and UV-convergent regions return zero. This performs one UV
         limit; it does not enumerate forests or integrate the counterterm.
 
@@ -5491,7 +5496,8 @@ class FeynmanDiagram:
         stored local numerators; excludes external legs, projectors, and global
         prefactors. Vertex momenta scale together, before tensor cancellations.
         Zero is logarithmic, positive is power divergent, and negative is
-        superficially convergent. Subdivergences are not tested.
+        superficially convergent. Subdivergences are not tested. A line with another
+        denominator in the model file is counted with minus two as well.
 
         Examples
         --------
@@ -6116,6 +6122,10 @@ class FeynmanDiagramSet:
         diagram's operator are checked immediately; remaining diagrams' symbolic
         terms are constructed lazily when indexed, rendered, or summed via
         ``terms``, ``expression``, or ``squared``.
+        Every line has the denominator ``P^2 - M^2``; the term ``i M Gamma`` of its particle in
+        the model file is not used. The term of a diagram is refused if the model file gives an
+        internal line any other denominator, or no propagator while the edge has only the
+        generated numerator: 1, on a colored line the color identity.
 
         Examples
         --------

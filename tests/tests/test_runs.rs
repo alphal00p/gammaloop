@@ -50,6 +50,8 @@ mod examples;
 mod inspect;
 #[path = "test_runs/integrations.rs"]
 mod integrations;
+#[path = "test_runs/line_denominator.rs"]
+mod line_denominator;
 #[path = "test_runs/ltd_polygon_benchmarks.rs"]
 mod ltd_polygon_benchmarks;
 #[path = "test_runs/multi_integrand.rs"]

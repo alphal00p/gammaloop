@@ -153,6 +153,7 @@ impl Process {
                         .graphs
                         .get(graph_id)
                         .ok_or_else(|| eyre!("Missing source amplitude graph {graph_id}"))?;
+                    source.graph.validate_denominators()?;
                     (
                         &source.graph,
                         source

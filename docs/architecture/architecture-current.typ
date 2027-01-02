@@ -382,9 +382,21 @@ Because the mass is defined by `X`, `Model::with_massless_particles` zeroes the 
 every mass that is exactly `X^(1/2)`. The value of `sqrt_X` is the root of the value, if any, that
 the file states for `X`, or 0 if `X` is proven to be zero.
 
-`Propagator::has_squared_mass` is the one comparison of a propagator with `P^2 - m^2`, for the
-grouping of diagrams, for the check of cross sections and, with `X`, for this key. The members of
-a covariant-cut multiplet are compared with each other in the same way. A parameter, coupling,
+`Propagator::has_squared_mass` compares a propagator with `P^2 - X` for this key. `P^2` is the
+square of `P` or of `P` with one index, and the line may stand behind the index, as in
+`P(dummy(1),idx(1,1))` or `P('mu',id)`. The members of a covariant-cut multiplet are compared with
+each other in the same way. `Model::line_form` asks the same for the mass of the particle, which the
+file may write as `Mass(id)` if it declares no function of this name, for the grouping of diagrams and
+the check of cross sections. It tells
+apart the mass, the mass with the width of the particle unless it is exactly zero, another
+denominator and no propagator. A line of a particle is one of its
+antiparticle running backwards, so both have the later of their two forms in this list, and the
+constructor refuses a pair with two masses. Numerators of a pair are not compared.
+`Model::validate_denominator` refuses the last two forms by name,
+for a program that puts the numerator of the file over `P^2 - m^2`. `FeynmanDiagram::validate_denominators`
+asks it for the terms of an `Amplitude` and for a UV expansion that takes the numerator of the diagram
+and no power for the line. Without a propagator the numerator has to be stated: 1 and the colour
+identity, which generation writes then, do not count. A parameter, coupling,
 function or form factor cannot have the name `P` or `UFO::P`, which are reserved for the momentum
 in propagators and vertices. A propagator whose numerator is not finite once every parameter that
 is exactly zero is replaced by zero is refused.
@@ -1028,6 +1040,15 @@ checks only where it takes numbers itself: the external lines of the first graph
 if `enable_thresholds` and `check_esurface_at_generation` are both true. The information about an
 amplitude checks all lines. These checks take a mass that is a parameter of the model from the
 current model, and evaluate an expression with the values stored in the graph.
+`Graph::validate_denominators` stands at the start of `AmplitudeGraph::preprocess`,
+`renormalization_part` and `analytical_evaluation`. For integrands that were saved it stands in the
+amplitude warm-up and in the standalone and the computed UV-forest export. All of them take a line as
+its numerator over `P^2 - m^2`, so it refuses an internal line with the numerator of a model entry
+that `Model::validate_denominator` refuses. A numerator of the user, which `explicit_factors` tells
+by value from the one of the model, passes with a warning. If the factors of the model cannot be
+built for the graph, the line is refused too.
+The constructor and the decoder of a graph do not check: such diagrams can be generated, listed,
+drawn and exported.
 Ordinary thermal contractions require a connected virtual complement. Sources
 and sinks take priority; a mixed vertex needs at least three virtual boundary
 edges, or one incoming and one outgoing virtual edge with external attachments
@@ -1475,10 +1496,18 @@ of two. Generation parses and validates the original graph before grouping.
 For uncut diagrams, the skeleton may colour internal lines by their propagator
 denominator alone (`GraphGroupingOptions::identify_equal_denominators`), so lines of
 different species with equal denominators, such as a W and its Goldstone boson or massless
-gluons, ghosts and quarks, can share a class; numerators are still compared. A medium
-weights each line by its statistics and chemical potential, which the denominator does not
-record, so GammaLoop turns the option off for non-vacuum generations. Their lines are then
-coloured by mass and spin.
+gluons, ghosts and quarks, can share a class; numerators are still compared. The class is the
+mass for `P^2 - m^2`, the mass and the width with the width of the particle, and for another
+denominator its text with both, which the text may call `Mass(id)` and `Width(id)`. Lines without a
+propagator share a class for each mass. For a denominator other than `P^2 - m^2`, a particle and its
+antiparticle need the same width and one and the same denominator, even in the momentum. Otherwise
+the class is the particle itself, and the sign of its momentum counts. So lines of one class have
+equal denominators and the same form of `Model::line_form`, and a check of the masters of the groups
+sees every line that has to be refused. The skeleton of a cut or sewn diagram colours its lines by
+mass, spin and this class. A medium weights each
+line by its statistics and chemical potential, which the denominator does not record, so GammaLoop
+turns the option off for non-vacuum generations. Their lines are then coloured by propagator class,
+spin and chemical potential.
 When flow normalization leaves its ordered vertices, edge IDs, particle data
 and directions unchanged, the normalized graph reuses that parsed state.
 Changed flows receive a separate parse with their own momentum chart.

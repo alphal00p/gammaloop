@@ -21,7 +21,7 @@ pub use evaluation::{
 };
 pub use model::quantum_number::{quantum_number_from_float, quantum_number_from_json};
 pub use model::{
-    Coupling, CouplingId, HalfEdgeIndexKind, HalfEdgeIndexSlot, LineKind, LineStyle,
+    Coupling, CouplingId, HalfEdgeIndexKind, HalfEdgeIndexSlot, LineForm, LineKind, LineStyle,
     LorentzStructure, LorentzStructureId, Model, ModelFingerprint, ModelFormFactor,
     ModelFormFactorId, ModelFunction, ModelFunctionId, Order, OrderId, Parameter, ParameterId,
     ParameterMathMl, ParameterNature, ParameterType, Particle, ParticleId, Propagator,

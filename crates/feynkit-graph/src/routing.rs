@@ -3,9 +3,10 @@
 //! External carriers are half-edge selections, independent of whether the full
 //! graph pairs them (sewn initial states) or leaves them dangling (amplitudes).
 
-use crate::{DiagramError, EdgeId, LoopMomentumBasis};
+use crate::{ColorRepresentation, DiagramError, EdgeId, LoopMomentumBasis, NumeratorInterface};
 use feynkit_kinematics::symbols as kinematics_symbols;
 use feynkit_kinematics::{MomentumSignature, SignOrZero, Signature};
+use feynkit_model::ModelError;
 use idenso::tensor::SymbolicTensor;
 use idenso::tensor::inference::TensorInferenceError;
 use itertools::Itertools;
@@ -1358,6 +1359,67 @@ impl crate::FeynmanDiagram {
             }
         }
         selected
+    }
+
+    /// Refuse an internal line of `region` whose numerator does not belong over `P^2 - M^2`, the
+    /// denominator that FeynKit writes for every line. [`Model::validate_denominator`] decides.
+    ///
+    /// An edge with an entry in `edge_powers` is accepted, because its denominator is stated. So is
+    /// a particle without a propagator in the model file, if the edge has a numerator of its own:
+    /// other than 1 and, on a colored line, than the color identity that generation writes.
+    /// A numerator of the user on an edge with another denominator is refused too, because the
+    /// diagram does not tell it from the one of the file. Lines that are only half in `region` are
+    /// left out.
+    ///
+    /// # Errors
+    ///
+    /// [`DiagramError::Denominator`] with the first such line.
+    ///
+    /// [`Model::validate_denominator`]: feynkit_model::Model::validate_denominator
+    pub fn validate_denominators(
+        &self,
+        region: &SuBitGraph,
+        edge_powers: &BTreeMap<EdgeId, isize>,
+    ) -> Result<(), DiagramError> {
+        let lines = region.intersection(&self.internal_subgraph());
+        for (pair, edge, data) in self.graph.iter_edges_of(&lines) {
+            let HedgePair::Paired { source, sink } = pair else {
+                continue;
+            };
+            if edge_powers.contains_key(&EdgeId(edge.0)) {
+                continue;
+            }
+            let particle = self.model.particle_by_id(data.data.particle)?;
+            match self.model.validate_denominator(particle) {
+                Err(ModelError::MissingPropagator { .. })
+                    if !Self::is_generated_without_propagator(
+                        &data.data.numerator,
+                        particle.color,
+                        [source, sink],
+                    )? => {}
+                result => result.map_err(|source| DiagramError::Denominator {
+                    diagram: self.name().unwrap_or("<unnamed>").to_owned(),
+                    edge: edge.0,
+                    source: Box::new(source),
+                })?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `numerator` is 1 or the color identity between the ends of its line, which
+    /// generation writes for a particle without a propagator in the model file.
+    fn is_generated_without_propagator(
+        numerator: &SymbolicTensor<PartialStructure>,
+        color: i64,
+        ends: [Hedge; 2],
+    ) -> Result<bool, DiagramError> {
+        let Some(color) = ColorRepresentation::from_ufo(color) else {
+            return Ok(numerator.expression().is_one());
+        };
+        let [source, sink] = ends.map(|end| crate::symbols::hedge_index().call((end.0, 1)));
+        let identity = NumeratorInterface::admit(color.identity(source, sink), None)?;
+        Ok(numerator.expression().is_one() || numerator.expression() == identity.expression())
     }
 
     fn normalize_routing(&self, mut basis: MomentumBasis) -> crate::LoopMomentumBasis {

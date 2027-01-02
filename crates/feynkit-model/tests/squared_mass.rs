@@ -1,7 +1,7 @@
 //! `mass_squared`: a particle that is given by the denominator `P^2 - X` of its lines.
 
 use bincode::config;
-use feynkit_model::{ComplexValue, Model, ModelError, ParameterCard};
+use feynkit_model::{ComplexValue, LineForm, Model, ModelError, ParameterCard};
 use serde_json::{Value, json};
 use symbolica::atom::{Atom, AtomCore};
 use symbolica::printer::RenderExt;
@@ -465,6 +465,7 @@ fn a_squared_mass_that_is_zero_gives_a_massless_particle() {
             assert!(scalar.is_massless(model), "{what}");
             let line = model.propagator("S-_line").unwrap();
             assert_eq!(line.denominator, parameter("P").pow(2), "{what}");
+            assert_eq!(model.line_form(scalar).unwrap(), LineForm::Mass, "{what}");
             assert!(model.parameter("m2").unwrap().is_zero(), "{what}");
             // The other squared mass stays.
             assert!(!model.particle("T").unwrap().is_massless(model), "{what}");

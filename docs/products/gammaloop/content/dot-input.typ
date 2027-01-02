@@ -237,7 +237,7 @@ reflect the edge IDs in that newly exported DOT. Do not infer kinematic-list pos
   [Edge], [`dir`], [Must agree with the orientation that the particle fixes.],
   [Edge], [`name`, `mass`], [Optional stable name, and a Symbolica mass replacing the particle's in both the propagator denominator and any model-generated propagator numerator (refused if substitution makes the model propagator singular or if a nonzero mass is given to a massless fermion without an explicit `num`).],
   [Edge], [`lmb_id`], [Loop-momentum slot carried by this internal edge.],
-  [Edge], [`num`], [Replaces an internal edge's propagator numerator. External legs carry none: on a leg, any value but `1` is an error.],
+  [Edge], [`num`], [Replaces an internal edge's propagator numerator, over `P^2 - mass^2`. If the model file has another denominator for the particle (the term `i M Gamma` with its width is not used), or no propagator, an amplitude needs a `num` that differs from the numerator of the model (without a propagator from `1`, with the colour identity on a coloured line), and it gives a warning. External legs carry none: on a leg, any value but `1` is an error.],
   [Edge], [`is_cut`], [Cross-section initial-state tag.],
   [Edge], [`is_dummy`], [Dummy edge, outside interaction matching and the external legs.],
   [Edge], [`dod`, `momtrop_edge_power`, `vakint_edge_power`], [Evaluator controls.],

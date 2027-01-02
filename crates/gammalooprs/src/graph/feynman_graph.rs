@@ -1,5 +1,8 @@
-use crate::model::{ParticleIdGammaLoopExt, PropagatorIdGammaLoopExt};
-use eyre::eyre;
+use crate::model::ParticleIdGammaLoopExt;
+use eyre::{WrapErr, eyre};
+use feynkit_generator::FeynmanDiagramRulesExt;
+use feynkit_graph::EdgeId;
+use feynkit_model::LineForm;
 use std::borrow::Borrow;
 use std::ops::Deref;
 
@@ -20,6 +23,7 @@ use symbolica::id::Replacement;
 use symbolica::symbol;
 use symbolica::transcendental::{coth, csch, sech, tanh};
 use three_dimensional_reps::{MediumMode, ThermalDistributionCall, ThermalDistributionFactor};
+use tracing::warn;
 use typed_index_collections::TiVec;
 
 use crate::cff::generation::ShiftRewrite;
@@ -390,6 +394,46 @@ impl Graph {
         Ok(())
     }
 
+    /// Refuse a line whose numerator does not belong over the denominator that amplitudes use.
+    ///
+    /// They take every line as its numerator over `p^2 - m^2` with the mass of the edge and do not
+    /// read the denominator of the model file. This is right for the numerator of a line that
+    /// [`Model::validate_denominator`] accepts, and for a `num` that the user has written for this
+    /// denominator: such a line passes with a warning. External lines have no denominator; dummy
+    /// lines are left out, as in the energy integral.
+    pub(crate) fn validate_denominators(&self) -> eyre::Result<()> {
+        let mut own_numerators = None;
+        for (pair, edge_id, edge) in self.iter_edges_of(&self.no_dummy()) {
+            if !pair.is_paired() {
+                continue;
+            }
+            let particle = edge.data.particle().resolve(&self.model);
+            let Err(error) = self.model.validate_denominator(particle) else {
+                continue;
+            };
+            let line = format!("Edge {edge_id} of graph '{}': {error}.", self.name);
+            let own_numerators = match &own_numerators {
+                Some(edges) => edges,
+                None => {
+                    let factors = self
+                        .to_feynkit_diagram()
+                        .and_then(|diagram| Ok(diagram.explicit_factors()?))
+                        .wrap_err_with(|| line.clone())?;
+                    own_numerators.insert(factors.edges)
+                }
+            };
+            if !own_numerators.contains(&EdgeId(edge_id.0)) {
+                return Err(eyre!(
+                    "{line} Amplitudes use p^2 - m^2 with the mass of the edge for every line. The model file gives no denominator that is recognised as this for the mass of the particle, and the numerator of the edge is equal to the one of the model file, or to the default without a propagator. A `mass` or `vakint_edge_power` of the edge does not count here. Correct or add the propagator in the model file, or write another numerator, over p^2 - m^2, as `num` of the edge. If the mass is zero, state it as `ZERO` or set it to zero with a restriction card."
+                ));
+            }
+            warn!(
+                "{line} The `num` of the edge is used over p^2 - m^2 with the mass of the edge (in `evaluate`, over its power `vakint_edge_power`)."
+            );
+        }
+        Ok(())
+    }
+
     /// LU uses real on-shell energies and stable-particle cuts; width metadata alone
     /// does not turn a real mass into a complex-mass-scheme propagator.
     /// Used UFO denominators must agree with the standard pole reconstructed from the mass.
@@ -411,27 +455,36 @@ impl Graph {
             }
             if matches!(pair, HedgePair::Paired { .. }) {
                 let particle = edge.data.particle().resolve(model);
-                // A conjugate's template is accepted as is: the standard pole is even in p.
-                let Some((propagator, _)) = model.particle_propagator(particle)? else {
-                    return Err(eyre::eyre!(
-                        "Cross-section graph '{}' has no propagator for particle '{}' or its antiparticle on edge {}.",
-                        self.name,
-                        particle.name,
-                        edge_id
-                    ));
-                };
-                let propagator = propagator.resolve(model);
                 // DOT mass overrides replace the declared pole after this compatibility check.
-                let mass = particle.symbolic_mass(model);
-                if !propagator.has_squared_mass(&mass.pow(2)) {
-                    return Err(eyre::eyre!(
-                        "Cross-section graph '{}' has unsupported propagator denominator '{}' for particle '{}' on edge {}. LU reconstructs the standard real pole '{}'; custom denominators, including explicit finite-width terms, are not supported.",
-                        self.name,
-                        propagator.denominator,
-                        particle.name,
-                        edge_id,
-                        particle.standard_denominator(model)
-                    ));
+                match model.line_form(particle)? {
+                    // A conjugate's template is accepted as is: the standard pole is even in p.
+                    LineForm::Mass => {}
+                    LineForm::Missing => {
+                        return Err(eyre::eyre!(
+                            "Cross-section graph '{}' has no propagator for particle '{}' or its antiparticle on edge {}.",
+                            self.name,
+                            particle.name,
+                            edge_id
+                        ));
+                    }
+                    LineForm::MassAndWidth {
+                        propagator,
+                        denominator,
+                    }
+                    | LineForm::Other {
+                        propagator,
+                        denominator,
+                    } => {
+                        return Err(eyre::eyre!(
+                            "Cross-section graph '{}' has unsupported propagator denominator '{}' of '{}' for particle '{}' on edge {}. LU reconstructs the standard real pole '{}'; custom denominators, including explicit finite-width terms, are not supported.",
+                            self.name,
+                            denominator,
+                            propagator,
+                            particle.name,
+                            edge_id,
+                            particle.standard_denominator(model)
+                        ));
+                    }
                 }
             }
         }
@@ -1912,6 +1965,200 @@ mod tests {
             "{error}"
         );
         assert!(error.contains("finite-width"), "{error}");
+        Ok(())
+    }
+
+    /// The line of `t~` is the one of `t` running backwards. What only the entry of `t` states counts for both, and the
+    /// message shows this entry.
+    #[test]
+    fn cross_section_lines_are_refused_by_the_entry_of_their_antiparticle() -> eyre::Result<()> {
+        test_initialise()?;
+        for denominator in ["P(1)^2-MT^2+1𝑖*MT*WT", "(P(1)^2-MT^2)^2"] {
+            let mut definition = serde_json::to_value(load_generic_model("sm"))?;
+            let mut entries = definition["propagators"].as_array().unwrap().iter();
+            let index = entries.position(|entry| entry["particle"] == "t").unwrap();
+            definition["propagators"][index]["denominator"] = denominator.into();
+            let model: Model = serde_json::from_value(definition)?;
+            let written = serde_json::to_value(&model)?;
+            let written = &written["propagators"][index];
+            for particle in ["t~", "t"] {
+                let graph = Graph::unit_numerator_fixtures(
+                    &format!(
+                        r#"digraph line {{ node [num=1]; edge [num=1]; A -> B [particle="{particle}"]; }}"#
+                    ),
+                    &model,
+                )?
+                .remove(0);
+                let error = graph.validate_real_masses(&model).unwrap_err().to_string();
+                for part in [&written["name"], &written["denominator"]] {
+                    let part = part.as_str().unwrap();
+                    assert!(error.contains(part), "{particle}, {part}: {error}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The model `scalars` with another line of `scalar_1`: without an entry, or with a numerator and a denominator.
+    fn scalars_with_line(line: Option<(&str, &str)>) -> eyre::Result<Model> {
+        let mut model = serde_json::to_value(load_generic_model("scalars"))?;
+        let lines = model["propagators"].as_array_mut().unwrap();
+        lines.retain(|entry| line.is_some() || entry["particle"] != "scalar_1");
+        if let Some((numerator, denominator)) = line {
+            let entry = (lines.iter_mut())
+                .find(|entry| entry["particle"] == "scalar_1")
+                .unwrap();
+            entry["numerator"] = numerator.into();
+            entry["denominator"] = denominator.into();
+        }
+        Ok(serde_json::from_value(model)?)
+    }
+
+    const SQUARED_LINE: (&str, &str) = (
+        "1𝑖*(P(-1)*P(-1)-mass_scalar_1^2)",
+        "(P(1)^2-mass_scalar_1^2)^2",
+    );
+
+    fn one_graph(dot: &str, model: &Model) -> eyre::Result<Graph> {
+        let mut graphs = Graph::from_dot(dot, model)?;
+        assert_eq!(graphs.len(), 1);
+        Ok(graphs.remove(0))
+    }
+
+    /// The warnings that `run` gives on this thread.
+    fn warnings(run: impl FnOnce() -> eyre::Result<()>) -> eyre::Result<Vec<String>> {
+        use std::sync::{Arc, Mutex};
+        use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
+        struct Record(Arc<Mutex<Vec<String>>>);
+        impl<S: tracing::Subscriber> Layer<S> for Record {
+            fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+                if *event.metadata().level() == tracing::Level::WARN {
+                    let mut text = String::new();
+                    event.record(
+                        &mut |_: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                            text += &format!("{value:?}");
+                        },
+                    );
+                    self.0.lock().unwrap().push(text);
+                }
+            }
+        }
+        let record = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(Record(Arc::clone(&record)));
+        tracing::subscriber::with_default(subscriber, run)?;
+        let warnings = record.lock().unwrap().clone();
+        Ok(warnings)
+    }
+
+    #[test]
+    fn amplitude_denominators_are_checked_for_used_internal_lines_only() -> eyre::Result<()> {
+        test_initialise()?;
+        let missing = "neither particle 'scalar_1' nor its antiparticle has a propagator";
+        for (line, reason) in [
+            (
+                Some(SQUARED_LINE),
+                "propagator 'scalar_1_propFeynman' for the line of particle 'scalar_1' has the denominator '((P(1))^2+-1*mass_scalar_1^2)^2' instead of '(P(1))^2+-1*mass_scalar_1^2'",
+            ),
+            (None, missing),
+        ] {
+            let model = scalars_with_line(line)?;
+            for graph in [
+                "A -> B [particle=scalar_2]; A -> B [particle=scalar_2];",
+                "A -> B [particle=scalar_2]; e [style=invis]; e -> A [particle=scalar_1]; B -> e [particle=scalar_1];",
+                "A -> B [particle=scalar_2]; A -> B [particle=scalar_2]; A -> B [particle=scalar_1 is_dummy=true];",
+            ] {
+                let graph = format!("digraph other_line {{ node [num=1]; {graph} }}");
+                one_graph(&graph, &model)?.validate_denominators()?;
+            }
+            // A loop line and a tree line.
+            for (graph, edge) in [
+                (
+                    "A -> B [id=0 particle=scalar_2]; A -> B [id=1 particle=scalar_1];",
+                    1,
+                ),
+                (
+                    "A -> A [id=1 particle=scalar_2]; A -> B [id=0 particle=scalar_1]; B -> B [id=2 particle=scalar_2];",
+                    0,
+                ),
+            ] {
+                let graph = format!("digraph used_line {{ node [num=1]; {graph} }}");
+                let error = (one_graph(&graph, &model)?.validate_denominators())
+                    .unwrap_err()
+                    .to_string();
+                let start = format!("Edge e{edge} of graph 'used_line': {reason}. Amplitudes use");
+                assert!(error.starts_with(&start), "{error}");
+            }
+        }
+        // The width of the particle does not count.
+        let width = (
+            "1𝑖",
+            "P(1)^2-mass_scalar_1^2+1𝑖*mass_scalar_1*width_scalar_1",
+        );
+        let model = scalars_with_line(Some(width))?;
+        let graph = "digraph width { node [num=1]; A -> B [particle=scalar_1]; A -> B; edge [particle=scalar_2]; }";
+        let graph = one_graph(graph, &model)?;
+        assert_eq!(warnings(|| graph.validate_denominators())?, [""; 0]);
+        Ok(())
+    }
+
+    /// The user's own numerator belongs over `p^2 - m^2`. The one of the model does not, also when it is stated.
+    #[test]
+    fn an_own_numerator_over_the_standard_denominator_passes_with_a_warning() -> eyre::Result<()> {
+        test_initialise()?;
+        for line in [Some(SQUARED_LINE), None] {
+            let model = scalars_with_line(line)?;
+            let graph = |num: &str| {
+                let line = format!("[particle=scalar_1 num=\"{num}\"]");
+                let graph = format!(
+                    "digraph own {{ node [num=1]; A -> B [particle=scalar_2]; A -> B {line}; }}"
+                );
+                one_graph(&graph, &model)
+            };
+            let own = graph("1𝑖")?;
+            let warnings = warnings(|| own.validate_denominators())?;
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert!(warnings[0].contains("The `num` of the edge is used"));
+            assert!(warnings[0].contains("of graph 'own': "), "{warnings:?}");
+            if line.is_none() {
+                // The numerator of a line without an entry is one.
+                let error = graph("1")?.validate_denominators().unwrap_err().to_string();
+                assert!(
+                    error.contains("nor its antiparticle has a propagator"),
+                    "{error}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The numerator of the user excuses its own line only.
+    #[test]
+    fn an_own_numerator_does_not_excuse_another_line() -> eyre::Result<()> {
+        test_initialise()?;
+        let model = scalars_with_line(Some(SQUARED_LINE))?;
+        let graph = |numerators: [&str; 2]| {
+            let [first, second] = numerators;
+            let graph = format!(
+                "digraph two {{ node [num=1]; edge [particle=scalar_1]; A -> B [id=0 {first}]; A -> B [id=1 {second}]; }}"
+            );
+            one_graph(&graph, &model)
+        };
+        let own = "num=\"1𝑖\"";
+        for (numerators, refused) in [([own, ""], 1), (["", own], 0), (["", ""], 0)] {
+            let error = graph(numerators)?
+                .validate_denominators()
+                .unwrap_err()
+                .to_string();
+            let start = format!("Edge e{refused} of graph 'two': ");
+            assert!(error.starts_with(&start), "{error}");
+        }
+        let both = graph([own, own])?;
+        let warnings = warnings(|| both.validate_denominators())?;
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        for (edge, warning) in warnings.iter().enumerate() {
+            let start = format!("Edge e{edge} of graph 'two': ");
+            assert!(warning.contains(&start), "{warning}");
+        }
         Ok(())
     }
 

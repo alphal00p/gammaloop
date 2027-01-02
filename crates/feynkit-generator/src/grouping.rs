@@ -23,7 +23,9 @@ use feynkit_graph::{
     DiagramSpectatorCut, EdgeEndpoints, EdgeId, ExternalLeg, ExternalState, FeynmanDiagram,
     NumeratorInterface, VertexId,
 };
-use feynkit_model::{Model, ModelError, ParameterId, ParameterNature, Particle, ParticleId};
+use feynkit_model::{
+    LineForm, Model, ModelError, ParameterId, ParameterNature, Particle, ParticleId,
+};
 use idenso::color::{CS, ColorSimplifySettings};
 use idenso::dirac;
 use idenso::dirac::AGS;
@@ -245,17 +247,6 @@ fn ufo_zero_symbol() -> Symbol {
     *SymbolicaInitLazy::new(&SYMBOL)
 }
 
-fn ufo_momentum_symbol() -> Symbol {
-    static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| symbol!("UFO::P"));
-    *SymbolicaInitLazy::new(&SYMBOL)
-}
-
-fn propagator_args_wildcard() -> Symbol {
-    static SYMBOL: LazyLock<Symbol> =
-        LazyLock::new(|| symbol!("feynkit_generator::propagator_args___"));
-    *SymbolicaInitLazy::new(&SYMBOL)
-}
-
 #[cfg(test)]
 fn component_wildcard() -> Symbol {
     static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| symbol!("feynkit_generator::component_"));
@@ -372,6 +363,7 @@ enum InternalParticleColor {
     MassAndSpin {
         mass: ParameterId,
         spin: i64,
+        propagator: PropagatorClass,
     },
     /// Propagator class, spin (statistics), and canonical expanded chemical
     /// potential, used when `identify_equal_denominators` is disabled while
@@ -467,6 +459,7 @@ impl InternalParticleColor {
                 Self::MassAndSpin {
                     mass: data.mass,
                     spin: data.spin,
+                    propagator: PropagatorClass::of(model, particle)?,
                 }
             } else {
                 Self::MediumLine {
@@ -485,42 +478,56 @@ impl InternalParticleColor {
 ///
 /// Lines with equal model denominators, such as a W boson and its Goldstone boson in
 /// Feynman gauge or massless gluons, ghosts and quarks, are routed alike; only the
-/// numerator comparison tells them apart. A standard pole `P^2 - m^2`, like the line of a
-/// particle without a model propagator, is keyed by its mass (`None` when massless). Any
-/// other denominator is keyed by its canonical form.
+/// numerator comparison tells them apart. Lines of one class have equal denominators and the
+/// same form of [`Model::line_form`], also for the antiparticle, which the physical graph can
+/// contain instead: a program that refuses the line of one member of a group refuses it in
+/// every other. A standard pole `P^2 - m^2` is keyed by its mass (`None` when massless).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum PropagatorClass {
     Pole(Option<ParameterId>),
-    /// Any other model denominator, by its canonical form, and whether it is even in its
-    /// momentum.
-    Denominator(String, bool),
+    /// `P^2 - m^2` with the width of the particle.
+    Width(Option<ParameterId>, ParameterId),
+    Missing(Option<ParameterId>),
+    /// Any other model denominator, as the file writes it, with the mass and the width of the
+    /// particle, which it may call `Mass(id)` and `Width(id)`.
+    Denominator(String, Option<ParameterId>, ParameterId),
+    /// The two entries of the pair are not one denominator that is even in the momentum: this
+    /// particle only, in its own direction.
+    Particle(ParticleId),
 }
 
 impl PropagatorClass {
     fn of(model: &Model, particle: ParticleId) -> Result<Self, ModelError> {
         let data = model.particle_by_id(particle)?;
-        let pole = Self::Pole((!data.is_massless(model)).then_some(data.mass));
-        let Some((propagator, _)) = model.particle_propagator(data)? else {
-            return Ok(pole);
+        let mass = (!data.is_massless(model)).then_some(data.mass);
+        let class = match model.line_form(data)? {
+            LineForm::Mass => return Ok(Self::Pole(mass)),
+            LineForm::Missing => return Ok(Self::Missing(mass)),
+            LineForm::MassAndWidth { .. } => Self::Width(mass, data.width),
+            LineForm::Other { denominator, .. } => Self::Denominator(denominator, mass, data.width),
         };
-        let propagator = model.propagator_by_id(propagator)?;
-        if propagator.has_squared_mass(&data.symbolic_mass(model).pow(2)) {
-            return Ok(pole);
-        }
+        let entry = |line| -> Result<_, ModelError> {
+            let id = model.particle_propagator(line)?;
+            id.map(|(id, _)| model.propagator_by_id(id)).transpose()
+        };
+        let antiparticle = model.antiparticle(data)?;
         // A denominator that is odd somewhere in its momentum, such as an eikonal or a
         // linear term, is a different propagator for the opposite momentum.
-        let denominator = &propagator.denominator;
-        let args = propagator_args_wildcard();
-        let reversed = denominator
-            .replace(function!(ufo_momentum_symbol(), args))
-            .with(-function!(ufo_momentum_symbol(), args));
-        let even = (denominator - &reversed).expand().is_zero();
-        Ok(Self::Denominator(denominator.to_canonical_string(), even))
+        let is_one_line = (entry(data)?.zip(entry(antiparticle)?)).is_some_and(|(own, other)| {
+            own.denominator == other.denominator
+                && data.width == antiparticle.width
+                && own.is_even_in_momentum()
+        });
+        Ok(if is_one_line {
+            class
+        } else {
+            Self::Particle(particle)
+        })
     }
 
     /// Whether a denominator of this class is invariant under reversing its momentum.
     fn is_even(&self) -> bool {
-        !matches!(self, Self::Denominator(_, false))
+        !matches!(self, Self::Particle(_))
     }
 }
 
@@ -6025,7 +6032,7 @@ fn topology_key_variant(
     // (a W and its Goldstone boson, massless gluons, ghosts and quarks): numerators are compared
     // separately, and only threshold partitions move through the vertex frame, which maps
     // lines of equal denominators onto each other. A cut partition of a cross section keeps the
-    // spin, so the frame never exchanges a cut line for one of another spin
+    // spin too, so the frame never exchanges a cut line for one of another spin or denominator
     // (`InternalParticleColor::of_line`).
     let mut graph = HedgeGraphBuilder::new();
     let nodes: Vec<NodeIndex> = diagram.vertices().map(|_| graph.add_node(())).collect();
@@ -6401,7 +6408,8 @@ mod tests {
         feynkit_graph::NumeratorInterface::export(&result).0
     }
 
-    /// The grouping test model, without propagator entries: every propagator is a pole.
+    /// The grouping test model, without propagator entries: every line has the class of a
+    /// missing propagator with its mass.
     const GROUPING_MODEL: &str = r#"{
                 "name":"grouping",
                 "restriction":null,
@@ -6484,6 +6492,53 @@ mod tests {
         )
     }
 
+    /// An inner line as generation writes it: directed unless the particle is its own antiparticle.
+    fn inner_line(model: &Model, pdg: i64) -> DiagramEdge {
+        let particle = particle(model, pdg);
+        DiagramEdge::new(particle, !model.particle_is_self_conjugate(particle))
+    }
+
+    /// `GROUPING_MODEL` with these widths and denominators for `phi`, `hm` and `hp`.
+    fn model_with_charged_lines(widths: [&str; 3], denominators: [Option<&str>; 3]) -> Arc<Model> {
+        let mut model: Value = serde_json::from_str(GROUPING_MODEL).unwrap();
+        let names = ["phi", "hm", "hp"];
+        for particle in model["particles"].as_array_mut().unwrap() {
+            if let Some(index) = names.iter().position(|name| particle["name"] == *name) {
+                particle["width"] = json!(widths[index]);
+            }
+        }
+        model["propagators"] = (names.iter().zip(denominators))
+            .filter_map(|(name, denominator)| {
+                Some(json!({
+                    "name": format!("{name}_prop"), "particle": name,
+                    "numerator": "1", "denominator": denominator?,
+                }))
+            })
+            .collect();
+        Arc::new(Model::from_json(&model.to_string()).unwrap())
+    }
+
+    /// The number of groups up to a factor, from two samples.
+    fn sampled_groups(model: &Arc<Model>, diagrams: Vec<DiagramPair>) -> usize {
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        group_diagrams(
+            diagrams,
+            model,
+            &Grouping::UpToScalar(options),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap()
+        .groups
+        .len()
+    }
+
     fn leg(name: &str, index: usize, state: ExternalState, connection: usize) -> ExternalLeg {
         ExternalLeg {
             name: name.to_owned(),
@@ -6561,11 +6616,7 @@ mod tests {
             DiagramEdge::new(particle(model, external_pdg), false),
             leg("in", 0, ExternalState::Incoming, 0),
         );
-        builder.add_edge(
-            left,
-            right,
-            DiagramEdge::new(particle(model, internal_pdg), false),
-        );
+        builder.add_edge(left, right, inner_line(model, internal_pdg));
         builder.add_leg(
             right,
             Flow::Source,
@@ -6768,8 +6819,8 @@ mod tests {
     }
 
     /// An amplitude bubble of two lines of mass M between two vector legs, with numerator
-    /// `(Q_phi - Q_chi) . e`: with the loop momentum on the phi line it is `(2k - p) . e`.
-    fn odd_bubble(model: &Arc<Model>, name: &str) -> FeynmanDiagram {
+    /// `(Q_1 - Q_2) . e`: with the loop momentum on the first line it is `(2k - p) . e`.
+    fn odd_bubble(model: &Arc<Model>, name: &str, lines: [i64; 2]) -> FeynmanDiagram {
         let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
         let interaction = model.vertex_rule_id("V").unwrap();
         let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
@@ -6781,8 +6832,8 @@ mod tests {
             vector(),
             leg("in", 0, ExternalState::Incoming, 0),
         );
-        let phi = builder.add_edge(left, right, DiagramEdge::new(particle(model, 25), false));
-        let chi = builder.add_edge(left, right, DiagramEdge::new(particle(model, 35), false));
+        let [first, second] =
+            lines.map(|pdg| builder.add_edge(left, right, inner_line(model, pdg)));
         builder.add_leg(
             right,
             Flow::Source,
@@ -6804,7 +6855,7 @@ mod tests {
         let diagram = builder
             .builder
             .numerator(
-                feynkit_graph::NumeratorInterface::admit(momentum(phi) - momentum(chi), None)
+                feynkit_graph::NumeratorInterface::admit(momentum(first) - momentum(second), None)
                     .unwrap(),
             )
             .projector(feynkit_graph::NumeratorInterface::admit(projector, None).unwrap())
@@ -6812,7 +6863,9 @@ mod tests {
             .unwrap();
         let loop_edge = diagram
             .edges()
-            .find(|(_, _, edge)| edge.external.is_none() && edge.particle == particle(model, 25))
+            .find(|(_, _, edge)| {
+                edge.external.is_none() && edge.particle == particle(model, lines[0])
+            })
             .unwrap()
             .0;
         diagram.with_loop_momentum_edges(&[loop_edge]).unwrap()
@@ -6835,7 +6888,7 @@ mod tests {
             Grouping::UpToScalar(options.clone()),
         ] {
             let grouped = group_diagrams(
-                vec![DiagramPair::Shared(odd_bubble(&model, "g0"))],
+                vec![DiagramPair::Shared(odd_bubble(&model, "g0", [25, 35]))],
                 &model,
                 &grouping,
                 false,
@@ -6863,17 +6916,17 @@ mod tests {
         assert_eq!(grouped.groups.len(), 1);
     }
 
-    /// A vacuum bubble of a phi line and a chi line in opposite directions, so both carry the
-    /// loop momentum k, with the numerator `Q(phi, cind(0)) = k^0`.
-    fn reversed_vacuum_bubble(model: &Arc<Model>, name: &str) -> FeynmanDiagram {
+    /// A vacuum bubble of two lines in opposite directions, so both carry the loop momentum k,
+    /// with the numerator `Q(first, cind(0)) = k^0`.
+    fn reversed_vacuum_bubble(model: &Arc<Model>, name: &str, lines: [i64; 2]) -> FeynmanDiagram {
         let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
         let interaction = model.vertex_rule_id("V").unwrap();
         let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
         let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
-        let phi = builder.add_edge(left, right, DiagramEdge::new(particle(model, 25), false));
-        builder.add_edge(right, left, DiagramEdge::new(particle(model, 35), false));
+        let first = builder.add_edge(left, right, inner_line(model, lines[0]));
+        builder.add_edge(right, left, inner_line(model, lines[1]));
         let numerator = FunctionBuilder::new(kinematics_symbols::momentum())
-            .add_arg(phi.0 as i64)
+            .add_arg(first.0 as i64)
             .add_arg(AIND_SYMBOLS.cind.call_args([0_i64]))
             .finish();
         let diagram = builder
@@ -6883,7 +6936,7 @@ mod tests {
             .unwrap();
         let loop_edge = diagram
             .edges()
-            .find(|(_, _, edge)| edge.particle == particle(model, 25))
+            .find(|(_, _, edge)| edge.particle == particle(model, lines[0]))
             .unwrap()
             .0;
         diagram.with_loop_momentum_edges(&[loop_edge]).unwrap()
@@ -6909,14 +6962,8 @@ mod tests {
             "UFO::{}::M*UFO::{}::P(UFO::{}::idx(1,1))",
         )));
         let class = |model: &Model| PropagatorClass::of(model, particle(model, 25)).unwrap();
-        assert!(matches!(
-            class(&even),
-            PropagatorClass::Denominator(_, true)
-        ));
-        assert!(matches!(
-            class(&oriented),
-            PropagatorClass::Denominator(_, false)
-        ));
+        assert!(matches!(class(&even), PropagatorClass::Denominator(..)));
+        assert!(matches!(class(&oriented), PropagatorClass::Particle(_)));
         let options = GraphGroupingOptions {
             check_canonical_numerator: false,
             number_of_numerical_samples: 2,
@@ -6926,7 +6973,7 @@ mod tests {
         // themselves, the numerator k^0 is odd under it and the group integrates to zero; an
         // oriented propagator is not its own reversal, so the group is kept.
         for (model, kept) in [(even, 0), (oriented, 1)] {
-            let bubble = reversed_vacuum_bubble(&model, "g0");
+            let bubble = reversed_vacuum_bubble(&model, "g0", [25, 35]);
             let own = RoutedPropagators::of(&bubble, &model, &options).unwrap();
             assert_eq!(own.relabellings_onto(&own).len(), 2 - kept);
             let grouped = group_diagrams(
@@ -6940,6 +6987,15 @@ mod tests {
             )
             .unwrap();
             assert_eq!(grouped.groups.len(), kept);
+        }
+        // Two lines of `hm`, whose own entry is even. The physical graph can contain `hp` instead.
+        let squared = "(P^2-M^2)^2";
+        for (antiparticle, kept) in [(squared, 0), ("P^2-M^2+M*P", 1)] {
+            let entries = [Some("P^2-M^2"), Some(squared), Some(antiparticle)];
+            let model = model_with_charged_lines(["ZERO"; 3], entries);
+            let bubble = reversed_vacuum_bubble(&model, "g0", [-37, -37]);
+            let groups = sampled_groups(&model, vec![DiagramPair::Shared(bubble)]);
+            assert_eq!(groups, kept, "{antiparticle}");
         }
     }
 
@@ -7126,7 +7182,7 @@ mod tests {
         };
         assert_eq!(options.number_of_numerical_samples, 5);
         let names = scalar_names(&model);
-        let odd = odd_bubble(&model, "g0");
+        let odd = odd_bubble(&model, "g0", [25, 35]);
         let even = mass_routed_bubble(&model, "g1", 25, 35);
         // The projected numerator in loop momenta, as grouping prepares it for sampling.
         let source = |diagram: &FeynmanDiagram| {
@@ -11350,7 +11406,14 @@ mod tests {
 
     #[test]
     fn every_spelling_of_the_standard_denominator_is_the_mass_class() {
-        for momentum in ["P", "P(1)", "P(idx(1,1))"] {
+        for momentum in [
+            "P",
+            "P(1)",
+            "P(idx(1,1))",
+            "P(dummy(1))",
+            "P(dummy(1),idx(1,1))",
+            "P('mu',id)",
+        ] {
             let phi = |mass: &str| {
                 let model = model_with_propagators(&format!(
                     r#"{{"name":"phi_prop","particle":"phi","numerator":"1","denominator":"{momentum}^2-{mass}^2"}}"#
@@ -11366,6 +11429,262 @@ mod tests {
                 matches!(other, PropagatorClass::Denominator(..)),
                 "{momentum}"
             );
+        }
+    }
+
+    /// A group is one integral of its master. So a line without a propagator, whose numerator is
+    /// 1, is not in the group of a line that has one, `Mass(id)` is another mass for each
+    /// particle, and a denominator that names a width is `P^2 - m^2` with a width only for the
+    /// particle that has it.
+    #[test]
+    fn lines_are_grouped_by_the_form_of_their_denominator_and_their_mass() {
+        // phi (25) and chi (35) have the mass M, eta (45) has the mass N; phi and eta have the
+        // width N, chi has none
+        let mut widths: Value = serde_json::from_str(GROUPING_MODEL).unwrap();
+        for wide in [0, 2] {
+            widths["particles"][wide]["width"] = json!("N");
+        }
+        let groups = |denominators: [Option<&str>; 3], pair: [i64; 2]| {
+            let mut model = widths.clone();
+            model["propagators"] = (["phi", "chi", "eta"].iter().zip(denominators))
+                .filter_map(|(name, denominator)| {
+                    Some(json!({
+                        "name": format!("{name}_prop"), "particle": name,
+                        "numerator": "1", "denominator": denominator?,
+                    }))
+                })
+                .collect();
+            let model = Arc::new(Model::from_json(&model.to_string()).unwrap());
+            let diagrams = pair.map(|pdg| {
+                let opposite = pdg == 35 && denominators[1] == Some("M^2-P^2");
+                let numerator = if opposite { "-1" } else { "1" };
+                diagram(&model, &format!("line_{pdg}"), numerator, pdg, 21)
+            });
+            group_diagrams(
+                diagrams.map(DiagramPair::Shared).into(),
+                &model,
+                &Grouping::UpToScalar(GraphGroupingOptions::default()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+            .groups
+            .len()
+        };
+        let own = Some("P('mu',id)^2-Mass(id)^2");
+        let width = Some("P('mu',id)^2-Mass(id)^2+1𝑖*Mass(id)*Width(id)");
+        let named = Some("P^2-M^2+1𝑖*M*N");
+        let squared = Some("(P^2-Mass(id)^2)^2");
+        for (denominators, pair, expected) in [
+            ([Some("P^2-M^2"), None, None], [25, 35], 2),
+            ([None; 3], [25, 35], 1),
+            ([None; 3], [25, 45], 2),
+            ([Some("P^2-M^2"), own, None], [25, 35], 1),
+            ([own; 3], [25, 35], 1),
+            ([own; 3], [25, 45], 2),
+            ([width; 3], [25, 35], 2),
+            ([width; 3], [25, 45], 2),
+            ([named, named, None], [25, 35], 2),
+            ([squared; 3], [25, 45], 2),
+            ([Some("P^2-M^2"), squared, None], [25, 35], 2),
+            // `-1/(M^2-P^2)` is the same line; in one group the two would cancel
+            ([Some("P^2-M^2"), Some("M^2-P^2"), None], [25, 35], 2),
+        ] {
+            assert_eq!(
+                groups(denominators, pair),
+                expected,
+                "{denominators:?}, {pair:?}"
+            );
+        }
+    }
+
+    /// The definition of Z makes it zero, but a parameter card can give it another value. So it is a
+    /// mass and a width like every other, before and after such a card.
+    #[test]
+    fn a_definition_does_not_make_two_lines_equal() {
+        for (mass, denominator, groups) in [
+            ("Z", "P(1)^2-Z^2", 1),
+            ("Z", "P(1)^2-2*Z^2", 2),
+            ("Z", "P(1)^2-Z^2+1𝑖*Z*Z", 2),
+            ("M", "P(1)^2-M^2", 1),
+            ("M", "P(1)^2-M^2+1𝑖*M*Z", 2),
+            ("M", "P(1)^2-M^2+2𝑖*M*Z", 2),
+        ] {
+            let mut model: Value = serde_json::from_str(GROUPING_MODEL).unwrap();
+            for (name, expression) in [("Y", "N"), ("Z", "Y-N")] {
+                model["parameters"].as_array_mut().unwrap().push(json!({
+                    "name": name, "lhablock": null, "lhacode": null, "nature": "internal",
+                    "parameter_type": "real", "value": null, "expression": expression,
+                }));
+            }
+            model["particles"][0]["width"] = json!("Z");
+            for line in [0, 1] {
+                model["particles"][line]["mass"] = json!(mass);
+            }
+            let standard = format!("P(1)^2-{mass}^2");
+            model["propagators"] = [("phi", denominator), ("chi", &standard)]
+                .map(|(name, denominator)| {
+                    json!({
+                        "name": format!("{name}_prop"), "particle": name,
+                        "numerator": "1", "denominator": denominator,
+                    })
+                })
+                .into();
+            let model = Model::from_json(&model.to_string()).unwrap();
+            let mut changed = model.clone();
+            let card = ParameterCard::from_json(r#"{"Z": [1.0, 0.0]}"#).unwrap();
+            changed.apply_parameter_card(&card).unwrap();
+            assert_eq!(changed.parameter("Z").unwrap().value.unwrap().re, 1.0);
+            for model in [model, changed].map(Arc::new) {
+                for order in [[25, 35], [35, 25]] {
+                    let diagrams = order.map(|pdg| {
+                        DiagramPair::Shared(diagram(&model, &format!("line_{pdg}"), "1", pdg, 21))
+                    });
+                    let found = sampled_groups(&model, diagrams.into());
+                    assert_eq!(found, groups, "{denominator}, {order:?}");
+                }
+            }
+        }
+    }
+
+    /// The lines are compared in a graph where the line of `hp` can be one of `hm` running
+    /// backwards. A line that has to be refused as `hp` is not in the group of a good one then, and
+    /// a pair with two denominators or two widths is in no group with another particle.
+    #[test]
+    fn a_line_is_grouped_by_both_entries_of_its_particle_and_antiparticle() {
+        let mass = Some("P^2-M^2");
+        let width = Some("P^2-M^2+1𝑖*M*N");
+        let own_width = Some("P^2-M^2+1𝑖*M*Width(id)");
+        let other_width = Some("P^2-M^2+1𝑖*M*M");
+        let squared = Some("(P^2-M^2)^2");
+        let squared_width = Some("(P^2-M^2+1𝑖*M*Width(id))^2");
+        let none = ["ZERO"; 3];
+        for (widths, denominators, groups, refused) in [
+            (none, [mass, Some("P^2-Mass(id)^2"), squared], 2, true),
+            (["N"; 3], [width, width, squared], 2, true),
+            // N is the width of phi and hm, but not of hp
+            (["N", "N", "ZERO"], [width, mass, width], 2, true),
+            // the two entries of a pair need not agree about the width
+            (["N"; 3], [width, mass, width], 2, false),
+            (["N"; 3], [width; 3], 1, false),
+            (["N", "N", "M"], [width, mass, other_width], 2, false),
+            (["N", "N", "M"], [own_width; 3], 2, false),
+            (none, [mass, mass, None], 1, false),
+            (none, [squared; 3], 1, true),
+            (["N", "M", "M"], [own_width; 3], 2, false),
+            (["N", "M", "M"], [squared_width; 3], 2, true),
+            (
+                ["ZERO", "ZERO", "N"],
+                [squared_width, mass, squared_width],
+                2,
+                true,
+            ),
+        ] {
+            let model = model_with_charged_lines(widths, denominators);
+            let [hp, hm] = [37, -37].map(|pdg| model.particle_by_id(particle(&model, pdg)));
+            let [hp, hm] = [hp.unwrap(), hm.unwrap()];
+            for order in [[25, -37], [-37, 25]] {
+                let diagrams = order.map(|pdg| {
+                    DiagramPair::Shared(diagram(&model, &format!("line_{pdg}"), "1", pdg, 21))
+                });
+                assert_eq!(
+                    sampled_groups(&model, diagrams.into()),
+                    groups,
+                    "{widths:?}, {denominators:?}, {order:?}"
+                );
+            }
+            // zero only if its two lines are the same line
+            let bubble = DiagramPair::Shared(odd_bubble(&model, "g0", [25, -37]));
+            assert_eq!(
+                sampled_groups(&model, vec![bubble]),
+                groups - 1,
+                "{widths:?}, {denominators:?}"
+            );
+            let form = |line| std::mem::discriminant(&model.line_form(line).unwrap());
+            assert_eq!(form(hp), form(hm), "{widths:?}, {denominators:?}");
+            for line in [hp, hm] {
+                assert_eq!(model.validate_denominator(line).is_err(), refused);
+            }
+        }
+    }
+
+    /// The diagrams get their numerators directly. The first two rows are `1/D` and `-1/(-D)`, which
+    /// are equal; the third has a line with a width and one without. A group of both diagrams, which
+    /// compares only the numerators, would drop them. The last row is one line with one entry in
+    /// both directions.
+    #[test]
+    fn different_lines_do_not_cancel() {
+        let mass = Some("P^2-M^2");
+        let negative = Some("M^2-P^2");
+        let width = Some("P^2-M^2+1𝑖*M*N");
+        let (none, wide) = (["ZERO"; 3], ["N"; 3]);
+        for (widths, denominators, lines, groups) in [
+            (none, [negative, negative, mass], [(25, "-1"), (37, "1")], 2),
+            (none, [mass, negative, mass], [(37, "1"), (-37, "-1")], 2),
+            (wide, [width, mass, width], [(25, "1"), (-37, "-1")], 2),
+            (wide, [width; 3], [(37, "1"), (-37, "1")], 1),
+        ] {
+            let model = model_with_charged_lines(widths, denominators);
+            let class = |pdg| PropagatorClass::of(&model, particle(&model, pdg)).unwrap();
+            let [(first, _), (second, _)] = lines;
+            assert_eq!(class(first) == class(second), groups == 1, "{lines:?}");
+            for order in [[0, 1], [1, 0]] {
+                let diagrams = order.map(|index| {
+                    let (pdg, numerator) = lines[index];
+                    let name = format!("line_{pdg}");
+                    DiagramPair::Shared(diagram(&model, &name, numerator, pdg, 21))
+                });
+                assert_eq!(
+                    sampled_groups(&model, diagrams.into()),
+                    groups,
+                    "{widths:?}, {denominators:?}, {lines:?}, {order:?}"
+                );
+            }
+        }
+    }
+
+    /// Only `hp` has an entry. It is the one of `hm` for the opposite momentum, which makes another
+    /// line of it if the denominator is not even.
+    #[test]
+    fn an_odd_denominator_of_the_antiparticle_runs_backwards() {
+        for (denominator, groups) in [("P^2-M^2+M*P", 2), ("P^2-M^2", 1), ("(P^2-M^2)^2", 1)] {
+            let model = model_with_charged_lines(["ZERO"; 3], [None, None, Some(denominator)]);
+            let diagrams = [37, -37].map(|pdg| {
+                DiagramPair::Shared(diagram(&model, &format!("line_{pdg}"), "1", pdg, 21))
+            });
+            assert_eq!(
+                sampled_groups(&model, diagrams.into()),
+                groups,
+                "{denominator}"
+            );
+        }
+    }
+
+    /// [`odd_bubble`] is zero only if its two lines are the same line. Otherwise it is kept, and an
+    /// amplitude refuses it.
+    #[test]
+    fn a_bubble_of_two_different_lines_is_not_zero() {
+        let mass = Some("P^2-M^2");
+        let squared = Some("(P^2-M^2)^2");
+        let odd = Some("P^2-M^2+M*P");
+        for (denominators, lines, groups) in [
+            ([mass; 3], [25, -37], 0),
+            ([mass, mass, squared], [25, -37], 1),
+            ([squared, squared, mass], [25, 37], 1),
+            ([None, None, mass], [37, -37], 0),
+            ([None, None, odd], [37, -37], 1),
+        ] {
+            let model = model_with_charged_lines(["ZERO"; 3], denominators);
+            let bubble = DiagramPair::Shared(odd_bubble(&model, "g0", lines));
+            assert_eq!(
+                sampled_groups(&model, vec![bubble]),
+                groups,
+                "{denominators:?}, {lines:?}"
+            );
+            let line = model.particle_by_id(particle(&model, -37)).unwrap();
+            assert_eq!(model.validate_denominator(line).is_err(), groups == 1);
         }
     }
 
@@ -11413,27 +11732,37 @@ mod tests {
         // With the oriented propagator D(q) = q^2 - M^2 + M q on that line, the reversed bubble
         // with numerator `1 - k.p` has D(-k) after the inversion, where the bubble `1 + k.p`
         // has D(k): the two integrands differ and must keep different keys.
-        let oriented = Arc::new(model_with_propagators(
-            r#"{"name":"phi_prop","particle":"phi","numerator":"1","denominator":"(UFO::{}::P(UFO::{}::idx(1,1)))^2+-1*UFO::{}::M^2+UFO::{}::M*UFO::{}::P(UFO::{}::idx(1,1))"}"#,
-        ));
-        assert!(matches!(
-            PropagatorClass::of(&oriented, particle(&oriented, 25)).unwrap(),
-            PropagatorClass::Denominator(_, false)
-        ));
+        let model = |momentum: &str| {
+            Arc::new(model_with_propagators(&format!(
+                r#"{{"name":"phi_prop","particle":"phi","numerator":"1","denominator":"({momentum})^2-M^2+M*{momentum}"}}"#
+            )))
+        };
+        let [indexed, bare] = [model("P(idx(1,1))"), model("P")];
+        for oriented in [&indexed, &bare] {
+            assert!(matches!(
+                PropagatorClass::of(oriented, particle(oriented, 25)).unwrap(),
+                PropagatorClass::Particle(_)
+            ));
+        }
         let sampled = GraphGroupingOptions {
             check_canonical_numerator: false,
             number_of_numerical_samples: 2,
             ..Default::default()
         };
-        for options in [sampled, exact_options()] {
-            let a = sewn_parity_bubble(&oriented, "a", false, 1);
-            let b = sewn_parity_bubble(&oriented, "b", true, -1);
+        for (oriented, options) in [
+            (&indexed, sampled.clone()),
+            (&indexed, exact_options()),
+            (&bare, sampled),
+            (&bare, exact_options()),
+        ] {
+            let a = sewn_parity_bubble(oriented, "a", false, 1);
+            let b = sewn_parity_bubble(oriented, "b", true, -1);
             let grouped = group_diagrams(
                 vec![
                     DiagramPair::Shared(a.clone()),
                     DiagramPair::Shared(b.clone()),
                 ],
-                &oriented,
+                oriented,
                 &Grouping::UpToScalar(options.clone()),
                 true,
                 &Run::default(),
@@ -11443,8 +11772,8 @@ mod tests {
             .unwrap();
             assert_eq!(grouped.groups.len(), 2);
             assert_ne!(
-                routed_denominators(&a, &oriented, &options, true).unwrap(),
-                routed_denominators(&b, &oriented, &options, true).unwrap()
+                routed_denominators(&a, oriented, &options, true).unwrap(),
+                routed_denominators(&b, oriented, &options, true).unwrap()
             );
         }
     }
@@ -11467,7 +11796,7 @@ mod tests {
             let oriented = Arc::new(model_with_propagators(&propagators));
             assert!(matches!(
                 PropagatorClass::of(&oriented, particle(&oriented, 45)).unwrap(),
-                PropagatorClass::Denominator(_, false)
+                PropagatorClass::Particle(_)
             ));
             let a = sewn_parity_bubble(&oriented, "a", false, 1);
             for (reverse, sign) in [(true, -1), (true, 1), (false, 1)] {
@@ -14528,6 +14857,91 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// Two lines from the vertex 0 to the vertex 3 of a beam, through the vertex 1 and through the
+    /// vertex 2, with a phi between 1 and 2. `hp` runs through the vertex `of_hp` and `hm` through
+    /// the other one. The cut has the vertex 0 and the vertex `near` on one side. The numerator is
+    /// `k.p` with the momentum k of the first line of `hp`, a loop momentum, and the one of the beam.
+    fn sewn_ladder(model: &Arc<Model>, of_hp: usize, near: usize) -> FeynmanDiagram {
+        let mut builder = FeynmanDiagram::builder(Arc::clone(model), "sewn-ladder");
+        let vertices = [0, 1, 2, 3].map(|index| {
+            builder.add_vertex(DiagramVertex {
+                name: format!("v{index}"),
+                interaction: None,
+                numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
+            })
+        });
+        let mut beam = DiagramEdge::new(particle(model, 21), false);
+        beam.external = Some(leg("incoming", 0, ExternalState::Incoming, 0));
+        let beam = builder.add_edge(vertices[0], vertices[3], beam).unwrap();
+        let mut first_of_hp = None;
+        for middle in [1, 2] {
+            let pdg = if middle == of_hp { 37 } else { -37 };
+            for (from, to) in [(0, middle), (middle, 3)] {
+                let line = inner_line(model, pdg);
+                let edge = builder
+                    .add_edge(vertices[from], vertices[to], line)
+                    .unwrap();
+                if (from, pdg) == (0, 37) {
+                    first_of_hp = Some(edge);
+                }
+            }
+        }
+        let first_of_hp = first_of_hp.unwrap();
+        let (of_hm, scalar) = (vertices[3 - of_hp], inner_line(model, 25));
+        let between = builder.add_edge(of_hm, vertices[of_hp], scalar).unwrap();
+        let diagram = builder.build().unwrap();
+        let (right, left) = diagram.half_edges().partition(|half_edge| {
+            let node = diagram
+                .underlying()
+                .node_id(diagram.half_edge_id(*half_edge).unwrap());
+            [vertices[0], vertices[near]].contains(&VertexId(node.0))
+        });
+        let mu = Minkowski {}
+            .new_rep(4)
+            .to_symbolic([feynkit_graph::symbols::vertex_index().call((0, 9))]);
+        let momentum = |edge: EdgeId| {
+            FunctionBuilder::new(kinematics_symbols::momentum())
+                .add_arg(edge.0 as i64)
+                .add_arg(mu.clone())
+                .finish()
+        };
+        diagram
+            .with_loop_momentum_edges(&[first_of_hp, between])
+            .unwrap()
+            .with_cut_partitions(vec![(left, right)])
+            .unwrap()
+            .with_numerator(SymbolicTensor::infer(momentum(first_of_hp) * momentum(beam)).unwrap())
+            .unwrap()
+            .with_overall_factor(Atom::one())
+    }
+
+    /// Both diagrams route the same propagators. The first two are cut through different ones, the
+    /// second line of `hp` with the first of `hm` against the first of `hp` with the second of
+    /// `hm`. The other two are one graph with the vertices 1 and 2 exchanged.
+    #[test]
+    fn a_cut_follows_the_denominators_of_its_lines() {
+        let model = model_with_charged_lines(
+            ["N"; 3],
+            [Some("P^2-M^2"), Some("P^2-M^2+1𝑖*M*N"), Some("P^2-M^2")],
+        );
+        let sampled = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        for options in [sampled, exact_options()] {
+            let grouping = Grouping::UpToScalar(options);
+            for symmetrize_left_right in [false, true] {
+                let shapes = |other: (usize, usize)| {
+                    let diagrams = [(1, 1), other].map(|(hp, near)| sewn_ladder(&model, hp, near));
+                    group_shapes(&model, diagrams.into(), &grouping, symmetrize_left_right)
+                };
+                assert_eq!(shapes((2, 1)), [(1, 1), (1, 1)], "{symmetrize_left_right}");
+                assert_eq!(shapes((2, 2)), [(2, 1)], "{symmetrize_left_right}");
+            }
+        }
     }
 
     #[test]

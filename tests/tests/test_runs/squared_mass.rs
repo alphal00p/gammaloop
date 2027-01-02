@@ -48,7 +48,7 @@ fn complex_mass(re: f64, im: f64) -> Result<JsonValue> {
 }
 
 /// A loop momentum.
-const K: [f64; 3] = [0.2, -0.3, 0.1];
+pub(super) const K: [f64; 3] = [0.2, -0.3, 0.1];
 
 /// The vacuum graph with two lines of `phi`, without vertices or symmetry factor: the integral
 /// of `1/(k^2 - m^2)^2`.
@@ -91,7 +91,12 @@ fn vacuum_bubble(name: &str, model: &JsonValue) -> Result<CLIState> {
 }
 
 /// A session with `model` in which an amplitude is a plain number at `mu_r = 1`.
-fn session(name: &str, model: &JsonValue, momenta: &str, helicities: &str) -> Result<CLIState> {
+pub(super) fn session(
+    name: &str,
+    model: &JsonValue,
+    momenta: &str,
+    helicities: &str,
+) -> Result<CLIState> {
     let root = get_tests_workspace_path().join(name);
     clean_test(&root);
     fs::create_dir_all(&root)?;
@@ -133,7 +138,7 @@ helicities = {helicities}
     Ok(cli)
 }
 
-fn evaluate(cli: &mut CLIState, command: &str) -> Result<Atom> {
+pub(super) fn evaluate(cli: &mut CLIState, command: &str) -> Result<Atom> {
     let Commands::Evaluate(evaluate) = Commands::from_str(command)? else {
         panic!("`{command}` is not an evaluation")
     };
@@ -145,7 +150,7 @@ fn evaluate(cli: &mut CLIState, command: &str) -> Result<Atom> {
 }
 
 /// The coefficient of `epsilon^0` of a numerical evaluation.
-fn finite_part(evaluation: &Atom) -> Complex<f64> {
+pub(super) fn finite_part(evaluation: &Atom) -> Complex<f64> {
     let finite = (evaluation
         .coefficient_list::<i8>(&[Atom::var(GS.dim_epsilon)])
         .into_iter())
@@ -155,7 +160,7 @@ fn finite_part(evaluation: &Atom) -> Complex<f64> {
     Complex::new(finite.re.to_f64(), finite.im.to_f64())
 }
 
-fn inspect(cli: &mut CLIState, process: &str, point: [f64; 3]) -> Result<Complex<f64>> {
+pub(super) fn inspect(cli: &mut CLIState, process: &str, point: [f64; 3]) -> Result<Complex<f64>> {
     let (_, value) = Inspect {
         process: Some(ProcessRef::Unqualified(process.to_owned())),
         integrand_name: Some("i".to_owned()),
@@ -171,12 +176,12 @@ fn inspect(cli: &mut CLIState, process: &str, point: [f64; 3]) -> Result<Complex
 
 /// The integral of `1/(k^2 - m^2)^2` over `dk_0/(2 pi)` at the point `K`, which is `i/(4 E^3)`, with
 /// the measure `1/(2 pi)^3` of the other components.
-fn energy_integral(squared_mass: f64) -> Complex<f64> {
+pub(super) fn energy_integral(squared_mass: f64) -> Complex<f64> {
     let energy = f64::sqrt(squared_mass + 0.14);
     Complex::new(0.0, 1.0 / (4.0 * energy.powi(3) * (2.0 * PI).powi(3)))
 }
 
-fn assert_close(found: Complex<f64>, expected: Complex<f64>, label: &str) {
+pub(super) fn assert_close(found: Complex<f64>, expected: Complex<f64>, label: &str) {
     let difference = (found.re - expected.re).hypot(found.im - expected.im);
     assert!(
         difference < 1.0e-11 * expected.re.hypot(expected.im),

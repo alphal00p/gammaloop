@@ -592,6 +592,10 @@ Momentum labels match the numerator, masses remain symbolic model parameters, an
 UFO `ZERO` mass becomes zero. The default region excludes external carriers and dummy
 edges; an explicit selection includes every paired edge, matching GammaLoop. Widths and
 an imaginary prescription are excluded. Custom UFO denominator formulas are not instantiated.
+The terms of `to_amplitude()`, and an expansion with neither a `numerator` nor the power of the line,
+refuse an internal line whose propagator in the model has another denominator than $q_e^2 - m_e^2$ (the
+width term of its particle is not used), or which has no propagator and only the generated numerator: 1,
+on a colored line the color identity.
 A selection without internal propagators returns one.
 The ratio above still requires the diagram's separate overall factor and any unapplied
 projector or numerator prefactor when assembling a complete integrand.

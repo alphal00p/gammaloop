@@ -770,7 +770,10 @@ anchor = "pub struct Model {"
 # parameter, coupling, function or form factor, and so is a numerator that is infinite once every
 # parameter that is exactly zero is replaced by zero. The architecture records these rules; model
 # ownership is unchanged.
-digest = "933f3bd0db3dde7ac17005dc964db1c9200f0b82"
+# Reviewed 2026-12-29 (pending owner confirmation): the comparison of a denominator with P^2 - m^2 moves to
+# model/line_form.rs; architecture-current records Model::line_form and Model::validate_denominator. Model ownership,
+# persistence and fingerprints are unchanged.
+digest = "e98c046c72a087f5e6de451af333684b8b89a7a1"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -949,7 +952,12 @@ anchor = "pub struct FeynmanDiagram {"
 # Rebased 2026-12-31 (pending owner confirmation): the scope combines the split-index checks of
 # #498 and the hat_dimension registration of #495 with the half-edge label exports; their
 # contracts are unchanged.
-digest = "c4b870aad00a50e873e0066de53cf305f8e10808"
+# Reviewed 2026-12-30 (pending owner confirmation): ColorRepresentation comes unchanged from feynkit-amplitude, which
+# still exports it. Graph ownership, validation of a diagram and serialization are unchanged.
+# Reviewed 2026-12-30 (pending owner confirmation): DiagramError names a line whose model denominator is not P^2 - m^2;
+# architecture-current records FeynmanDiagram::validate_denominators in routing.rs. Graph ownership, validation of a
+# diagram and serialization are unchanged.
+digest = "a8b96b48fb10e42d10fb4290f8092a58b6b9852f"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
