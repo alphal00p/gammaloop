@@ -378,7 +378,16 @@ impl LorentzTensor {
                         .iter()
                         .map(|factor| Self::parse(factor, dimension))
                         .collect::<Result<Vec<_>, _>>()?;
-                    factors.push(Self::parse(right.expression.as_view(), dimension)?);
+                    // The factors may share more indices with each other than with `right`, and
+                    // stay as they are: take the one that shares the most with `right`.
+                    let right = Self::parse(right.expression.as_view(), dimension)?;
+                    let nearest = (0..factors.len())
+                        .max_by_key(|&index| factors[index].shared_indices(&right).len());
+                    let right = match nearest {
+                        Some(index) => factors.remove(index).contract(right, dimension)?,
+                        None => right,
+                    };
+                    factors.push(right);
                     return Self::product(factors, dimension);
                 }
                 AtomView::Add(sum) => {
@@ -494,6 +503,35 @@ mod tests {
         assert!(
             LorentzTensor::parse(S.dot(invalid, function!(S.p, 3)).as_view(), &dimension).is_err()
         );
+    }
+
+    /// A tensor leaf that shares two indices with a sum is the pair with the most shared
+    /// indices each time. The vector that shares the third index must still get its turn.
+    #[test]
+    fn a_vector_reaches_a_sum_attached_to_a_tensor() {
+        use spenso::structure::representation::RepName;
+        use symbolica::{function, symbol};
+
+        let _ = &*S;
+        let dimension = Atom::num(4);
+        let [a, b, c] = ["attached_a", "attached_b", "attached_c"].map(|name| {
+            Minkowski {}
+                .new_rep(4)
+                .to_symbolic([Atom::var(symbol!(name))])
+        });
+        let tensor = function!(spenso::tensor_symbol!("attached_tensor"), &a, &b);
+        let p = |id: i64, index: &Atom| function!(S.p, id, index);
+        let [first, second] = [p(3, &a) * p(4, &b), p(4, &a) * p(5, &b)];
+        let loop_vector = function!(S.k, 1, &c);
+        let input = &tensor * (&first * p(1, &c) + &second * p(2, &c)) * loop_vector;
+        let dot = |id: i64| S.dot(function!(S.p, id), function!(S.k, 1));
+        let expected = tensor * (first * dot(1) + second * dot(2));
+        // Without the sum, each tensor meets the vector directly.
+        for input in [input.expand(), input] {
+            let value = LorentzTensor::parse(input.as_view(), &dimension).unwrap();
+            assert!(value.is_scalar());
+            assert_eq!(value.expression.expand(), expected.expand());
+        }
     }
 
     #[test]
