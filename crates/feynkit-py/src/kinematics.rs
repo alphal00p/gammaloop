@@ -1837,6 +1837,40 @@ impl PyBoost {
             .map_err(error::kinematics)
     }
 
+    /// Construct the boost that takes a massive particle from rest to a momentum.
+    ///
+    /// ``apply`` leads from the rest frame of the particle to the frame in which it has this
+    /// momentum, and ``apply_inverse`` leads back. Momentum and mass determine the boost of a fast
+    /// particle accurately, while a velocity close to one does not. Take the mass from an
+    /// independent source: ``FourMomentum.mass`` has lost the same digits. A mass that is not
+    /// positive raises ``KinematicsError``.
+    ///
+    /// Energy and momentum still cancel if ``apply_inverse`` acts on a particle that moves with a
+    /// fast frame, or ``apply`` on one emitted backwards. This costs a factor of about ``gamma**2``
+    /// in precision: the momentum of a particle in its own rest frame is off by up to ``5e-4`` of
+    /// the mass at ``gamma = 1e6``, and by more than the mass at ``1e8``.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Boost`` class example:
+    ///
+    /// >>> fast = hep.kinematics.ThreeMomentum(0.0, 0.0, 1e9)
+    /// >>> boost = hep.kinematics.Boost.from_momentum(fast, 1.0)
+    /// >>> assert boost.apply(hep.FourMomentum(1.0, 0.0, 0.0, 0.0)).pz == 1e9
+    ///
+    /// Parameters
+    /// ----------
+    /// momentum : ThreeMomentum
+    ///     Spatial momentum of the particle.
+    /// mass : float
+    ///     Positive mass of the particle, in the units of the momentum.
+    #[staticmethod]
+    fn from_momentum(momentum: &PyThreeMomentum, mass: f64) -> PyResult<Self> {
+        Boost::from_momentum(&momentum.inner, &mass)
+            .map(|inner| Self { inner })
+            .map_err(error::kinematics)
+    }
+
     /// Return the dimensionless boost velocity.
     ///
     /// Examples
