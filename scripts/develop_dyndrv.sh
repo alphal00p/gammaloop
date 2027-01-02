@@ -179,7 +179,10 @@ dyndrv_main() {
     fi
     # The audited worker exports Rustdoc and runs the Python wheel hooks.
     case "$action" in doc|python) mode=nix ;; esac
-    export CARGO_DYNDRV_STATE="$state" CARGO_DYNDRV_MODE="$mode"
+    # Hybrid worktrees share rustc incremental state unless the caller opts out
+    # with CARGO_DYNDRV_SHARED_INCREMENTAL=0. The audited worker ignores this.
+    export CARGO_DYNDRV_STATE="$state" CARGO_DYNDRV_MODE="$mode" \
+        CARGO_DYNDRV_SHARED_INCREMENTAL="${CARGO_DYNDRV_SHARED_INCREMENTAL:-1}"
     bootstrap=$(dyndrv_bootstrap)
     if [[ ( $action == test || $action == run ) && -z ${SYMBOLICA_DATA_DIRECTORY:-} && -f $root/crates/linnet-render-py/data.json ]]; then
         source "$root/scripts/develop_cache.sh"

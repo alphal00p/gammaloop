@@ -826,6 +826,7 @@ class BootstrapTests(unittest.TestCase):
                 "    extra.write(json.dumps(dict("
                 "program='worker-env', cwd=os.getcwd(), root=os.environ.get('GAMMALOOP_WORKSPACE_ROOT'), "
                 "state=os.environ.get('CARGO_DYNDRV_STATE'), mode=os.environ.get('CARGO_DYNDRV_MODE'), "
+                "shared_incremental=os.environ.get('CARGO_DYNDRV_SHARED_INCREMENTAL'), "
                 "args=sys.argv[1:])) + '\\n')\n"
             ),
             directory=bootstrap / "tools/bin",
@@ -847,10 +848,24 @@ class BootstrapTests(unittest.TestCase):
         worker_env = next(r for r in records if r["program"] == "worker-env")
         self.assertEqual(worker_env["mode"], "hybrid")
         self.assertEqual(worker_env["state"], str(custom_state))
+        self.assertNotIn("CARGO_DYNDRV_SHARED_INCREMENTAL", self.env)
+        self.assertEqual(worker_env["shared_incremental"], "1")
         forwarded = worker_env["args"][worker_env["args"].index("--") + 1 :]
         self.assertEqual(
             forwarded[:3], ["build", "--target-dir", str(self.root / "target")]
         )
+
+        # Shared incremental state defaults on; explicit caller values survive.
+        for value, expected in (("0", "0"), ("false", "false"), ("1", "1"), ("", "1")):
+            with self.subTest(shared_incremental=value):
+                self.env["CARGO_DYNDRV_SHARED_INCREMENTAL"] = value
+                try:
+                    result, records = self.invoke(["--backend=dyndrv", "check"])
+                finally:
+                    del self.env["CARGO_DYNDRV_SHARED_INCREMENTAL"]
+                self.assertEqual(result.returncode, 0, result.stderr)
+                worker_env = next(r for r in records if r["program"] == "worker-env")
+                self.assertEqual(worker_env["shared_incremental"], expected)
 
         result, records = self.invoke(["--backend=dyndrv", "test", "-p", "linnet"])
         self.assertEqual(result.returncode, 0, result.stderr)
