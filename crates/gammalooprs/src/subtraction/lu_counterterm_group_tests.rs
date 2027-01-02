@@ -13,6 +13,7 @@ use crate::processes::{
 };
 use crate::subtraction::generate_rstar_t_dependence_evaluator;
 use crate::utils::DEFAULT_ESURFACE_EXISTENCE_THRESHOLD;
+use crate::utils::hyperdual_utils::mixed_derivative_shape;
 use linnet::half_edge::involution::EdgeIndex;
 use symbolica::atom::Atom;
 
@@ -285,25 +286,35 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
     let dual = |value, derivative| {
         HyperDual::from_values(simple_n_deriv_shape(1), vec![F(value), F(derivative)])
     };
-    let mut dual_momenta = dualize_loop_momenta(&dual(0.0, 0.0), root_sample.loop_moms());
-    dual_momenta[LoopIndex(1)].px = dual(4.0, 1.0);
-    dual_momenta[LoopIndex(0)].px = dual(17.0, 7.0);
-    let geometry = DualRstarGeometry {
-        radius: dual(1.0, 0.0),
-        radius_star: dual(2.0, 1.0),
-        esurface_derivative: dual(1.0, 0.0),
-        rstar_loop_momenta: dual_momenta,
-        external_moms: dualize_external_momenta(&dual(0.0, 0.0), root_sample.external_moms()),
+    let geometry = |active| {
+        let mut dual_momenta = dualize_loop_momenta(&dual(0.0, 0.0), root_sample.loop_moms());
+        dual_momenta[LoopIndex(1)].px = dual(active, 1.0);
+        dual_momenta[LoopIndex(0)].px = dual(17.0, 7.0);
+        DualRstarGeometry {
+            radius: dual(1.0, 0.0),
+            radius_star: dual(2.0, 1.0),
+            esurface_derivative: dual(1.0, 0.0),
+            rstar_loop_momenta: dual_momenta,
+            external_moms: dualize_external_momenta(&dual(0.0, 0.0), root_sample.external_moms()),
+        }
     };
-    for (index, expected, derivative) in [(0, 0.9, -0.12), (1, 0.1, 0.12)] {
-        let overlap_builder = builder.new_overlap_builder(index, EsurfaceID(0));
+    let mut undefined_sample = root_sample.clone();
+    undefined_sample.sample.loop_moms[LoopIndex(1)].px = F(f64::NAN);
+    // The single center of the independent group takes everything without a look at its surfaces.
+    for (index, surface, sample, active, expected, derivative) in [
+        (0, 0, &root_sample, 4.0, 0.9, -0.12),
+        (1, 0, &root_sample, 4.0, 0.1, 0.12),
+        (2, 1, &undefined_sample, f64::NAN, 1.0, 0.0),
+    ] {
+        let overlap_builder = builder.new_overlap_builder(index, EsurfaceID(surface));
         assert_eq!(
             overlap_builder.center[LoopIndex(1)].px,
             F(if index == 0 { 2.0 } else { 0.0 })
         );
         assert_eq!(overlap_builder.center[LoopIndex(0)].px, F(0.0));
         let solution = RstarSolution {
-            esurface_ct_builder: overlap_builder.new_esurface_builder(ExistingEsurfaceId::from(0)),
+            esurface_ct_builder: overlap_builder
+                .new_esurface_builder(ExistingEsurfaceId::from(surface)),
             solution: NewtonIterationResult {
                 solution: F(2.0),
                 derivative_at_solution: F(1.0),
@@ -314,15 +325,16 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
             alpha_t_dependence: None,
             leading_star: OnceCell::new(),
         };
-        let weight = solution.non_dual_multichanneling_factor(&root_sample);
+        let weight = solution.non_dual_multichanneling_factor(sample);
         assert!((weight.re.0 - expected).abs() < 1e-12);
-        let weight = solution.dual_multichanneling_factor(&geometry);
+        let weight = solution.dual_multichanneling_factor(&geometry(active));
         assert!((weight.values[0].0 - expected).abs() < 1e-12);
         assert!((weight.values[1].0 - derivative).abs() < 1e-12);
     }
 
     // A nontrivial center changes the physical radius even though the selected
-    // energy is simply |q0|. This closed form independently fixes all t orders.
+    // energy is simply |q0|. The center (0, 2) t moves along with the source (3, 0) t, so the ray
+    // keeps its direction and alpha = 4/(3 t) projects to the constant radius sqrt(13) 4/3.
     {
         let full_subspace = SubspaceData::new_from_parent_basis_edges(
             &lmbs[LmbIndex::from(0)]
@@ -340,8 +352,7 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
         let center = make_sample::<f64>(0.0, 2.0, 4.0).loop_moms().clone();
         let shape = HyperDual::new(simple_n_deriv_shape(3));
         let t = shape.variable(0, F(1.0));
-        let expected =
-            ((t.clone() * &t) * F(9.0) + new_constant(&t, &F(4.0))).sqrt() * F(4.0 / 3.0) / &t;
+        let expected = new_constant(&t, &(F(13.0).sqrt() * F(4.0 / 3.0)));
         let alpha = generate_rstar_t_dependence_evaluator(3)
             .unwrap()
             .evaluate_alpha(
@@ -349,6 +360,8 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
                     t_star: &F(1.0),
                     alpha: &(F(4.0) / F(3.0)),
                     overlap_center: &center,
+                    external_shift: &source
+                        .external_shift(&graph.loop_momentum_basis, full_subspace.get_lmb(&lmbs)),
                     subspace: &full_subspace,
                     unrescaled_momentum_sample: &source,
                     representative_sample: &source,
@@ -359,7 +372,7 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
                 },
                 &mut EvaluationMetaData::new_empty(),
             );
-        let actual = alpha * ((t.clone() * &t) * F(9.0) + new_constant(&t, &F(4.0))).sqrt();
+        let actual = alpha * t * F(13.0).sqrt();
         for (order, (actual, expected)) in actual.values.iter().zip(&expected.values).enumerate() {
             assert!(
                 (actual - expected).abs() < F(1.0e-10),
@@ -368,7 +381,7 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
         }
     }
 
-    // A massive sphere with a nonzero center has alpha(t)=2/(3t-2).
+    // A massive sphere with a nonzero center 2t/t* has alpha(t)=(4-2t/t*)/(3t-2t/t*).
     // The other loop is a null direction of this surface, but contributes to
     // the physical hyper-radius and all mixed threshold-r derivatives.
     fn check_alpha<T: FloatLike>(
@@ -582,6 +595,33 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
                         }
                     }
                 }
+                // The center cannot follow a vanishing rescaling.
+                let mut unscaled_point = point.clone();
+                unscaled_point.lu_cut_parameter_cache[0].tstar = DualOrNot::NonDual(f(0.0));
+                assert!(
+                    CounterTermBuilder::new(
+                        graph,
+                        &settings,
+                        &shared.thresholds,
+                        &unscaled_point,
+                        &overlap,
+                        &projection_masses,
+                        &native_lmbs,
+                        &full_subspace,
+                        None,
+                        &rotation,
+                        CutGroupId(0),
+                        &shared_context,
+                    )
+                    .new_overlap_builder(0, EsurfaceID(0))
+                    .new_esurface_builder(ExistingEsurfaceId::from(0))
+                    .solve_rstar(
+                        &mut evaluator,
+                        &RadialRootIdentity::new("vanishing rescaling".into()),
+                        &mut EvaluationMetaData::new_empty(),
+                    )
+                    .is_none()
+                );
                 let overlap_builder = builder.new_overlap_builder(0, EsurfaceID(0));
                 let solution = overlap_builder
                     .new_esurface_builder(ExistingEsurfaceId::from(0))
@@ -592,8 +632,9 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
                     )
                     .unwrap();
                 let t = HyperDual::new(simple_n_deriv_shape(3)).variable(0, tau.clone());
+                let center = t.clone() * &(f(2.0) / &tau);
                 let expected_alpha =
-                    new_constant(&t, &f(2.0)) / (t.clone() * &velocity - new_constant(&t, &f(2.0)));
+                    (new_constant(&t, &f(4.0)) - &center) / (t.clone() * &velocity - &center);
                 for (order, (actual, expected)) in solution
                     .alpha_t_dependence
                     .as_ref()
@@ -652,23 +693,38 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
                     let (orders, coefficients) =
                         extract_coefficient_t_duals(&mixed.rstar_loop_momenta[normal].px, 0);
                     let radial = orders.iter().position(|order| order == &[1]).unwrap();
-                    let source = &overlap_builder
-                        .transformed_kinematic_point
-                        .sample_for_order(order);
-                    let shifted = source
-                        .sample
-                        .dual_loop_moms
-                        .as_ref()
-                        .unwrap()
+                    let rescaling = HyperDual::new(simple_n_deriv_shape(order))
+                        .variable(0, tau.clone())
+                        * &tau.inv();
+                    // The displacement is (t/t*)(K - C), also for active lines which carry an
+                    // external momentum in the parent basis.
+                    let displacement = overlap_builder
+                        .shifted_loop_momenta
                         .iter()
-                        .zip(overlap_builder.center.iter())
-                        .map(|(momentum, center)| {
-                            momentum.clone()
-                                - center.map_ref(&|value| new_constant(&momentum.px, value))
-                        })
+                        .map(|momentum| momentum.map_ref(&|value| rescaling.clone() * value))
                         .collect::<LoopMomenta<_>>();
-                    let expected_direction =
-                        shifted[normal].px.clone() / dual_shifted_radius(&shifted, &full_subspace);
+                    let expected_radius = rescaling.clone() * &overlap_builder.radius;
+                    let (radius_orders, mixed_radius) =
+                        extract_coefficient_t_duals(&mixed.radius, 0);
+                    let constant = radius_orders
+                        .iter()
+                        .position(|order| order == &[0])
+                        .unwrap();
+                    for (slot, (radius, expected)) in geometry
+                        .radius
+                        .values
+                        .iter()
+                        .zip(&expected_radius.values)
+                        .enumerate()
+                    {
+                        let tolerance = &overlap_builder.radius * f(1.0e-12);
+                        assert!((radius - expected).abs() < tolerance);
+                        assert!(
+                            (&mixed_radius[constant].values[slot] - expected).abs() < tolerance
+                        );
+                    }
+                    let expected_direction = displacement[normal].px.clone()
+                        / dual_shifted_radius(&displacement, &full_subspace);
                     for (actual, expected) in coefficients[radial]
                         .values
                         .iter()
@@ -893,6 +949,352 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
             sum + component.weighted
         });
     assert!((component_sum - recorded.total).norm_squared().0.sqrt() < 1e-12 * scale);
+}
+
+/// The full subspace of the parent basis `parent`.
+fn full_subspace(
+    graph: &Graph,
+    lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+    parent: usize,
+) -> SubspaceData {
+    let parent = LmbIndex::from(parent);
+    SubspaceData::new_from_parent_basis_edges(
+        &lmbs[parent].loop_edges.iter().copied().collect_vec(),
+        &graph.full_filter(),
+        parent,
+        graph,
+        lmbs,
+    )
+    .unwrap()
+}
+
+/// The generation basis of the sunset and one whose first defining edge carries the external
+/// momentum, with that edge.
+fn native_and_affine_bases(graph: &Graph) -> (TiVec<LmbIndex, LoopMomentumBasis>, EdgeIndex) {
+    let native = graph.loop_momentum_basis.clone();
+    let [replaced, kept] = [0, 1].map(|index| native.loop_edges[LoopIndex(index)]);
+    let dependent = graph
+        .iter_loop_edges()
+        .map(|(_, edge, _)| edge)
+        .find(|edge| !native.loop_edges.contains(edge))
+        .unwrap();
+    let mut affine = graph
+        .generate_loop_momentum_bases()
+        .into_iter()
+        .find(|basis| !basis.loop_edges.contains(&replaced))
+        .unwrap();
+    if affine.loop_edges[LoopIndex(0)] == kept {
+        affine.swap_loops(LoopIndex(0), LoopIndex(1));
+    }
+    assert_eq!(affine.loop_edges[LoopIndex(0)], dependent);
+    (ti_vec![native, affine], dependent)
+}
+
+/// `sample` with the back-to-back external momentum `spatial`.
+fn with_external_momentum(
+    mut sample: MomentumSample<f64>,
+    spatial: [f64; 3],
+) -> MomentumSample<f64> {
+    for (index, sign) in [(0, 1.0), (1, -1.0)] {
+        let [x, y, z] = spatial.map(|component| F(sign * component));
+        sample.sample.external_moms[ExternalIndex(index)].spatial = ThreeMomentum::new(x, y, z);
+    }
+    sample
+}
+
+/// The `t`-derivatives of the projection `α(t)` on a raised cut follow the ray from the center
+/// `C(t) = s + (t/t*)(C - s)`, so they stay bounded relative to `α` where the sample approaches the
+/// center, also in a parent basis whose defining edges carry an external momentum `s`.
+#[test]
+fn raised_cut_projections_follow_the_comoving_center() {
+    test_initialise().unwrap();
+    let graph = sunset_graph();
+    let (lmbs, _) = native_and_affine_bases(&graph);
+    let generation_lmb = &lmbs[LmbIndex::from(0)];
+    // All three energies of the sunset, so the projection depends on every coordinate of the ray.
+    let surface = Esurface {
+        energies: graph
+            .iter_loop_edges()
+            .map(|(_, edge, _)| edge)
+            .collect_vec(),
+        external_shift: vec![(generation_lmb.ext_edges[ExternalIndex(0)], -1)],
+        vertex_set: VertexSet::dummy(),
+    };
+    let masses = graph.underlying.new_edgevec(|_, _, _| F(0.5));
+    let vectors = |components: [[f64; 3]; 2]| {
+        LoopMomenta::from_iter(components.map(|[x, y, z]| ThreeMomentum::new(F(x), F(y), F(z))))
+    };
+    let t_star = F(1.25);
+    let direction = vectors([[0.48, -0.36, 0.2], [0.3, 0.6, -0.4]]);
+    let direction = direction.rescale(&direction.hyper_radius_squared(None).sqrt().inv(), None);
+    let mut evaluator = generate_rstar_t_dependence_evaluator(3).unwrap();
+    for ((parent, center), (distance, sign)) in [0, 1]
+        .into_iter()
+        .cartesian_product([
+            vectors([[0.0; 3]; 2]),
+            vectors([[0.7, 0.2, -0.4], [-0.5, 0.6, 0.3]]),
+        ])
+        .cartesian_product(
+            [1.0, 1.0e-2, 1.0e-4, 1.0e-6]
+                .into_iter()
+                .cartesian_product([1.0, -1.0]),
+        )
+    {
+        let lmb = &lmbs[LmbIndex::from(parent)];
+        let subspace = full_subspace(&graph, &lmbs, parent);
+        let mut representative =
+            with_external_momentum(make_sample::<f64>(0.0, 0.0, 10.0), [0.8, -0.5, 0.6]);
+        let shift = representative.external_shift(generation_lmb, lmb);
+        assert_eq!(shift[LoopIndex(0)].norm_squared() > F(0.0), parent == 1);
+        representative.sample.loop_moms = &direction.rescale(&F(sign * distance), None) + &center;
+        let source = representative
+            .lmb_transform(lmb, generation_lmb)
+            .rescaled_loop_momenta(&t_star.inv(), None);
+        // The projection at a rescaling `t`, solved directly on the ray from C(t).
+        let solve = |t: F<f64>| {
+            let moving_center = &(&center - &shift).rescale(&(t / t_star), None) + &shift;
+            let momenta = source
+                .rescaled_loop_momenta(&t, None)
+                .lmb_transform(generation_lmb, lmb);
+            let displacement = momenta.loop_moms() - &moving_center;
+            let value = |alpha: F<f64>| {
+                surface.compute_from_momenta(
+                    lmb,
+                    &masses,
+                    &(&displacement.rescale(&alpha, None) + &moving_center),
+                    source.external_moms(),
+                )
+            };
+            let (mut inside, mut outside) = (F(0.0), F(20.0 / distance));
+            assert!(value(inside) < F(0.0) && value(outside) > F(0.0));
+            for _ in 0..200 {
+                let middle = (inside + outside) / F(2.0);
+                if value(middle) < F(0.0) {
+                    inside = middle;
+                } else {
+                    outside = middle;
+                }
+            }
+            (inside + outside) / F(2.0)
+        };
+        let alpha = solve(t_star);
+        let series = evaluator.evaluate_alpha(
+            RstarTDependenceInput {
+                t_star: &t_star,
+                alpha: &alpha,
+                overlap_center: &center,
+                external_shift: &shift,
+                subspace: &subspace,
+                unrescaled_momentum_sample: &source,
+                representative_sample: &representative,
+                masses: &masses,
+                threshold_esurface: &surface,
+                lmb: generation_lmb,
+                all_lmbs: &lmbs,
+            },
+            &mut EvaluationMetaData::new_empty(),
+        );
+        // A fixed center would give the first ratio the size |C|/(t* distance), and the center
+        // (t/t*) C the size |s|/(t* distance).
+        for coefficient in &series.values[1..] {
+            assert!(
+                (coefficient / alpha).abs() < F(5.0),
+                "parent {parent}, distance {distance}: {coefficient} against {alpha}"
+            );
+        }
+        for step in [F(1.0e-3), F(-1.0e-3)] {
+            let expected = solve(t_star + step);
+            let actual = series
+                .values
+                .iter()
+                .rev()
+                .fold(F(0.0), |sum, coefficient| sum * step + coefficient);
+            // The rounding of the sample is amplified by the inverse distance.
+            let tolerance = F(1.0e-9 + 1.0e-14 / distance);
+            assert!(
+                ((actual - expected) / expected).abs() < tolerance,
+                "parent {parent}, distance {distance}: {actual} instead of {expected}"
+            );
+        }
+        if (&center - &shift)
+            .iter()
+            .all(|momentum| momentum.norm_squared() == F(0.0))
+        {
+            // Around the shift only the sample moves: alpha(t) = alpha t*/t.
+            let mut expected = alpha;
+            for coefficient in &series.values {
+                assert!(((coefficient - expected) / alpha).abs() < F(1.0e-9));
+                expected = -expected / t_star;
+            }
+        }
+    }
+}
+
+/// The unit sphere around the external momentum `s = e_x` of its parent line, with the center
+/// `C = s`. The counterterm `(r*/r)²` is `1/(t r)²` there, whose derivative `-2/r²` at `t* = 1` is
+/// absolutely integrable. The center `t C` would add the dipole `2 n_x/r³`.
+#[test]
+fn raised_cut_counterterms_have_no_dipole_around_an_external_shift() {
+    test_initialise().unwrap();
+    let graph = sunset_graph();
+    let (lmbs, dependent) = native_and_affine_bases(&graph);
+    let generation_lmb = &lmbs[LmbIndex::from(0)];
+    let affine_lmb = &lmbs[LmbIndex::from(1)];
+    let subspace = SubspaceData::new_from_parent_basis_edges(
+        &[dependent],
+        &graph.full_filter(),
+        LmbIndex::from(1),
+        &graph,
+        &lmbs,
+    )
+    .unwrap();
+    // The energy |k| = 1 of the line which has no external momentum.
+    let surface = Esurface {
+        energies: vec![generation_lmb.loop_edges[LoopIndex(0)]],
+        external_shift: vec![(generation_lmb.ext_edges[ExternalIndex(0)], -1)],
+        vertex_set: VertexSet::dummy(),
+    };
+    let masses = graph.underlying.new_edgevec(|_, _, _| F(0.0));
+    let mut evaluator = generate_rstar_t_dependence_evaluator(2).unwrap();
+    let source = with_external_momentum(make_sample::<f64>(0.0, 0.0, 1.0), [1.0, 0.0, 0.0]);
+    let center = source.external_shift(generation_lmb, affine_lmb);
+    assert_eq!(center[LoopIndex(0)].norm_squared(), F(1.0));
+    assert_eq!(center[LoopIndex(1)].norm_squared(), F(0.0));
+    for (radius, [x, y, z]) in [0.5, 1.0e-3, 1.0e-6].into_iter().cartesian_product([
+        [1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        [0.6, 0.0, -0.8],
+        [0.0, 1.0, 0.0],
+    ]) {
+        let mut source = source.clone();
+        source.sample.loop_moms[LoopIndex(0)] =
+            ThreeMomentum::new(F(radius * x), F(radius * y), F(radius * z));
+        let series = evaluator.evaluate_alpha(
+            RstarTDependenceInput {
+                t_star: &F(1.0),
+                alpha: &F(1.0 / radius),
+                overlap_center: &center,
+                external_shift: &center,
+                subspace: &subspace,
+                unrescaled_momentum_sample: &source,
+                representative_sample: &source.lmb_transform(generation_lmb, affine_lmb),
+                masses: &masses,
+                threshold_esurface: &surface,
+                lmb: generation_lmb,
+                all_lmbs: &lmbs,
+            },
+            &mut EvaluationMetaData::new_empty(),
+        );
+        let counterterm = series.clone() * &series * F(radius * radius);
+        for (coefficient, expected) in counterterm.values.iter().zip([1.0, -2.0, 3.0]) {
+            assert!(
+                (coefficient - F(expected)).abs() < F(1.0e-9),
+                "radius {radius}, direction {x} {y} {z}: {coefficient} instead of {expected}"
+            );
+        }
+    }
+}
+
+/// The displacement `(t/t*)(K - C)` and the center `s + (t/t*)(C - s)` add up to the momentum
+/// `t k + s` of the active lines. They vary in the LU rescaling only, wherever its variable sits
+/// among the threshold variables, and inactive lines have no center.
+#[test]
+fn comoving_ray_scales_the_displacement_about_the_external_shift() {
+    test_initialise().unwrap();
+    let graph = sunset_graph();
+    let (lmbs, dependent) = native_and_affine_bases(&graph);
+    let [generation_lmb, affine_lmb] = [0, 1].map(|index| &lmbs[LmbIndex::from(index)]);
+    let mut source = with_external_momentum(make_sample::<f64>(0.9, -1.7, 4.0), [0.8, -0.5, 0.6]);
+    source.sample.loop_moms[LoopIndex(0)].pz = F(0.4);
+    let shift = source.external_shift(generation_lmb, affine_lmb);
+    let t_star = F(1.3);
+    let shape = HyperDual::new(mixed_derivative_shape(&[2, 1, 1]));
+    let externals = source
+        .external_moms()
+        .iter()
+        .map(|p| p.spatial.map_ref(&|value| new_constant(&shape, value)))
+        .collect::<ExternalThreeMomenta<_>>();
+    let partial_subspace = SubspaceData::new_from_parent_basis_edges(
+        &[dependent],
+        &graph.full_filter(),
+        LmbIndex::from(1),
+        &graph,
+        &lmbs,
+    )
+    .unwrap();
+    let components = |momentum: &ThreeMomentum<HyperDual<F<f64>>>| {
+        [
+            momentum.px.clone(),
+            momentum.py.clone(),
+            momentum.pz.clone(),
+        ]
+    };
+    for (subspace, t_variable) in [&partial_subspace, &full_subspace(&graph, &lmbs, 1)]
+        .into_iter()
+        .cartesian_product([None, Some(0), Some(1), Some(2)])
+    {
+        let t = match t_variable {
+            Some(t_variable) => shape.variable(t_variable, t_star),
+            None => new_constant(&shape, &t_star),
+        };
+        let growth = t.clone() * t_star.inv();
+        let momenta = source
+            .loop_moms()
+            .rescale_with_hyper_dual(&t, None)
+            .lmb_transform(generation_lmb, affine_lmb, &externals);
+        let mut center = LoopMomenta::from_iter([
+            ThreeMomentum::new(F(0.7), F(-0.3), F(0.0)),
+            ThreeMomentum::new(F(0.2), F(0.5), F(-0.6)),
+        ]);
+        for index in [LoopIndex(0), LoopIndex(1)] {
+            if !subspace.contains_loop_index(index) {
+                center[index] = ThreeMomentum::new(F(0.0), F(0.0), F(0.0));
+            }
+        }
+        let [displacement, moving_center] = comoving_ray(
+            &momenta,
+            &center,
+            &shift,
+            t_variable.map(|t_variable| (t_variable, &t_star)),
+            subspace,
+        );
+        for index in [LoopIndex(0), LoopIndex(1)] {
+            let active = subspace.contains_loop_index(index);
+            for (((momentum, displacement), moving), (center, shift)) in components(&momenta[index])
+                .into_iter()
+                .zip(components(&displacement[index]))
+                .zip(components(&moving_center[index]))
+                .zip(
+                    [center[index].px, center[index].py, center[index].pz]
+                        .into_iter()
+                        .zip([shift[index].px, shift[index].py, shift[index].pz]),
+                )
+            {
+                assert_eq!(moving.values[0], center);
+                let (expected_displacement, expected_center) = if active {
+                    (
+                        growth.clone() * (momentum.values[0] - center),
+                        growth.clone() * (center - shift) + shift,
+                    )
+                } else {
+                    (momentum.clone(), new_constant(&shape, &F(0.0)))
+                };
+                for (actual, expected) in [
+                    (displacement.clone(), expected_displacement),
+                    (moving.clone(), expected_center),
+                    (displacement + moving, momentum),
+                ] {
+                    for (actual, expected) in actual.values.iter().zip(&expected.values) {
+                        assert!(
+                            (actual - expected).abs() < F(1.0e-14),
+                            "t variable {t_variable:?}, active {active}: {actual} instead of \
+                             {expected}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// An energy which occurs twice counts twice in the shift, mass sum, radial value and derivative,
