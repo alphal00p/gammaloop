@@ -1483,6 +1483,11 @@ impl Integrated<'_> {
         Ok(())
     }
 
+    /// The dimension `d = 4 - 2 epsilon` written out.
+    fn regulated_dimension() -> Atom {
+        Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon)
+    }
+
     /// Continue the scalar dimensions to `d = 4 - 2 epsilon` and the BMHV
     /// evanescent tag `dh = d - 4 = -2 epsilon`. Lorentz representations keep
     /// their symbolic dimension.
@@ -1490,7 +1495,7 @@ impl Integrated<'_> {
         let minkowski = Minkowski {}.to_symbolic([GS.dim]).get_symbol().unwrap();
         let dimension = Atom::var(GS.dim);
         let hat_dimension = Atom::var(GS.dim_hat);
-        let regulated = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
+        let regulated = Self::regulated_dimension();
         let regulated_hat = Atom::num(-2) * Atom::var(GS.dim_epsilon);
         numerator.replace_map(|view, _, out| {
             if view.get_symbol() == Some(minkowski) {
@@ -1523,7 +1528,7 @@ impl Integrated<'_> {
         // complete Minkowski representation before exposing the tensor bodies.
         let mink = Minkowski {}.new_rep(GS.dim);
         let minkowski = mink.to_symbolic([]).get_symbol().unwrap();
-        let regulated_dimension = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
+        let regulated_dimension = Self::regulated_dimension();
         // The projector works in 4-2*epsilon while opaque source slots retain
         // d. These are the same Lorentz representation; unify only metadata,
         // leaving every scalar evanescent coefficient for the later expansion.
@@ -1742,6 +1747,66 @@ impl Integrated<'_> {
             ))
             .replace(function!(ETS.proj, W_.a_, W_.b_))
             .with(function!(GS.vakint_proj, W_.a_, W_.b_)))
+    }
+
+    /// Refuse a momentum whose Lorentz space the tensor reduction would lose.
+    ///
+    /// Vakint projects in `d` dimensions and reads a slot of `numerator`, written
+    /// in its own notation, as a full one even in `mink(3)`. The square of a loop
+    /// momentum there would come back as `k^2` instead of `3/d k^2`. A momentum in
+    /// a slice of `d` is also refused; [`LorentzCtx::embed_loop_momenta`] has
+    /// written those of the BMHV scheme through full components before. External
+    /// momenta outside `mink(d)` are refused too, compact or indexed, because the
+    /// tensor reduction expands dots and replaces a space such as `mink(3)` with
+    /// `mink(d)`. A bare index, as in `k(0, 1)`, belongs to Vakint and has no space
+    /// to lose.
+    ///
+    /// # Errors
+    ///
+    /// Names the first momentum in a Spenso representation other than `mink(d)`.
+    /// The dimension is compared as written after normalization, not expanded.
+    fn ensure_full_lorentz_vectors(numerator: &Atom) -> Result<()> {
+        let full = Minkowski {}.to_symbolic([GS.dim]);
+        let minkowski = full.get_symbol().unwrap();
+        let dimensions = [Atom::var(GS.dim), Self::regulated_dimension()];
+        let mut slots = SlotMatcher::default();
+        let mut refused = None;
+        numerator.visitor(&mut |view| {
+            if refused.is_some() {
+                return false;
+            }
+            if let AtomView::Fun(vector) = view
+                && [VS.k, VS.p].contains(&vector.get_symbol())
+                && let Some(port) = vector.iter().last()
+            {
+                let representation = match slots.classify(port) {
+                    SlotMatch::Other => return true,
+                    SlotMatch::Explicit(slot) => Some(slot.representation()),
+                    SlotMatch::Opaque => slots.compact_representation(port),
+                };
+                if !representation.is_some_and(|space| {
+                    space.head() == minkowski
+                        && space.wrapper().is_none()
+                        && dimensions.iter().any(|d| d.as_view() == space.dimension())
+                }) {
+                    let kind = if vector.get_symbol() == VS.k {
+                        "loop momentum"
+                    } else {
+                        "external momentum"
+                    };
+                    refused = Some((kind, view.to_owned()));
+                }
+            }
+            refused.is_none()
+        });
+        let Some((kind, momentum)) = refused else {
+            return Ok(());
+        };
+        Err(eyre!(
+            "the {kind} {} has an unsupported representation: the tensor reduction works in d dimensions, write {}",
+            momentum.to_plain_string(),
+            full.to_plain_string()
+        ))
     }
 }
 
@@ -2518,6 +2583,7 @@ fn to_vakint_integrand_in_scheme<
             .replace(function!(GS.emr_mom, W_.x___))
             .with(function!(vakint::symbols::S.p, W_.x___));
         t.numerator = Integrated::to_vakint_numerator(&numerator)?;
+        Integrated::ensure_full_lorentz_vectors(&t.numerator)?;
         debug_tags!(#uv, #integrated, #vakint, #trace;
             stage = "to_vakint_integrand_term_after_vakint_symbols",
             term_index = %term_index,
@@ -2743,10 +2809,12 @@ impl VakintMomentumSolution {
 mod tests {
     use spenso::chain;
     use spenso::structure::abstract_index::AIND_SYMBOLS;
+    use spenso::structure::representation::{Euclidean, Lorentz};
     use spenso::structure::slot::DummyAind;
     use spenso::tensor_symbol;
     use symbolica::symbol;
 
+    use crate::dot;
     use crate::initialisation::test_initialise;
     use crate::numerator::AppliedFeynmanRule;
     use crate::utils;
@@ -7183,6 +7251,145 @@ mod tests {
                 ratio.is_zero(),
                 "dimension {dimension}: <k^2> coefficient differs by {ratio}"
             );
+        }
+        Ok(())
+    }
+
+    /// The projection knows full vectors only. The BMHV context embeds a barred
+    /// or hatted loop momentum, `<kbar^2> = (4/d) <k^2>` and
+    /// `<khat^2> = (dh/d) <k^2>`; any other split loop momentum is refused by name.
+    #[test]
+    fn vacuum_projection_refuses_momenta_outside_the_full_space() -> Result<()> {
+        test_initialise()?;
+        let graph: Graph = dot!(digraph split_tadpole { graph [projector=1]
+            edge [num=1 mass=2]
+            node [num=1]
+            a -> a [particle=H id=0 lmb_id=0]
+        })?;
+        let full = graph.full_filter();
+        let settings = VakintSettings::default();
+        let backend = settings.true_settings();
+        let vakint = utils::vakint()?;
+        let projected = |numerator: Atom, lorentz: LorentzCtx| -> Result<Atom> {
+            let source = numerator * graph.denominator(&full, &graph.model, |_| -3);
+            let mut integrand = to_vakint_integrand_in_scheme(
+                &AppliedFeynmanRule::new(source)?.expr,
+                &graph,
+                &full,
+                &graph.empty_subgraph::<SuBitGraph>(),
+                &[(
+                    full.clone(),
+                    full.clone(),
+                    graph.loop_momentum_basis.clone(),
+                )],
+                VakintConversion {
+                    settings: &settings,
+                    lorentz: &lorentz,
+                    substitute_masses_to_m_uv: false,
+                },
+            )?;
+            integrand.tensor_reduce(vakint, &backend)?;
+            Integrated::new(vakint, &backend)
+                .with_lorentz(lorentz)
+                .simplify_projected_numerator(&integrand.0[0].numerator)
+        };
+        let square = |space: &Atom| {
+            let momentum = function!(GS.emr_mom, 0, space);
+            function!(SPENSO_TAG.dot, &momentum, &momentum)
+        };
+        let spaces = LorentzCtx::bmhv_spaces();
+        let (bar, hat) = (spaces.bar_rep(), spaces.hat_rep());
+        let full_space = spaces.full_rep().to_symbolic([]);
+        let four = Minkowski {}.to_symbolic([Atom::num(4)]);
+        let (bar, hat) = (bar.to_symbolic([]), hat.to_symbolic([]));
+        let (conventional, bmhv) = (LorentzCtx::Conventional, LorentzCtx::BmhvAxial(spaces));
+        let d = Integrated::regulated_dimension();
+        let written_out = Minkowski {}.to_symbolic([d.clone()]);
+        let k = function!(VS.k, 0);
+        for (space, lorentz, expected) in [
+            (&full_space, conventional, Some(Atom::one())),
+            (&written_out, conventional, Some(Atom::one())),
+            (&bar, conventional, None),
+            (&hat, conventional, None),
+            (&four, conventional, None),
+            (&bar, bmhv, Some(Atom::num(4) / &d)),
+            (&hat, bmhv, Some((&d - 4) / &d)),
+            (&four, bmhv, None),
+        ] {
+            let result = projected(square(space), lorentz);
+            if let Some(expected) = expected {
+                let difference = (result? / VS.dot(&k, &k) - expected).together();
+                assert!(difference.is_zero(), "{space}, {lorentz:?}: {difference}");
+            } else {
+                let error = result.unwrap_err().to_string();
+                let momentum = function!(VS.k, 0, space).to_plain_string();
+                assert!(
+                    error.contains(&format!("loop momentum {momentum}")),
+                    "{error}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The full space passes under both of its names, and so does Vakint's own
+    /// bare index. Any other representation is refused, compact or indexed.
+    #[test]
+    fn only_momenta_in_the_full_space_pass_the_check() -> Result<()> {
+        test_initialise()?;
+        let index = Atom::var(symbol!("full_space_check::mu"));
+        let spaces = LorentzCtx::bmhv_spaces();
+        let dual = |slot: Atom| function!(AIND_SYMBOLS.dind, slot);
+        let minkowski = |dimension: Atom| Minkowski {}.to_symbolic([dimension]);
+        let unrelated = Atom::num(4) - Atom::num(2) * Atom::var(symbol!("full_space_check::eps"));
+        for (space, accepted) in [
+            (minkowski(Atom::var(GS.dim)), true),
+            (minkowski(Integrated::regulated_dimension()), true),
+            (minkowski(unrelated), false),
+            (minkowski(Atom::num(3)), false),
+            (minkowski(Atom::num(4)), false),
+            (spaces.bar_rep().to_symbolic([]), false),
+            (spaces.hat_rep().to_symbolic([]), false),
+            (Euclidean {}.to_symbolic([Atom::num(3)]), false),
+            (Lorentz {}.to_symbolic([Atom::num(4)]), false),
+        ] {
+            let AtomView::Fun(representation) = space.as_view() else {
+                unreachable!()
+            };
+            let slot = function!(representation.get_symbol(), representation.get(0), &index);
+            for port in [&space, &slot] {
+                for (head, kind) in [(VS.k, "loop"), (VS.p, "external")] {
+                    let momentum = function!(head, 0, port);
+                    let result = Integrated::ensure_full_lorentz_vectors(&momentum);
+                    if accepted {
+                        result?;
+                        continue;
+                    }
+                    let error = result.unwrap_err().to_string();
+                    let name = format!("the {kind} momentum {}", momentum.to_plain_string());
+                    assert!(error.contains(&name), "{error}");
+                }
+            }
+        }
+        // The first of two momenta is named, although their function visits both.
+        let [first, second] = [(VS.k, 3), (VS.p, 2)]
+            .map(|(head, dimension)| function!(head, 0, minkowski(Atom::num(dimension))));
+        let both = function!(symbol!("full_space_check::f"), &first, &second);
+        let error = Integrated::ensure_full_lorentz_vectors(&both).unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains(&first.to_plain_string()), "{error}");
+        for head in [VS.k, VS.p] {
+            let covector = dual(Lorentz {}.to_symbolic([Atom::num(4), index.clone()]));
+            assert!(
+                Integrated::ensure_full_lorentz_vectors(&function!(head, 0, covector)).is_err()
+            );
+            for bare in [
+                function!(head, 0),
+                function!(head, 0, 1),
+                function!(head, 0, &index),
+            ] {
+                Integrated::ensure_full_lorentz_vectors(&bare)?;
+            }
         }
         Ok(())
     }
