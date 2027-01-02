@@ -588,7 +588,10 @@
     "feynkit-amplitude" = ["crates/feynkit-model/tests/fixtures"];
     "feynkit-tensor" = ["crates/feynkit-model/tests/fixtures"];
     "feynkit-cff" = ["crates/feynkit-model/tests/fixtures"];
-    "feynkit-graph" = ["crates/feynkit-model/tests/fixtures"];
+    "feynkit-graph" = [
+      "crates/feynkit-model/tests/fixtures"
+      "crates/feynkit-graph/tests/fixtures"
+    ];
     "feynkit-generator" = [
       "crates/feynkit-model/tests/fixtures"
       "crates/feynkit-generator/tests/fixtures"

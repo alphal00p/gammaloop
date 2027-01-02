@@ -19,6 +19,7 @@ mod input;
 pub use input::{ExpressionParseError, parse_expression, parse_expression_in_scope};
 
 use feynkit_kinematics::symbols as kinematics_symbols;
+use idenso::dirac::BmhvSpaces;
 use linnet::half_edge::NodeIndex;
 use linnet::half_edge::involution::EdgeIndex;
 use spenso::network::tags;
@@ -266,6 +267,32 @@ pub fn denominator() -> Symbol {
 pub fn dimension() -> Symbol {
     static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| symbol!("gammalooprs::dim"));
     *SymbolicaInitLazy::new(&SYMBOL)
+}
+
+/// The dimension `dim - 4` of the hatted subspace of [`lorentz_spaces`].
+pub fn hat_dimension() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| symbol!("gammalooprs::dim_hat"));
+    *SymbolicaInitLazy::new(&SYMBOL)
+}
+
+/// The barred and hatted subspaces of the Lorentz [`dimension`] in the BMHV scheme.
+///
+/// Diagram numerators may have slots in them; see
+/// [`FeynmanDiagram::refuse_split_indices`](crate::FeynmanDiagram::refuse_split_indices).
+///
+/// ```
+/// use feynkit_graph::symbols;
+/// use symbolica::atom::Atom;
+/// use symbolica::parse;
+///
+/// let hatted = symbols::lorentz_spaces().hat_rep().to_symbolic([Atom::num(1)]);
+/// assert_eq!(
+///     hatted,
+///     parse!("spenso::mink(spenso::slice(gammalooprs::dim,4,gammalooprs::dim_hat),1)")
+/// );
+/// ```
+pub fn lorentz_spaces() -> BmhvSpaces {
+    BmhvSpaces::new(dimension(), hat_dimension()).expect("two different symbols")
 }
 
 /// Spatial part `Q3(e, mink(4, μ)) = (0, q⃗_e)` of the edge momentum `Q(e, mink(4, μ))`.

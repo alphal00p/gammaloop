@@ -767,8 +767,9 @@ impl Amplitude {
         writer: &mut W,
         settings: &DotExportSettings,
     ) -> Result<(), std::io::Error> {
+        let mut cache = crate::graph::parse::GraphDotExportCache::default();
         for graph in &self.graphs {
-            graph.write_dot(writer, settings)?;
+            graph.write_dot_with_cache(writer, settings, &mut cache)?;
             writeln!(writer)?;
         }
         Ok(())
@@ -785,8 +786,9 @@ impl Amplitude {
         writer: &mut W,
         settings: &DotExportSettings,
     ) -> Result<()> {
+        let mut cache = crate::graph::parse::GraphDotExportCache::default();
         for graph in &self.graphs {
-            graph.write_dot_fmt(writer, settings)?;
+            graph.write_dot_fmt_with_cache(writer, settings, &mut cache)?;
             writeln!(writer)?;
         }
         Ok(())
@@ -990,22 +992,45 @@ impl AmplitudeGraph {
         writer: &mut W,
         settings: &DotExportSettings,
     ) -> Result<(), std::io::Error> {
+        let mut cache = crate::graph::parse::GraphDotExportCache::default();
+        self.write_dot_with_cache(writer, settings, &mut cache)
+    }
+
+    pub(crate) fn write_dot_with_cache<W: std::io::Write>(
+        &self,
+        writer: &mut W,
+        settings: &DotExportSettings,
+        cache: &mut crate::graph::parse::GraphDotExportCache,
+    ) -> Result<(), std::io::Error> {
         if let Some(graph) = self.graph_with_materialized_threshold_counterterms(settings) {
-            graph.dot_serialize_io(writer, settings)
+            graph.dot_serialize_io_with_cache(writer, settings, cache)
         } else {
-            self.graph.dot_serialize_io(writer, settings)
+            self.graph
+                .dot_serialize_io_with_cache(writer, settings, cache)
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn write_dot_fmt<W: fmt::Write>(
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
     ) -> Result<()> {
+        let mut cache = crate::graph::parse::GraphDotExportCache::default();
+        self.write_dot_fmt_with_cache(writer, settings, &mut cache)
+    }
+
+    pub(crate) fn write_dot_fmt_with_cache<W: fmt::Write>(
+        &self,
+        writer: &mut W,
+        settings: &DotExportSettings,
+        cache: &mut crate::graph::parse::GraphDotExportCache,
+    ) -> Result<()> {
         if let Some(graph) = self.graph_with_materialized_threshold_counterterms(settings) {
-            graph.dot_serialize_fmt(writer, settings)
+            graph.dot_serialize_fmt_with_cache(writer, settings, cache)
         } else {
-            self.graph.dot_serialize_fmt(writer, settings)
+            self.graph
+                .dot_serialize_fmt_with_cache(writer, settings, cache)
         }
     }
 
@@ -1392,9 +1417,7 @@ impl AmplitudeGraph {
         let numerator = num.to_d_dim(GS.dim)?;
         let before_gamma = numerator.get_single_atom()?;
         let before_gamma_plain = before_gamma.to_plain_string();
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let simplified = numerator
             .state
             .expr

@@ -208,9 +208,7 @@ impl D09VacuumFrame {
         // selectors. Never turn an unresolved internal D trace into Minkowski4.
         use crate::numerator::aind::Aind;
         use spenso::structure::slot::SlotMatcher;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let raw = cooking.uncook(finite.expression().as_view());
         let mut matcher = SlotMatcher::default();
         let mut lorentz = BTreeSet::new();
@@ -380,9 +378,7 @@ fn native_fixed_component_rational_identity_preserves_pole_owners_and_weights() 
     let rhs = &weight
         * ((&a * &identity * q0.pow(2) + &a * &independent * &q1) / (p2.pow(2) * &p4)
             + (&b * &identity * q0.pow(2) + &b * &independent * &q1) / (&p2 * p4.pow(2)));
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let left = SymbolicTensor::infer_indexed(cooking.try_cook(lhs.as_view())?)?;
     let right = left.with_checked_expression(cooking.try_cook(rhs.as_view())?)?;
     let before = left.clone();
@@ -492,9 +488,7 @@ fn native_complete_tensor_recomposition_preserves_factored_matrix_radial_distrib
     let spectator = Atom::product(spectator_factors.iter());
     let matrix_distribution = &a * (&identity * &radial + &independent * &radial)
         + &b * (&identity * &radial - &independent * &radial);
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let input = SymbolicTensor::infer_indexed(
         cooking.try_cook((&spectator * &jet * matrix_distribution).as_view())?,
     )?;
@@ -595,9 +589,7 @@ impl QcdMassReference {
     ) -> Result<()> {
         use crate::{numerator::symbolica_ext::ScalarRationalSize, utils::GS};
 
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         // Move the completed carrier into the coefficient engine; its individual
         // words may have partial interfaces even when the input is fully indexed.
         let tensor: SymbolicTensor<PartialStructure> = tensor.into();
@@ -810,9 +802,7 @@ impl QcdMassReference {
                 .same_value(diagram.projector()),
             "native external-state owner changed"
         );
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
 
         // Recover actual finalized spinor ports from the native wavefunctions.
         // The mass trace replaces the wavefunctions; it never multiplies them in.
@@ -1041,12 +1031,9 @@ impl QcdMassReference {
         let tf = Atom::var(symbol!("native_mass_reference::TF"));
         let mass_symbol = symbol!("UFO::MT");
         let coupling = Atom::var(symbol!("UFO::G"));
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
-        let fundamental = cooking.try_cook(function!(CS.fundamental_rep, &nc).as_view())?;
-        let adjoint =
-            cooking.try_cook(function!(CS.adjoint_rep, nc.pow(2) - Atom::one()).as_view())?;
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let fundamental = function!(CS.fundamental_rep, &nc);
+        let adjoint = function!(CS.adjoint_rep, nc.pow(2) - Atom::one());
         let color_rules = [
             Replacement::new(
                 function!(CS.cas, 2, &fundamental).to_pattern(),
@@ -1655,9 +1642,7 @@ fn native_qcd_mass_projections_certify_all_one_and_two_loop_sources() -> Result<
     let reference = QcdMassReference::new()?;
     let sources = reference.certified_projections()?;
     ensure!(sources.len() == 13);
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     for (diagram, _) in &sources {
         let source = diagram.numerator()?.clone().try_into_indexed()?;
         let (projector, _) = reference.mass_projector(diagram, &Atom::var(crate::utils::GS.dim))?;
@@ -2525,9 +2510,7 @@ impl QcdMassReference {
         };
         let coupling = Atom::var(symbol!("UFO::G"));
         let loop_factor = coupling.pow(2) / (Atom::num(16) * pi.pow(2));
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let mut count = 0usize;
         let mut records = Vec::new();
         let mut certified = Vec::new();
@@ -2966,9 +2949,7 @@ impl QcdMassReference {
             .map(|(_, _, _, full)| full.replace_multiple(&coordinate_rules))
             .collect::<Vec<_>>();
         ensure!(reference_poles.len() == 2);
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let mut records = reference.certify_integrated_qg_children(&[6, 6, 21])?;
         records.extend(reference.certify_integrated_qg_children(&[6, 21, 21])?);
         ensure!(records.len() == 4);
@@ -3517,9 +3498,7 @@ fn native_d09_bare_and_completed_child_preserve_overall_mass_condition() -> Resu
 
     crate::initialisation::test_initialise()?;
     let reference = QcdMassReference::new()?;
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     // Do not reimport the graph after computing its child. The record includes
     // the actual local and finite sectors with their original dummy scopes.
     let mut records = reference.certify_os_quark_proper_prefix()?;
@@ -3621,9 +3600,7 @@ impl QcdMassReference {
 
         let diagram = &record.diagram;
         let graph = &record.graph;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let pole = actual.physical_pole()?;
         ensure!(
             pole.rank() == 4,
@@ -4238,9 +4215,7 @@ impl QcdMassReference {
                 Ok(value.with_checked_expression(expression)?)
             };
         let projected = at_point(&projector)?.try_mul(&at_point(&finite)?)?;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         ensure!(
             projected.structure().canonical().is_scalar(),
             "finite parent mass projection leaves a native port open"
@@ -4479,9 +4454,7 @@ impl QcdMassReference {
                             .external_structure()
                 );
                 if !runtime_numerator.same_value(&reference_numerator) {
-                    let cooking = CookSettings::indices()
-                        .with_mode(CookMode::ReversibleEncoding)
-                        .with_representation_payloads(true, true);
+                    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
                     crate::debug_tags!(#uv, #integrated, #inspect;
                         stage = "native_inventory_source_numerator_mismatch",
                         source = %diagram.name().expect("named native diagram"), file.given_edges = ?edges,
@@ -5012,9 +4985,7 @@ fn native_d09_emitted_vacuum_policy_field_matches_actual_source_rows() -> Result
     )?;
     // A different supplied vector in the same formal space is not fixed by
     // the endpoint's selector. Reject it before any representation maps to 4.
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let unknown = symbol!(
         "native_d09_field_control::unknown_vector",
         tags = [
@@ -5405,9 +5376,7 @@ impl QcdMassReference {
                 epsilon.pow(-1) - &q,
             ),
         };
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let mut records = Vec::new();
         let mut actual_series = Vec::new();
         let mut native_series = Vec::new();
@@ -5715,9 +5684,7 @@ impl QcdMassReference {
         }
         ensure!(spin == 2 && color == 2);
         ensure!(!input.expression().contains_symbol(crate::utils::GS.den));
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         // Collect complete native tensor words before finite execution. The
         // original scalar coefficients (including the child epsilon/log jet)
         // stay opaque spectators, rather than being copied into every component.
@@ -5880,9 +5847,7 @@ fn native_d09_finite_matrix_completeness_keeps_dimensional_radial_spectators() -
     let a = Atom::var(symbol!("native_radial_matrix_regression::a"; Scalar));
     let b = Atom::var(symbol!("native_radial_matrix_regression::b"; Scalar));
     let spectator = (&a + &b).pow(11);
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let input = SymbolicTensor::infer_indexed(
         cooking.try_cook(((&identity - &complete) * &radial * &spectator).as_view())?,
     )?;
@@ -6127,9 +6092,7 @@ fn native_d09_positive_gluon_mass_preserves_all_three_vacuum_inputs() -> Result<
     let exact_vacuum_equal = |left: &SymbolicTensor<IndexedStructure>,
                               right: &SymbolicTensor<IndexedStructure>|
      -> Result<()> {
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         ensure!(left.structure().logical_slots() == right.structure().logical_slots());
         ensure!(!left.expression().contains_symbol(lambda_symbol));
         ensure!(!right.expression().contains_symbol(lambda_symbol));

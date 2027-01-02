@@ -350,9 +350,7 @@ mod test {
             .unwrap();
         println!("{}", net.dot_pretty());
 
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let source =
             SymbolicTensor::infer_indexed(cooking.try_cook(expr.as_view()).unwrap()).unwrap();
         let _ = source
